@@ -1,0 +1,30 @@
+# ADR: dependencies are exact pins; effect is an exact 4.x; typescript is the standard's
+
+Status: accepted · Since: 0.1.0
+
+## Context
+
+A range lets the same commit install different code on different days, so a green `check` stops meaning the same
+thing (decision 20: dependencies exactly pinned). The standard pins its own engines exactly for the same reason
+(decision 17 pins fallow, decision 9 pins Effect "exact version"). Two packages cross from the standard into the
+project: `effect`, which the project's code is written in, and `typescript`, which `effect-tsgo diagnostics` finds
+in the project's own `node_modules` rather than in the standard's install.
+
+## Decision
+
+- `check` reads every `package.json` git sees under the root. Each `dependencies`, `devDependencies` and
+  `optionalDependencies` entry must be pinned: an exact version, `workspace:*`, a local `file:`/`link:` path, an
+  `npm:` alias at an exact version, or a git dependency with `#<tag or sha>` (with or without `&path:…`). Anything
+  else is `standard:unpinned-dependency`. `peerDependencies` state compatibility, not what is installed, and are not
+  checked.
+- `effect` must be an exact 4.x version wherever it is declared: `standard:effect-version`.
+- The root `package.json` must declare `typescript` at exactly the version the standard pins:
+  `standard:typescript-version`.
+- None of the three can be baselined: they are about the whole install, and fixing them is one line.
+
+## Consequences
+
+- Upgrading any dependency is an explicit edit with an exact version, and shows up in review.
+- When a release of the standard bumps TypeScript, every consumer bumps its own `typescript` in the same change; the
+  changelog says so.
+- Whether a pinned version exists on the registry is not checked: that needs the network, and `check` is offline.

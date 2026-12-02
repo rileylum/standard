@@ -1,0 +1,121 @@
+import { describe, expect, it } from "@effect/vitest"
+import { readFileSync } from "node:fs"
+import { Effect, Layer } from "effect"
+import { filesLayer, gitLayer } from "../platform/testing/index.ts"
+import { scan, scanText } from "./index.ts"
+
+// Marker text is built by concatenation, so the repo's own scan never finds a marker in this file.
+const OXLINT = "oxlint-" + "disable"
+const ESLINT = "eslint-" + "disable"
+const FALLOW = "fallow-" + "ignore"
+const EXPECTED_UNUSED = "@expected-" + "unused"
+const TS_IGNORE = "@ts-" + "ignore"
+const TS_EXPECT_ERROR = "@ts-" + "expect-error"
+const TS_NOCHECK = "@ts-" + "nocheck"
+const EFFECT = "@effect-" + "diagnostics"
+
+const ROOT = "/repo"
+
+/** One file per marker, each with the marker's comment on line 2. */
+const perMarker = {
+  "src/oxlint.ts": `const a = 1\n// ${OXLINT}-next-line no-console\nconsole.log(a)\n`,
+  "src/eslint.ts": `const a = 1\n/* ${ESLINT} */\nexport { a }\n`,
+  "src/eslint-line.js": `const a = 1\nconsole.log(a) // ${ESLINT}-line no-console\n`,
+  "src/fallow.ts": `export const a = 1\n// ${FALLOW}-next-line unused-export\nexport const b = 2\n`,
+  "src/expected.ts": `export const a = 1\n/** ${EXPECTED_UNUSED} */\nexport const b = 2\n`,
+  "src/ignore.ts": `export const a = 1\n// ${TS_IGNORE}\nexport const b: number = "x"\n`,
+  "src/expect.tsx": `export const a = 1\n// ${TS_EXPECT_ERROR} -- reason\nexport const b: number = "x"\n`,
+  "src/nocheck.mts": `\n// ${TS_NOCHECK}\nexport const a = 1\n`,
+  "src/effect.cts": `export const a = 1\n// ${EFFECT} floatingEffect:off\nexport const b = 2\n`,
+  "src/effect-next.mjs": `export const a = 1\n// ${EFFECT}-next-line floatingEffect:off\nexport const b = 2\n`,
+  "src/jsx.jsx": `export const a = 1\n    /* ${OXLINT} */\n`,
+  "src/common.cjs": `exports.a = 1\n// ${ESLINT}-next-line\nexports.b = 2\n`
+} satisfies Readonly<Record<string, string>>
+
+const layer = (files: Readonly<Record<string, string>>, untracked: ReadonlyArray<string> = []) =>
+  Layer.mergeAll(
+    gitLayer({
+      tracked: () => Effect.succeed(Object.keys(files).filter((file) => !untracked.includes(file))),
+      untracked: () => Effect.succeed(untracked)
+    }),
+    filesLayer(Object.fromEntries(Object.entries(files).map(([file, text]) => [`${ROOT}/${file}`, text])))
+  )
+
+describe("suppressions.scan", () => {
+  it.effect("one file per marker gives one finding each, at the right line", () =>
+    Effect.gen(function*() {
+      const findings = yield* scan(ROOT).pipe(Effect.provide(layer(perMarker, ["src/common.cjs"])))
+      expect(findings.map((finding) => [finding.file, finding.line])).toEqual(
+        Object.keys(perMarker).sort().map((file) => [file, 2])
+      )
+      for (const finding of findings) {
+        expect(finding).toMatchObject({ engine: "standard", rule: "inline-suppression", severity: "error" })
+        expect(finding.fix).toContain("baseline")
+      }
+    }))
+
+  it.effect("the column is the marker's, and the message names it with its suffix", () =>
+    Effect.gen(function*() {
+      const findings = yield* scan(ROOT).pipe(
+        Effect.provide(layer({ "src/eslint-line.js": perMarker["src/eslint-line.js"] }))
+      )
+      expect(findings).toHaveLength(1)
+      expect(findings[0]?.col).toBe(19)
+      expect(findings[0]?.message).toContain(`${ESLINT}-line`)
+    }))
+
+  it.effect("only JS and TS files are scanned, and files git lists but that are gone are skipped", () =>
+    Effect.gen(function*() {
+      const files = { "README.md": `<!-- ${ESLINT} -->\n`, "notes.json": `{"a": "// ${TS_IGNORE}"}\n` }
+      const scanned = layer(files)
+      const withGone = Layer.mergeAll(
+        gitLayer({ tracked: () => Effect.succeed(["src/gone.ts"]), untracked: () => Effect.succeed([]) }),
+        filesLayer({})
+      )
+      expect(yield* scan(ROOT).pipe(Effect.provide(scanned))).toEqual([])
+      expect(yield* scan(ROOT).pipe(Effect.provide(withGone))).toEqual([])
+    }))
+})
+
+describe("suppressions.scanText", () => {
+  it("the marker words inside a string literal give none", () => {
+    const source = [
+      `const a = "// ${OXLINT}"`,
+      `const b = '/* ${TS_IGNORE} */'`,
+      "const c = `// " + TS_EXPECT_ERROR + "`",
+      "const d = `${a} // " + EFFECT + " ${b}`",
+      `const e = /\\/\\/ ${FALLOW}/`,
+      `const f = [a, b].join("/") // plain comment`,
+      `const g = 4 / 2 / 1 // another plain comment`
+    ].join("\n")
+    expect(scanText("src/a.ts", source)).toEqual([])
+  })
+
+  it("a comment after a template literal with nested braces is still found", () => {
+    const source = "const a = `${{ x: 1 }.x}`\n// " + TS_IGNORE + "\nconst b = 1\n"
+    expect(scanText("src/a.ts", source).map((finding) => finding.line)).toEqual([2])
+  })
+
+  it("a marker glued into a longer word is not a marker", () => {
+    expect(scanText("src/a.ts", `// see ${TS_IGNORE}d and x${ESLINT}\n`)).toEqual([])
+  })
+
+  it("one finding per comment, even with two markers in it", () => {
+    expect(scanText("src/a.ts", `/* ${ESLINT} */ /* ${OXLINT} ${TS_NOCHECK} */\n`)).toHaveLength(2)
+  })
+})
+
+describe("suppressions fixture", () => {
+  it("violations/suppression-ts-expect-error gives exactly one inline-suppression, on the suppressed line", () => {
+    const url = new URL("../../../../fixtures/violations/suppression-ts-expect-error/src/billing/a.ts", import.meta.url)
+    const findings = scanText("src/billing/a.ts", readFileSync(url, "utf8"))
+    expect(findings.map((finding) => [finding.rule, finding.line, finding.col])).toEqual([["inline-suppression", 2, 4]])
+  })
+
+  it("clean gives none", () => {
+    for (const file of ["src/billing/index.ts", "src/platform/index.ts"]) {
+      const url = new URL(`../../../../fixtures/clean/${file}`, import.meta.url)
+      expect(scanText(file, readFileSync(url, "utf8"))).toEqual([])
+    }
+  })
+})
