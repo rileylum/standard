@@ -12,6 +12,8 @@ command, `check`. It runs four engines, prints every finding in one format, and 
 
 `check` itself adds the map checks, dependency pins and the ban on inline suppressions (`standard:<rule>`).
 
+TSX and JSX aren't supported yet: `check` reports each `.tsx` or `.jsx` file as `standard:unsupported-file`.
+
 Every finding says what's wrong, how to fix it, and where the rule's doc and ADR are. The docs ship inside the
 package, so they can be read offline:
 

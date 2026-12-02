@@ -59,6 +59,24 @@ export const scanText = (file: string, source: string): ReadonlyArray<Finding> =
 const scanned = (path: string): boolean =>
   EXTENSIONS.some((extension) => path.endsWith(extension)) && !path.split("/").includes("node_modules")
 
+const UNSUPPORTED = /\.[jt]sx$/u
+
+/**
+ * One standard:unsupported-file per .tsx or .jsx file among paths (outside node_modules): this version of the
+ * standard doesn't check TSX/JSX (R8), so such a file fails loudly rather than passing half-checked.
+ */
+export const unsupportedFiles = (paths: ReadonlyArray<string>): ReadonlyArray<Finding> =>
+  paths
+    .filter((path) => UNSUPPORTED.test(path) && !path.split("/").includes("node_modules"))
+    .sort()
+    .map((file) => ({
+      engine: "standard",
+      rule: "unsupported-file",
+      file,
+      severity: "error",
+      message: `${file} is TSX/JSX, which this version of the standard doesn't check.`
+    }))
+
 /**
  * Scans every JS/TS file git sees under the root (tracked, or untracked and not ignored) for suppression comments.
  * Always the whole tree, also under --affected: the scan is cheap, and a suppression anywhere hides a finding.

@@ -28,6 +28,9 @@ Adopting on an existing project: write `standard.json`, run `pnpm exec check`, t
 baselinable finding at once with `pnpm exec check --save-baseline` (this counts warnings too) or rule by rule with
 the commands below. Findings of the rules that can't be baselined must be fixed first.
 
+Known limit: TSX and JSX aren't supported. `check` reports every `.tsx` and `.jsx` file as
+`standard:unsupported-file` (an error) rather than check it halfway.
+
 Every rule below is new in 0.1.0 (`since: 0.1.0`).
 
 ### Rules this package adds or configures
@@ -111,6 +114,7 @@ TypeScript errors, Effect diagnostics at error severity, and the standard's own 
 - `standard:typescript-version`: Declare typescript in the root package.json's devDependencies at exactly the version @standard/rules pins (its own package.json's typescript).
 - `standard:unmapped-file`: Move it into an existing module; a new module needs a map slice in the design.
 - `standard:unpinned-dependency`: Pin the dependency to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a v<semver> tag (#v1.2.3) or a full 40-character commit sha.
+- `standard:unsupported-file`: TSX/JSX isn't supported by this version of the standard; keep UI code out of checked modules or wait for a release that supports it.
 - `standard:unused-dependency`: Remove the module from the importer's mayUse in standard.json.
 - `ts:type-error`: Change the code until TypeScript accepts it; don't widen types to any, cast, or suppress the error.
 

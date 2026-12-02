@@ -151,7 +151,8 @@ const VIOLATIONS = {
   "pins-typescript-version": "standard:typescript-version",
   "pins-unpinned-dependency": "standard:unpinned-dependency",
   "suppression-ts-expect-error": "standard:inline-suppression",
-  "ts-type-error": "ts:type-error"
+  "ts-type-error": "ts:type-error",
+  "unsupported-file": "standard:unsupported-file"
 }
 
 describe("check on fixture copies", () => {

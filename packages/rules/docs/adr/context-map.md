@@ -37,6 +37,8 @@ unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-al
   against comes from `export *` and root barrels, which decision 2 already bans (`standard/no-export-all`,
   `standard/no-root-reexport`).
 - Inline suppressions are not allowed; `standard:inline-suppression` reports them.
+- TSX and JSX are out of scope for this version: every `.tsx` or `.jsx` file is `standard:unsupported-file`, so UI
+  code fails loudly instead of passing half-checked (the suppression scanner reads only TS/JS syntax).
 
 ## Consequences
 

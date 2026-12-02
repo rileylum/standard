@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { readFileSync } from "node:fs"
 import { Effect, Layer } from "effect"
 import { filesLayer, gitLayer } from "../platform/testing/index.ts"
-import { scan, scanText } from "./index.ts"
+import { scan, scanText, unsupportedFiles } from "./index.ts"
 
 // Marker text is built by concatenation, so the repo's own scan never finds a marker in this file.
 const OXLINT = "oxlint-" + "disable"
@@ -117,5 +117,32 @@ describe("suppressions fixture", () => {
       const url = new URL(`../../../../fixtures/clean/${file}`, import.meta.url)
       expect(scanText(file, readFileSync(url, "utf8"))).toEqual([])
     }
+  })
+})
+
+describe("unsupportedFiles", () => {
+  it("one standard:unsupported-file per .tsx and .jsx file, none for other kinds or under node_modules", () => {
+    expect(unsupportedFiles([
+      "src/ui/view.tsx",
+      "src/a.ts",
+      "src/legacy/widget.jsx",
+      "src/b.mts",
+      "node_modules/x/y.tsx"
+    ])).toEqual([
+      {
+        engine: "standard",
+        rule: "unsupported-file",
+        file: "src/legacy/widget.jsx",
+        severity: "error",
+        message: "src/legacy/widget.jsx is TSX/JSX, which this version of the standard doesn't check."
+      },
+      {
+        engine: "standard",
+        rule: "unsupported-file",
+        file: "src/ui/view.tsx",
+        severity: "error",
+        message: "src/ui/view.tsx is TSX/JSX, which this version of the standard doesn't check."
+      }
+    ])
   })
 })
