@@ -10,7 +10,7 @@ const fail = (target: string) => (error: { readonly message: string }) => new Fi
 /** The file system as check uses it: whole-file text reads and writes, and recursive listings. */
 export class Files extends Context.Service<Files, {
   readonly read: (path: string) => Effect.Effect<string, FileError>
-  /** Writes the file, creating its parent directories. */
+  /** Writes the file, creating its parent directories; refuses (FileError) when the file or its folder is a symbolic link. */
   readonly write: (path: string, content: string) => Effect.Effect<void, FileError>
   readonly exists: (path: string) => Effect.Effect<boolean, FileError>
   /** Every file under dir, recursively, as sorted '/'-separated paths relative to dir. */
@@ -22,10 +22,36 @@ export class Files extends Context.Service<Files, {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
       const read = (target: string) => fs.readFileString(target).pipe(Effect.mapError(fail(target)))
+      const isLink = (target: string) =>
+        fs.lstat(target).pipe(
+          Effect.map((info) => info.type === "SymbolicLink"),
+          // Absent (or unreadable) is not a link; the write itself reports any real problem.
+          Effect.catch(() => Effect.succeed(false))
+        )
+      // check writes only files it generates; through a link it would overwrite whatever the link points at.
+      const refuseLinks = (target: string) =>
+        Effect.forEach([path.dirname(target), target], (candidate) =>
+          isLink(candidate).pipe(
+            Effect.flatMap((link) =>
+              link
+                ? Effect.fail(
+                  new FileError({
+                    path: target,
+                    message: `refusing to write through the symbolic link ${candidate}. check generates this file; ` +
+                      "delete the link (and keep generated files out of git), then run check again."
+                  })
+                )
+                : Effect.void
+            )
+          ), { discard: true })
       const write = (target: string, content: string) =>
-        fs.makeDirectory(path.dirname(target), { recursive: true }).pipe(
-          Effect.andThen(fs.writeFileString(target, content)),
-          Effect.mapError(fail(target))
+        refuseLinks(target).pipe(
+          Effect.andThen(
+            fs.makeDirectory(path.dirname(target), { recursive: true }).pipe(
+              Effect.andThen(fs.writeFileString(target, content)),
+              Effect.mapError(fail(target))
+            )
+          )
         )
       const exists = (target: string) => fs.exists(target).pipe(Effect.mapError(fail(target)))
       const list = (dir: string) =>

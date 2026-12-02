@@ -47,6 +47,25 @@ describe("Files", () => {
       expect(yield* files.list(dir)).toEqual(["a.txt", "b/c.txt"])
       expect((yield* Effect.flip(files.read(`${dir}/nope`)))._tag).toBe("FileError")
     }).pipe(Effect.provide(realLayer)))
+
+  it.effect("refuses to write through a symbolic link, at the file or at its folder, and leaves the target alone", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const files = yield* Files
+      const dir = yield* fs.makeTempDirectoryScoped()
+      yield* fs.makeDirectory(`${dir}/outside`)
+      yield* fs.writeFileString(`${dir}/outside/victim.txt`, "precious")
+      yield* fs.makeDirectory(`${dir}/project/.standard`, { recursive: true })
+      yield* fs.symlink(`${dir}/outside/victim.txt`, `${dir}/project/.standard/fallow.json`)
+      yield* fs.symlink(`${dir}/outside`, `${dir}/linked`)
+
+      const viaFile = yield* Effect.flip(files.write(`${dir}/project/.standard/fallow.json`, "generated"))
+      expect(viaFile._tag).toBe("FileError")
+      expect(viaFile.message).toContain("symbolic link")
+      const viaFolder = yield* Effect.flip(files.write(`${dir}/linked/victim.txt`, "generated"))
+      expect(viaFolder._tag).toBe("FileError")
+      expect(yield* fs.readFileString(`${dir}/outside/victim.txt`)).toBe("precious")
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
 describe("Git", () => {

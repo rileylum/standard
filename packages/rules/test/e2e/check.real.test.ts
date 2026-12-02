@@ -224,6 +224,22 @@ describe("check stops with exit 2 when it can't give a verdict", () => {
       expect(run.code).toBe(2)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("a committed symlink at .standard/fallow.json → exit 2, and the file it points at is untouched", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const fs = yield* FileSystem.FileSystem
+      const outside = yield* fs.makeTempDirectoryScoped()
+      yield* fs.writeFileString(`${outside}/important.txt`, "precious")
+      yield* fs.makeDirectory(`${root}/.standard`)
+      yield* fs.symlink(`${outside}/important.txt`, `${root}/.standard/fallow.json`)
+      yield* commitAll(root, "a symlinked generated config")
+
+      const run = yield* check(root)
+      expect(run.stderr).toContain("symbolic link")
+      expect(run.code).toBe(2)
+      expect(yield* read(`${outside}/important.txt`)).toBe("precious")
+    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("an unknown flag → exit 2", () =>
     Effect.gen(function*() {
       const run = yield* check(yield* copyFixture("clean"), ["--no-such-flag"])
