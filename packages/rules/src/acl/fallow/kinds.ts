@@ -71,6 +71,18 @@ const OTHER_RULES = [
   "code-duplication"
 ] as const
 
+/**
+ * The fallow rules whose doc this package writes by hand, because it configures them or says more than fallow does.
+ * Their findings carry the doc's fix, not fallow's action, and fallow/gen-docs.ts leaves their docs alone.
+ */
+export const HAND_WRITTEN_DOCS: ReadonlySet<string> = new Set([
+  "code-duplication",
+  "duplicate-export-alias",
+  "high-cognitive-complexity",
+  "unused-export",
+  "unused-file"
+])
+
 /** Every rule id the fallow engine can report. */
 export const RULE_IDS: ReadonlyArray<string> = [
   "standard:forbidden-dependency",

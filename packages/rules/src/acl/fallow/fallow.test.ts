@@ -123,14 +123,23 @@ describe("acl/fallow decode on recordings: messages and fixes", () => {
       })])
     }))
 
-  it.effect("a finding's fix is fallow's first action that doesn't suppress or add to fallow's config", () =>
+  it.effect("a rule with a hand-written doc gets no fix from fallow: the catalog gives the doc's", () =>
     Effect.gen(function*() {
       const [finding] = yield* decode(recordings["violations/fallow-unused-export"])
-      expect(finding).toMatchObject({
-        file: "src/platform/index.ts",
-        message: "Export is never imported: separator.",
-        fix: "Remove the unused export from the public API"
-      })
+      expect(finding).toMatchObject({ file: "src/platform/index.ts", message: "Export is never imported: separator." })
+      expect(finding?.fix).toBeUndefined()
+      const aliased = yield* decode(recordings["violations/fallow-duplicate-export-alias"])
+      expect(aliased.map((each) => each.fix)).toEqual([undefined])
+    }))
+
+  it.effect("any other rule's fix is fallow's first action that doesn't suppress or add to fallow's config", () =>
+    Effect.gen(function*() {
+      // The unused-export recording under an inherited rule's key: the same item and actions, as fallow:unused-type.
+      const recorded = recordings["violations/fallow-unused-export"]
+      const stdout = recorded.stdout.replace(`"unused_types":[],`, "").replace(`"unused_exports":[{`, `"unused_types":[{`)
+      expect(stdout).not.toBe(recorded.stdout)
+      const [finding] = yield* decode({ ...recorded, stdout })
+      expect(finding).toMatchObject({ rule: "unused-type", fix: "Remove the unused export from the public API" })
     }))
 
   it.effect("CRAP is never a finding, though fallow names it in `exceeded`", () =>

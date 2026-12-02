@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Schema } from "effect"
-import { RULE_IDS } from "../src/acl/fallow/index.ts"
+import { HAND_WRITTEN_DOCS, RULE_IDS } from "../src/acl/fallow/index.ts"
 
 const RegistryEntry = Schema.Struct({
   id: Schema.String,
@@ -19,14 +19,6 @@ type RegistryEntry = typeof RegistryEntry.Type
 
 const decodeRegistry = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ issue_types: Schema.Array(RegistryEntry) })))
 
-/** Rules whose doc is written by hand, because this package configures them. The generator leaves them alone. */
-const HAND_WRITTEN: ReadonlySet<string> = new Set([
-  "high-cognitive-complexity",
-  "code-duplication",
-  "duplicate-export-alias",
-  "unused-export",
-  "unused-file"
-])
 
 const docsDir = fileURLToPath(new URL("../docs/rules/fallow/", import.meta.url))
 const registryFile = fileURLToPath(import.meta.resolve("fallow/issue-registry.json"))
@@ -66,7 +58,7 @@ export const generate = (registry: ReadonlyArray<RegistryEntry>): ReadonlyMap<st
       continue
     }
     const id = rule.slice("fallow:".length)
-    if (HAND_WRITTEN.has(id)) {
+    if (HAND_WRITTEN_DOCS.has(id)) {
       continue
     }
     const entry = byId.get(id)

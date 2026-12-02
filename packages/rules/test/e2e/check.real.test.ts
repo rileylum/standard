@@ -121,6 +121,14 @@ describe("check on fixture copies", () => {
 })
 
 describe("fix text", () => {
+  it.effect("a fallow rule with a hand-written doc → the doc's fix, not fallow's action", () =>
+    Effect.gen(function*() {
+      const run = yield* check(yield* copyFixture("violations/fallow-unused-export"), ["--format", "json"])
+      expect(findingsOf(run).map((finding) => finding.fix)).toEqual([
+        "Remove the export, or the whole declaration if nothing in its own file uses it either."
+      ])
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("no main, bin or exports → unused-file on live code, with the catalog's fix naming entry points", () =>
     Effect.gen(function*() {
       const root = yield* copyFixture("clean")
