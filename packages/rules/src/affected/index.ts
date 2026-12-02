@@ -1,0 +1,38 @@
+import { Effect, Schema } from "effect"
+import { Git, type GitFailed } from "../platform/index.ts"
+
+/** check --affected was run outside a git work tree, so there is no merge-base to diff against. */
+export class NotAGitRepo extends Schema.TaggedError<NotAGitRepo>()("NotAGitRepo", {
+  root: Schema.String,
+  message: Schema.String
+}) {}
+
+/** What --affected narrows to: changed paths relative to the root, and the merge-base commit they're measured from. */
+export interface Affected {
+  readonly files: ReadonlyArray<string>
+  /** The merge-base commit; fallow's --changed-since gets this. */
+  readonly baseRef: string
+}
+
+const notARepo = /not a git repository/i
+
+/**
+ * The files changed since the merge-base of HEAD and base, plus untracked files git doesn't ignore: sorted, without
+ * duplicates. Deleted paths are left out, and a rename counts as its new path.
+ */
+export const changedFiles = (
+  root: string,
+  base = "main"
+): Effect.Effect<Affected, NotAGitRepo | GitFailed, Git> =>
+  Effect.gen(function*() {
+    const git = yield* Git
+    const baseRef = yield* git.mergeBase(root, base).pipe(
+      Effect.mapError((error): NotAGitRepo | GitFailed =>
+        notARepo.test(error.message) ? new NotAGitRepo({ root, message: error.message }) : error
+      )
+    )
+    const [changed, untracked] = yield* Effect.all([git.changedFiles(root, baseRef), git.untracked(root)], {
+      concurrency: 2
+    })
+    return { files: [...new Set([...changed, ...untracked])].sort(), baseRef }
+  })
