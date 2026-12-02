@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "modules": {
+      "type": "object",
+      "patternProperties": {
+        "^[A-Za-z0-9][A-Za-z0-9._/-]*$": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^(?!(?:.*\\/)?\\.\\.?(?:\\/|$))[A-Za-z0-9._@-]+(?:\\/[A-Za-z0-9._@-]+)*$",
+              "description": "The module's folder (or entry file) relative to the project root, e.g. src/billing; no globs, no ./ or ../."
+            },
+            "mayUse": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$",
+                "description": "A module name: letters, digits, '.', '_', '-' and '/'. '~' is reserved for generated test zones."
+              },
+              "description": "The modules this module may import."
+            }
+          },
+          "required": [
+            "path",
+            "mayUse"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "modules"
+  ],
+  "additionalProperties": false,
+  "title": "standard.json",
+  "description": "The context map: every module and what it may depend on.",
+  "$defs": {}
+}

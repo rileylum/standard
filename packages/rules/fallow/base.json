@@ -1,0 +1,12 @@
+{
+  "rules": {
+    "complexity-crap": "off",
+    "policy-violation": "off"
+  },
+  "health": {
+    "maxCognitive": 15
+  },
+  "duplicates": {
+    "enabled": true
+  }
+}

@@ -1,0 +1,35 @@
+# ADR: One context map, enforced by fallow
+
+Status: accepted · Since: 0.1.0
+
+## Context
+
+Decision 1 asks for one place that declares the module graph. Decision 17 picks fallow to enforce boundaries, unused
+code, duplication and complexity, with per-module test zones generated rather than hand-written, and keeps
+dependency-cruiser as the swap-back. fallow's boundary rules can't carry custom messages, files outside every zone are
+unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-all.
+
+## Decision
+
+- Each project declares its modules in `standard.json`: each module's `path` (a folder, or one entry file such as
+  `src/main.ts`) and the modules it `mayUse`. It is JSON so a hook can tell a narrowing edit from a widening one.
+- `check` generates `.standard/fallow.json` from it on every run; nobody edits that file. It extends
+  `@standard/rules/fallow/base.json` and holds, per folder module: a zone whose only public file is `index.ts`, a test
+  zone (its tests may use only the module's own `index.ts` and `testing/`, and the `testing/` test layers of the
+  modules it may use) and a `testing/` zone, both listed before the module's own zone; a rule for every zone; and
+  `requireAllFiles`. Test files and entry-file modules are fallow entry points.
+- Map drift is a failing finding: `standard:missing-module`, `standard:unmapped-file`,
+  `standard:forbidden-dependency`, and (from the edges pass) `standard:unused-dependency`. None can be baselined.
+- Widening the map (a new module or edge) belongs to the design, in a map slice. Narrowing is allowed in any slice.
+- `fallow/base.json` keeps unused code and duplication on, cognitive complexity at 15, and turns off the CRAP score
+  (no coverage data in a static check) and the policy detector (no rule packs). Every other fallow finding is
+  `fallow:<issue>`.
+- Inline suppressions are not allowed; `standard:inline-suppression` reports them.
+
+## Consequences
+
+- An agent that meets a forbidden import can't widen the map to get past it; it stops and the design is revisited.
+- `check` runs fallow twice: once with the real allow lists, and once, unscoped, with every allow list empty, which
+  reports each real import edge for `standard:unused-dependency`.
+- Upgrading fallow can add issue kinds. Each needs a catalog entry (`fallow/gen-docs.ts` writes them) before the
+  upgrade ships, or `check` stops with a missing-entry error.
