@@ -261,6 +261,22 @@ describe("check stops with exit 2 when it can't give a verdict", () => {
       expect(run.code).toBe(2)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("CI in a shallow clone without the base branch → exit 2 with the ways to fix it", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      const fs = yield* FileSystem.FileSystem
+      const shallow = `${yield* fs.makeTempDirectoryScoped()}/shallow`
+      yield* git(root, ["clone", "--quiet", "--depth", "1", "--branch", "feature", `file://${root}`, shallow])
+      yield* fs.symlink(`${root}/node_modules`, `${shallow}/node_modules`)
+
+      const run = yield* check(shallow, [], { ci: true })
+      expect(run.stderr).toContain("merge-base of HEAD and main")
+      expect(run.stderr).toContain("fetch-depth: 0")
+      expect(run.stderr).toContain("--no-fail-on-baseline-growth")
+      expect(run.code).toBe(2)
+    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("an unknown flag → exit 2", () =>
     Effect.gen(function*() {
       const run = yield* check(yield* copyFixture("clean"), ["--no-such-flag"])

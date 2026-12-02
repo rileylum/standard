@@ -1,4 +1,4 @@
-import { Effect, Option } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { changedFiles } from "../affected/index.ts"
 import type { NotAGitRepo } from "../affected/index.ts"
 import {
@@ -59,6 +59,12 @@ interface Outcome {
   readonly saved: Option.Option<Baseline>
 }
 
+/** The growth check has no merge-base to compare with: usually a shallow checkout or a base branch it doesn't have. */
+export class GrowthBaseMissing extends Schema.TaggedError<GrowthBaseMissing>()("GrowthBaseMissing", {
+  base: Schema.String,
+  message: Schema.String
+}) {}
+
 /** Every failure that stops the pipeline from giving a verdict: check exits 2 on each. */
 export type PipelineFailure =
   | MapMissing
@@ -72,6 +78,7 @@ export type PipelineFailure =
   | MissingCatalogEntry
   | BaselineInvalid
   | SaveRefused
+  | GrowthBaseMissing
 
 const compare = (a: Finding, b: Finding): number =>
   a.file.localeCompare(b.file) ||
@@ -142,7 +149,9 @@ const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
   Effect.gen(function*() {
     const baseRef = Option.isSome(input.knownBaseRef)
       ? input.knownBaseRef.value
-      : yield* (yield* Git).mergeBase(options.root, options.base)
+      : yield* (yield* Git).mergeBase(options.root, options.base).pipe(
+        Effect.mapError((error) => new GrowthBaseMissing({ base: options.base, message: error.message }))
+      )
     const atBase = yield* readAt(options.root, baseRef)
     const baseVersion = yield* standardVersionAt(options.root, baseRef, deps.version)
     return growthAgainst(input.baseline, atBase, isNewSince(input.catalog.entries, baseVersion))

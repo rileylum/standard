@@ -9,7 +9,7 @@ import type { Engine, EngineContext, Finding } from "../findings/index.ts"
 import { MapInvalid, MapMissing } from "../map/index.ts"
 import { Files } from "../platform/index.ts"
 import { filesLayer, gitLayer, processLayer } from "../platform/testing/index.ts"
-import { describeFailure, pipeline, run } from "./index.ts"
+import { describeFailure, GrowthBaseMissing, pipeline, run } from "./index.ts"
 import type { Options, RunDeps } from "./index.ts"
 
 const ROOT = "/project"
@@ -236,6 +236,14 @@ describe("describeFailure", () => {
     const message = describeFailure(new MapMissing({ root: "/work/app" }))
     expect(message).toContain("No standard.json in /work/app")
     expect(message).toContain("--root")
+  })
+
+  it("tells a shallow CI checkout how to give the growth check its base", () => {
+    const message = describeFailure(new GrowthBaseMissing({ base: "main", message: "fatal: Not a valid object name main" }))
+    expect(message).toContain("merge-base of HEAD and main")
+    expect(message).toContain("fetch-depth: 0")
+    expect(message).toContain("--base")
+    expect(message).toContain("--no-fail-on-baseline-growth")
   })
 
   it("names the rule a catalog entry is missing for", () => {

@@ -7,7 +7,7 @@ import { pipeline } from "./pipeline.ts"
 import type { Deps, Options, PipelineFailure } from "./pipeline.ts"
 
 export type { Options } from "./pipeline.ts"
-export { pipeline } from "./pipeline.ts"
+export { GrowthBaseMissing, pipeline } from "./pipeline.ts"
 
 /** check's exit codes: 0 nothing left to fix, 1 at least one error finding, 2 check itself couldn't run. */
 type ExitCode = 0 | 1 | 2
@@ -43,6 +43,15 @@ export const describeFailure = (failure: Failure): string =>
       CatalogInvalid: (error) => inFile(error._tag, error.file, error.message),
       BaselineInvalid: (error) => inFile(error._tag, error.file, error.message),
       SaveRefused: (error) => error.message,
+      GrowthBaseMissing: (error) =>
+        [
+          `The baseline growth check (on by default when CI is set) compares with the merge-base of HEAD and ${error.base}, ` +
+          `but git can't find one: ${error.message}`,
+          "Fix it in one of these ways:",
+          `  - fetch the base branch with its history: actions/checkout with fetch-depth: 0, or git fetch --unshallow origin ${error.base}`,
+          "  - pass --base with a ref this checkout has, such as --base origin/main",
+          "  - turn the growth check off for this run with --no-fail-on-baseline-growth"
+        ].join("\n"),
       UsageError: (error) => error.message
     })
   )

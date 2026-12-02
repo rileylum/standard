@@ -142,6 +142,17 @@ TypeScript errors, Effect errors and `standard:*` findings can't be baselined. I
 (`oxlint-disable`, `@ts-expect-error`, `fallow-ignore`, `@effect-diagnostics` and the rest) are findings
 themselves (`standard:inline-suppression`). Baseline the finding instead and record why in an ADR.
 
+### In CI
+
+With `CI` set, `check` also runs the growth check, which compares `.standard/baseline.json` with the one at the
+merge-base of `HEAD` and `--base` (default `main`). So does `--affected`, for its changed files. Both need that
+merge-base, and a shallow checkout usually doesn't have it: `check` then stops with exit 2 and says so. Give it the
+history in one of these ways:
+
+- check out with full history: `actions/checkout` with `fetch-depth: 0`, or `git fetch --unshallow origin main`;
+- name a ref the checkout has: `--base origin/main`;
+- turn the growth check off for that run: `--no-fail-on-baseline-growth` (only where another job runs it).
+
 ## This repo
 
 ```sh
