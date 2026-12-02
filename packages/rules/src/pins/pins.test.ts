@@ -20,6 +20,15 @@ const pkg = (file: string, json: Sections): PackageJson => {
 const root = (dependencies: Record<string, string>): PackageJson =>
   pkg("package.json", { dependencies, devDependencies: { typescript: TYPESCRIPT } })
 
+/** check on a root package.json that declares @standard/rules as a git dependency at the given ref. */
+const standardAt = (ref: string) =>
+  check([pkg("package.json", {
+    devDependencies: {
+      "@standard/rules": `git+ssh://git@example.com/org/standard.git#${ref}&path:packages/rules`,
+      typescript: "7.0.2"
+    }
+  })], { typescript: "7.0.2" })
+
 describe("pins.check: unpinned-dependency", () => {
   for (const spec of ["^1.2.0", "~1", "latest", ">=2"]) {
     it(`"${spec}" gives one finding`, () => {
@@ -58,16 +67,11 @@ describe("pins.check: unpinned-dependency", () => {
 
   it("@standard/rules pinned to a commit, not a v<semver> tag → unpinned-dependency saying the growth check needs the tag", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567"
-    const spec = (ref: string) => `git+ssh://git@example.com/org/standard.git#${ref}&path:packages/rules`
-    const findings = (ref: string) =>
-      check([pkg("package.json", { devDependencies: { "@standard/rules": spec(ref), typescript: "7.0.2" } })], {
-        typescript: "7.0.2"
-      })
-    const [onSha] = findings(sha)
+    const [onSha] = standardAt(sha)
     expect(onSha?.rule).toBe("unpinned-dependency")
     expect(onSha?.message).toContain("release tag")
-    expect(findings("v0.1.0")).toEqual([])
-    expect(findings("main").map((finding) => finding.rule)).toEqual(["unpinned-dependency"])
+    expect(standardAt("v0.1.0")).toEqual([])
+    expect(standardAt("main").map((finding) => finding.rule)).toEqual(["unpinned-dependency"])
   })
 
   it("covers dependencies, devDependencies and optionalDependencies of every package.json", () => {
