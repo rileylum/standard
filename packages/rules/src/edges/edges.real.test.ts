@@ -18,17 +18,17 @@ describe("edges on fixture copies through real fallow", () => {
       expect(yield* run("clean")).toEqual([])
     }).pipe(Effect.provide(realLayer)))
 
-  it.effect("edges-unused → one unused-dependency at platform's mayUse entry", () =>
+  it.effect("edges-unused → one unused-dependency at tools' mayUse entry", () =>
     Effect.gen(function*() {
       expect(yield* run("violations/edges-unused")).toEqual([{
         engine: "standard",
         rule: "unused-dependency",
         file: "standard.json",
-        line: 4,
-        col: 54,
+        line: 5,
+        col: 51,
         severity: "error",
-        message: "platform may use billing but imports nothing from it.",
-        fix: "Remove billing from platform.mayUse in standard.json."
+        message: "tools may use platform but imports nothing from it.",
+        fix: "Remove platform from tools.mayUse in standard.json."
       }])
     }).pipe(Effect.provide(realLayer)))
 })
