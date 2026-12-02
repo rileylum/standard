@@ -26,7 +26,7 @@ const BIN = "node_modules/@standard/rules/dist/main.js"
 
 const build = Effect.gen(function*() {
   const proc = yield* Process
-  const result = yield* proc.runBin({ pkg: "typescript", bin: "tsc" }, ["-p", "tsconfig.json"], packageDir)
+  const result = yield* proc.runBin({ pkg: "typescript", bin: "tsc" }, ["-p", "tsconfig.build.json"], packageDir)
   if (result.code !== 0) {
     return yield* Effect.die(new Error(`build failed: ${result.stdout}${result.stderr}`))
   }

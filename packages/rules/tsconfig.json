@@ -1,10 +1,9 @@
 {
   "extends": "./tsconfig/base.json",
   "compilerOptions": {
-    "rootDir": "src",
-    "outDir": "dist",
-    "types": ["node"]
+    "noEmit": true,
+    "types": ["node"],
+    "resolveJsonModule": true
   },
-  "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/**/testing/**"]
+  "include": ["src", "test", "oxlint/*.ts", "fallow/*.ts", "scripts"]
 }

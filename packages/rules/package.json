@@ -7,7 +7,7 @@
     "check": "dist/main.js"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "prepare": "pnpm run build"
   },
   "dependencies": {

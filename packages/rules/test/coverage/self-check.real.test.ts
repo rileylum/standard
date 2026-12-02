@@ -12,7 +12,7 @@ describe("the package's own check", () => {
   it.effect("pnpm check at the repo root exits 0", () =>
     Effect.gen(function*() {
       const process = yield* Process
-      const build = yield* process.runBin({ pkg: "typescript", bin: "tsc" }, ["-p", "tsconfig.json"], packageDir)
+      const build = yield* process.runBin({ pkg: "typescript", bin: "tsc" }, ["-p", "tsconfig.build.json"], packageDir)
       expect(build.code, build.stdout + build.stderr).toBe(0)
       // CI unset, as in the e2e tests, so the growth check's default doesn't follow the test runner's environment.
       const run = yield* process.run("env", ["-u", "CI", "pnpm", "--silent", "check"], repoRoot)
