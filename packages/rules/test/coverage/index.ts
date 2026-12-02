@@ -61,6 +61,27 @@ export const handWrittenOxlintIds = Effect.gen(function*() {
   return ids.filter((id) => id !== undefined)
 })
 
+/** Every rule doc under docs/rules, as path (relative to docs/rules) and text. */
+const ruleDocs = Effect.gen(function*() {
+  const files = yield* Files
+  const paths = (yield* files.list(`${docsDir}/rules`)).filter((path) => path.endsWith(".md"))
+  return yield* Effect.forEach(paths, (path) => files.read(`${docsDir}/rules/${path}`).pipe(Effect.map((text) => ({ path, text }))))
+})
+
+/**
+ * The rule docs whose frontmatter names an upstream url that their body doesn't link. A finding's See: is the shipped
+ * doc, so the doc is where a reader finds the upstream page.
+ */
+export const docsWithoutUpstreamLink = ruleDocs.pipe(
+  Effect.map((docs) =>
+    docs.flatMap(({ path, text }) => {
+      const url = /^url:\s*(\S+)\s*$/mu.exec(text)?.[1]
+      const body = text.replace(/^---\n[\s\S]*?\n---\n/u, "")
+      return url === undefined || body.includes(url) ? [] : [path]
+    })
+  )
+)
+
 /** The docs a generator would write differently or newly, and the generated docs on disk it wouldn't write. */
 interface Staleness {
   readonly changed: ReadonlyArray<string>

@@ -24,3 +24,5 @@ design.
 **Baselinable:** yes, as `check --save-baseline --rule fallow:unused-file`.
 
 **Why:** [context-map](../../adr/context-map.md).
+
+**Upstream:** fallow's page for the rule, https://fallow.tools/docs/rules/unused-file/

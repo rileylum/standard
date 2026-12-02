@@ -47,11 +47,11 @@ describe("catalog", () => {
       }])
     }).pipe(Effect.provide(filesLayer(docs))))
 
-  it.effect("uses the url as the doc when the entry has one, and strips quotes", () =>
+  it.effect("the doc is the shipped file even when the entry has an upstream url, and quotes are stripped", () =>
     Effect.gen(function*() {
       const catalog = yield* load("/docs")
       const [found] = yield* catalog.enrich([{ ...floating, engine: "oxlint", rule: "eslint/no-debugger" }])
-      expect(found?.doc).toBe("https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-debugger.html")
+      expect(found?.doc).toBe("/docs/rules/oxlint/inherited/eslint/no-debugger.md")
       expect(found?.fix).toBe("Follow the rule's documentation")
       expect(found?.adr).toBe("/docs/adr/effect-stack.md")
     }).pipe(Effect.provide(filesLayer(docs))))

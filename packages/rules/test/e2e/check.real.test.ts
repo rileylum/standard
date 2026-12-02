@@ -129,6 +129,14 @@ describe("fix text", () => {
       ])
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("a fallow finding's See: is the doc the package ships, not fallow's site", () =>
+    Effect.gen(function*() {
+      const run = yield* check(yield* copyFixture("violations/fallow-unused-export"))
+      expect(run.stdout).toContain(
+        "  See: node_modules/@standard/rules/docs/rules/fallow/unused-export.md (ADR: node_modules/@standard/rules/docs/adr/context-map.md)\n"
+      )
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("no main, bin or exports → unused-file on live code, with the catalog's fix naming entry points", () =>
     Effect.gen(function*() {
       const root = yield* copyFixture("clean")

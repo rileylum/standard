@@ -17,3 +17,5 @@ put the function in the module both may use; if neither may use the other, that 
 **Baselinable:** yes, as `check --save-baseline --rule fallow:code-duplication`.
 
 **Why:** [context-map](../../adr/context-map.md).
+
+**Upstream:** fallow's page for the rule, https://fallow.tools/docs/rules/code-duplication/

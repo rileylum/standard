@@ -7,6 +7,7 @@ import { load } from "../../src/catalog/index.ts"
 import { layer as platformLayer } from "../../src/platform/index.ts"
 import { packageDir } from "../support/index.ts"
 import {
+  docsWithoutUpstreamLink,
   effectRuleIds,
   fallowRuleIds,
   handWrittenOxlintIds,
@@ -18,6 +19,13 @@ import {
 } from "./index.ts"
 
 /** P7: every rule check can report has a catalog entry, and the generated entries are current. */
+
+describe("the shipped catalog: every doc", () => {
+  it.effect("links its upstream url in its body, since a finding's See: is the shipped doc", () =>
+    Effect.gen(function*() {
+      expect(yield* docsWithoutUpstreamLink).toEqual([])
+    }).pipe(Effect.provide(platformLayer)))
+})
 
 describe("the shipped catalog: tsgo and Effect", () => {
   it.effect("has an entry for ts:type-error and every Effect rule tsconfig/base.json reports", () =>

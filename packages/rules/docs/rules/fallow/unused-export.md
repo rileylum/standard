@@ -17,3 +17,5 @@ later": add it back in the change that needs it.
 **Baselinable:** yes, as `check --save-baseline --rule fallow:unused-export`.
 
 **Why:** [context-map](../../adr/context-map.md).
+
+**Upstream:** fallow's page for the rule, https://fallow.tools/docs/rules/unused-export/

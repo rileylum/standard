@@ -20,7 +20,10 @@ interface CatalogEntry {
   readonly id: string
   readonly fix: string
   readonly since: string
-  /** What a finding's doc becomes: the url when the doc has one, else the doc file's path. */
+  /**
+   * What a finding's doc becomes: the doc file's path, so the advice is readable offline. A doc with an upstream url
+   * links it in its body.
+   */
   readonly doc: string
   /** The ADR file's path. */
   readonly adr: string
@@ -100,7 +103,7 @@ export const load = Effect.fnUntraced(function*(
       id: meta.id,
       fix: meta.fix,
       since: meta.since,
-      doc: meta.url ?? join(displayDir, `rules/${doc}`),
+      doc: join(displayDir, `rules/${doc}`),
       adr: join(displayDir, adrFile)
     })
   }

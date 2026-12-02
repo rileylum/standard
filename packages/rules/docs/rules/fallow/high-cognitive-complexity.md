@@ -18,3 +18,5 @@ threshold for one function.
 **Baselinable:** yes, as `check --save-baseline --rule fallow:high-cognitive-complexity`.
 
 **Why:** [context-map](../../adr/context-map.md).
+
+**Upstream:** fallow's page for the rule, https://fallow.tools/docs/rules/high-cognitive-complexity/

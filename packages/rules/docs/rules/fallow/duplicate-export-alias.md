@@ -18,3 +18,5 @@ finding is a warning, so `check` still passes with it.
 **Baselinable:** yes, as `check --save-baseline --rule fallow:duplicate-export-alias`.
 
 **Why:** [context-map](../../adr/context-map.md).
+
+**Upstream:** fallow's page for the rule, https://fallow.tools/docs/rules/duplicate-export-alias/
