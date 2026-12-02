@@ -38,6 +38,7 @@ The package isn't on a registry. Install a release tag as a git dependency, pinn
 {
   "devDependencies": {
     "@standard/rules": "git+ssh://git@<host>/<owner>/standard.git#v0.1.0&path:packages/rules",
+    "@types/node": "24.19.4",
     "typescript": "7.0.2"
   },
   "dependencies": {
@@ -78,6 +79,9 @@ and not set `generateTrace`. Use one `tsconfig.json` that includes your sources:
   "include": ["src"]
 }
 ```
+
+`"types": ["node"]` needs `@types/node` in your devDependencies, as in the install example above; without it tsc
+stops with TS2688. Drop both if your code doesn't use Node's APIs.
 
 Add `check`'s generated files to `.gitignore`. Commit `.standard/baseline.json`.
 
