@@ -18,6 +18,11 @@ unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-al
   zone (its tests may use only the module's own `index.ts` and `testing/`, and the `testing/` test layers of the
   modules it may use) and a `testing/` zone, both listed before the module's own zone; a rule for every zone; and
   `requireAllFiles`. Test files and entry-file modules are fallow entry points.
+- A module's optional `entries` are globs of files a tool loads by path (plugins, scripts). They are fallow entry
+  points and never public files: other modules reach the module only through its `index.ts` (or `index.js`, for a
+  JavaScript module such as the package's `oxlint/`). Adding or widening an entries glob widens the map, so it
+  belongs to the design like a new edge; otherwise an entries line could make any file public and take a module out
+  of the boundary and unused-code checks.
 - Map drift is a failing finding: `standard:missing-module`, `standard:unmapped-file`,
   `standard:forbidden-dependency`, and (from the edges pass) `standard:unused-dependency`. None can be baselined.
 - Widening the map (a new module or edge) belongs to the design, in a map slice. Narrowing is allowed in any slice.

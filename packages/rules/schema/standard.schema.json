@@ -32,7 +32,7 @@
                 "pattern": "^(?!(?:.*\\/)?\\.\\.?(?:\\/|$))[A-Za-z0-9._@*?{},-]+(?:\\/[A-Za-z0-9._@*?{},-]+)*$",
                 "description": "A glob, relative to the project root and inside the module's folder, of files a tool loads by path, e.g. oxlint/plugins/*/index.js."
               },
-              "description": "Files a tool loads by path, so no import reaches them (plugins, scripts, a config): fallow treats them as entry points, and other modules may name them as they do the module's index.ts."
+              "description": "Files a tool loads by path, so no import reaches them (plugins, scripts, a config): fallow treats them as entry points. They are not public: other modules still reach the module only through its index.ts. Adding or widening an entry widens the map."
             }
           },
           "required": [

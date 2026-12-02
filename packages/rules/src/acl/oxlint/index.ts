@@ -1,18 +1,17 @@
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 import type { Engine, EngineFailed, Finding } from "../../findings/index.ts"
 import type { ProcessResult } from "../../platform/index.ts"
 import { Process } from "../../platform/index.ts"
+import { presetPath } from "../../../oxlint/index.js"
 import { failure, relativeTo } from "../engine/index.ts"
 
 const ENGINE = "oxlint"
 
 const require = createRequire(import.meta.url)
 
-/** The standard's oxlint preset, shipped as JavaScript because Node won't strip types under node_modules. */
-export const presetPath: string = fileURLToPath(new URL("../../../oxlint/preset.js", import.meta.url))
+export { presetPath }
 
 /**
  * How check runs oxlint: this package's oxlint, with OXLINT_TSGOLINT_PATH pointing at this package's

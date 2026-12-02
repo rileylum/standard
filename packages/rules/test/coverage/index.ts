@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
-import { generate, outputDir, readRegistry } from "../../fallow/gen-docs.ts"
+import { generate, outputDir, readRegistry } from "../../fallow/index.ts"
 import { ruleSchemaFile } from "../../src/acl/effect-tsgo/index.ts"
 import { RULE_IDS } from "../../src/acl/fallow/index.ts"
 import { decodePrintConfig, enabledRules, inheritedDocs } from "../../src/acl/oxlint/index.ts"

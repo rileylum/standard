@@ -224,6 +224,14 @@ describe("check stops with exit 2 when it can't give a verdict", () => {
       expect(run.code).toBe(2)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("an unknown flag → exit 2", () =>
+    Effect.gen(function*() {
+      const run = yield* check(yield* copyFixture("clean"), ["--no-such-flag"])
+      expect(run.code).toBe(2)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
+describe("check stops with exit 2 and says how to fix it", () => {
   it.effect("a committed symlink at .standard/fallow.json → exit 2, and the file it points at is untouched", () =>
     Effect.gen(function*() {
       const root = yield* copyFixture("clean")
@@ -276,12 +284,6 @@ describe("check stops with exit 2 when it can't give a verdict", () => {
       expect(run.stderr).toContain("--no-fail-on-baseline-growth")
       expect(run.code).toBe(2)
     }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("an unknown flag → exit 2", () =>
-    Effect.gen(function*() {
-      const run = yield* check(yield* copyFixture("clean"), ["--no-such-flag"])
-      expect(run.code).toBe(2)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
 describe("baselines", () => {

@@ -37,7 +37,7 @@ const Module = Schema.Struct({
   entries: Schema.optionalKey(
     Schema.Array(EntryGlob).annotate({
       description:
-        "Files a tool loads by path, so no import reaches them (plugins, scripts, a config): fallow treats them as entry points, and other modules may name them as they do the module's index.ts."
+        "Files a tool loads by path, so no import reaches them (plugins, scripts, a config): fallow treats them as entry points. They are not public: other modules still reach the module only through its index.ts. Adding or widening an entry widens the map."
     })
   )
 })
@@ -251,8 +251,9 @@ const moduleZones = (map: StandardMap, name: string, module: Module): ModuleConf
     zones: [
       { name: test, patterns: [`${module.path}/**/*.test.ts`] },
       { name: testing, patterns: [`${module.path}/testing/**`] },
-      // Files a tool loads by path are public too: other modules hand them to the tool (acl/oxlint passes the preset).
-      { name, patterns: [`${module.path}/**`], publicFiles: [`${module.path}/index.ts`, ...(module.entries ?? [])] }
+      // Entries are entry points only, never public (R2): other modules still reach the module through its index.ts.
+      // A JavaScript module's entry is index.js (oxlint/, whose files Node must load without type stripping).
+      { name, patterns: [`${module.path}/**`], publicFiles: [`${module.path}/index.ts`, `${module.path}/index.js`] }
     ],
     // Every zone gets a rule: a zone with none is allow-all in fallow.
     rules: [

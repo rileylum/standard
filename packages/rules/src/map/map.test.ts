@@ -12,6 +12,7 @@ const cleanJson = read("fixtures/clean/standard.json")
 
 const invalidText = (json: string) => Effect.flip(decode(json))
 const invalid = (map: object) => invalidText(JSON.stringify(map))
+const problems = (map: object) => invalid(map).pipe(Effect.map((error) => error.problems))
 
 describe("map decode", () => {
   it.effect("reads clean's standard.json", () =>
@@ -79,7 +80,6 @@ describe("map decode", () => {
 describe("decode's messages", () => {
   it.effect("say where the problem is and how to fix it, in standard.json's terms", () =>
     Effect.gen(function*() {
-      const problems = (json: unknown) => invalid(json).pipe(Effect.map((error) => error.problems))
       expect(yield* problems({ modules: { billing: { path: "src/billing/", mayUse: [] } } })).toEqual([
         "modules.billing.path: A module path is a folder (or one source file) relative to the project root, written " +
         "like src/billing: no globs, no ./ or ../, and no leading or trailing /. Fix the path."
@@ -130,10 +130,10 @@ const cleanConfig = {
     zones: [
       { name: "billing~test", patterns: ["src/billing/**/*.test.ts"] },
       { name: "billing~testing", patterns: ["src/billing/testing/**"] },
-      { name: "billing", patterns: ["src/billing/**"], publicFiles: ["src/billing/index.ts"] },
+      { name: "billing", patterns: ["src/billing/**"], publicFiles: ["src/billing/index.ts", "src/billing/index.js"] },
       { name: "platform~test", patterns: ["src/platform/**/*.test.ts"] },
       { name: "platform~testing", patterns: ["src/platform/testing/**"] },
-      { name: "platform", patterns: ["src/platform/**"], publicFiles: ["src/platform/index.ts"] }
+      { name: "platform", patterns: ["src/platform/**"], publicFiles: ["src/platform/index.ts", "src/platform/index.js"] }
     ],
     rules: [
       { from: "billing~test", allow: ["billing", "billing~testing", "platform", "platform~testing"] },
@@ -214,7 +214,7 @@ describe("toFallowConfig: zones, entries and lifted folders", () => {
     expect(rules).toContainEqual({ from: "billing~testing", allow: ["billing", "ledger", "main", "ledger~testing"] })
   })
 
-  it("a module's entries are fallow entry points, after its tests, and public files beside its index.ts", () => {
+  it("a module's entries are fallow entry points, after its tests, and never public files", () => {
     const withEntries: StandardMap = {
       modules: { ...bigger.modules, oxlint: { path: "oxlint", mayUse: [], entries: ["oxlint/plugins/*/index.js", "oxlint/gen.ts"] } }
     }
@@ -229,7 +229,7 @@ describe("toFallowConfig: zones, entries and lifted folders", () => {
     expect(toFallowConfig(withEntries).boundaries.zones).toContainEqual({
       name: "oxlint",
       patterns: ["oxlint/**"],
-      publicFiles: ["oxlint/index.ts", "oxlint/plugins/*/index.js", "oxlint/gen.ts"]
+      publicFiles: ["oxlint/index.ts", "oxlint/index.js"]
     })
   })
 

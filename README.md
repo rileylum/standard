@@ -94,8 +94,11 @@ each one may import:
   (`src/main.ts`) for a module that is one file. Paths can't nest.
 - **mayUse** lists the modules this one may import. Other modules reach a folder module only through its `index.ts`,
   and its tests may use its own `testing/` folder, plus the `index.ts` and `testing/` of each module in `mayUse`.
+- **mayUse** reaches a module only through its `index.ts` (or `index.js`, for a JavaScript module).
 - **entries** (optional) lists globs of files that a tool loads by path, such as a lint plugin, inside the
-  module's folder. They count as entry points and as public files.
+  module's folder. They count as entry points, so they aren't reported as unused, but they are not public: another
+  module that needs something from one imports it through that module's index. Adding or widening an entries glob
+  widens the map, like adding an edge.
 
 Each module's `testing/` folder holds its test layers and fakes. `check` regenerates fallow's config from this map on
 every run. Every way the map and the tree can disagree is a finding:
