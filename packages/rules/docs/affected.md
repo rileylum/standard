@@ -19,7 +19,7 @@ aren't in the set.
 | Engine | Under --affected |
 | --- | --- |
 | oxlint | only the changed files |
-| fallow | `--changed-since <merge-base commit>` |
+| fallow | `--changed-since <merge-base commit>`, unless `standard.json` changed: then the whole project, because a map edit can change the verdict on every import |
 | tsgo, effect-tsgo | the whole project, always: a changed export can break a file nobody edited |
 | unused-dependency, pins, inline suppressions | the whole project, always |
 

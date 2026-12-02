@@ -391,6 +391,19 @@ describe("--affected", () => {
       expect(run.code).toBe(1)
     }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("a standard.json edit that forbids an existing import → reported, as in a full run", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      const map = yield* read(`${root}/standard.json`)
+      yield* write(root, "standard.json", map.replace('"mayUse": ["platform"]', '"mayUse": []'))
+      yield* commitAll(root, "narrow billing's map")
+
+      const affected = yield* check(root, ["--affected", "--format", "json"])
+      expect(rulesOf(affected)).toContain("standard:forbidden-dependency")
+      expect(affected.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("a committed file named like an oxlint flag is linted as a path, not obeyed", () =>
     Effect.gen(function*() {
       const root = yield* copyFixture("clean")

@@ -211,6 +211,14 @@ describe("acl/fallow engine", () => {
       expect(call?.args.slice(-2)).toEqual(["--changed-since", "abc123"])
     }).pipe(Effect.provide(fakes(() => recordings.clean))))
 
+  it.effect("standard.json among ctx.files → the whole project: no --changed-since", () =>
+    Effect.gen(function*() {
+      const engine = yield* make(cleanMap)
+      yield* engine.run({ root: ROOT, files: ["src/billing/index.ts", "standard.json"], baseRef: "abc123" })
+      const [call] = yield* Ref.get(yield* ProcessCalls)
+      expect(call?.args).not.toContain("--changed-since")
+    }).pipe(Effect.provide(fakes(() => recordings.clean))))
+
   it.effect("ctx.files = [] → no findings, and fallow isn't run", () =>
     Effect.gen(function*() {
       const engine = yield* make(cleanMap)

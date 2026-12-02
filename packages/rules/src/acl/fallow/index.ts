@@ -1,6 +1,6 @@
 import { Effect, Option, Record, Schema } from "effect"
 import type { Engine, EngineFailed, Finding, Severity } from "../../findings/index.ts"
-import { renderConfig, toEdgesConfig, toFallowConfig, zoneOwner } from "../../map/index.ts"
+import { MAP_FILE, renderConfig, toEdgesConfig, toFallowConfig, zoneOwner } from "../../map/index.ts"
 import type { StandardMap } from "../../map/index.ts"
 import { Files, Process } from "../../platform/index.ts"
 import type { PackageBin, ProcessResult } from "../../platform/index.ts"
@@ -383,7 +383,8 @@ const join = (root: string, path: string) => `${root.replace(/\/+$/, "")}/${path
 
 /**
  * The fallow engine for a map: writes .standard/fallow.json from it, then runs bare fallow, narrowed to changes since
- * ctx.baseRef when that is set. ctx.files = [] means nothing changed, so fallow isn't run.
+ * ctx.baseRef when that is set. ctx.files = [] means nothing changed, so fallow isn't run. A change to standard.json
+ * runs fallow on the whole project (R1): a map edit can change the verdict on every import, edited or not.
  */
 export const make = (map: StandardMap): Effect.Effect<Engine, never, Process | Files> =>
   Effect.gen(function*() {
@@ -395,7 +396,8 @@ export const make = (map: StandardMap): Effect.Effect<Engine, never, Process | F
         if (ctx.files !== undefined && ctx.files.length === 0) {
           return Effect.succeed([])
         }
-        const { args, bin } = command(ctx.baseRef)
+        const mapChanged = ctx.files?.includes(MAP_FILE) === true
+        const { args, bin } = command(mapChanged ? undefined : ctx.baseRef)
         return files.write(join(ctx.root, CONFIG_FILE), renderConfig(toFallowConfig(map))).pipe(
           Effect.andThen(process.runBin(bin, args, ctx.root)),
           Effect.mapError((error) => failed(error.message)),

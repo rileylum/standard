@@ -121,7 +121,7 @@ pnpm exec check --affected         # lint and analyse only what this branch chan
 | --- | --- |
 | `--root <dir>` | the project to check (default `.`) |
 | `--format human\|json` | one block per finding, or `{ "findings": [...] }` (default `human`) |
-| `--affected` | oxlint gets only the files changed since the merge-base with `--base`, plus untracked files, and fallow gets `--changed-since`. tsc, effect-tsgo, unused edges, pins and suppressions always cover the whole project. |
+| `--affected` | oxlint gets only the files changed since the merge-base with `--base`, plus untracked files, and fallow gets `--changed-since` (the whole project when `standard.json` changed). tsc, effect-tsgo, unused edges, pins and suppressions always cover the whole project. |
 | `--base <ref>` | the branch `--affected` and the growth check measure from (default `main`) |
 | `--save-baseline` | write `.standard/baseline.json` from this run's baselinable findings. Refused with `--affected`. |
 | `--rule <id>` | with `--save-baseline`: replace only this rule's counts |
