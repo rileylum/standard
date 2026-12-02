@@ -164,7 +164,7 @@ describe("acl/oxlint engine", () => {
       const calls = yield* Ref.get(yield* ProcessCalls)
       expect(calls.map((call) => [call.cmd, call.cwd])).toEqual([["env", ROOT]])
       expect(calls[0]?.args[0]).toMatch(/^OXLINT_TSGOLINT_PATH=.*tsgolint/)
-      expect(argsOf(calls)).toEqual([["-c", presetPath, "-f", "json", "src/billing/index.ts"]])
+      expect(argsOf(calls)).toEqual([["-c", presetPath, "-f", "json", "--", "src/billing/index.ts"]])
     }).pipe(Effect.provide(processLayer(() => recordings["violations/oxlint-eslint-no-console"]))))
 
   it.effect("without ctx.files lints the whole project: no paths", () =>
@@ -188,7 +188,7 @@ describe("acl/oxlint engine", () => {
       const files = ["a.ts", "b.tsx", "c.mts", "d.cts", "e.js", "f.jsx", "g.mjs", "h.cjs", "i.json", "j.md"]
       yield* engine.run({ root: ROOT, files })
       const [args] = argsOf(yield* Ref.get(yield* ProcessCalls))
-      expect(args?.slice(4)).toEqual(files.slice(0, 8))
+      expect(args?.slice(4)).toEqual(["--", ...files.slice(0, 8)])
     }).pipe(Effect.provide(processLayer(() => recordings.clean))))
 })
 

@@ -338,6 +338,22 @@ describe("--affected", () => {
       expect(run.code).toBe(1)
     }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("a committed file named like an oxlint flag is linted as a path, not obeyed", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      yield* append(root, "src/billing/index.ts", "console.log(\"leak\")\n")
+      // fallow skips the planted file (git-ignored, force-added); oxlint must still see the real violation.
+      yield* write(root, ".gitignore", `${yield* read(`${root}/.gitignore`)}--ignore-pattern=**.ts\n`)
+      yield* write(root, "--ignore-pattern=**.ts", "")
+      yield* git(root, ["add", "-f", "--", "--ignore-pattern=**.ts"])
+      yield* commitAll(root, "a violation and a flag-named file")
+
+      const run = yield* check(root, ["--affected", "--format", "json"])
+      expect(oxlintFindings(run)).toContain("eslint/no-console src/billing/index.ts")
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("no change since main → nothing to lint, exit 0", () =>
     Effect.gen(function*() {
       const run = yield* check(yield* copyFixture("clean"), ["--affected", "--format", "json"])

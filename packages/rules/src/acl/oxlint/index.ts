@@ -45,13 +45,16 @@ export const resolveCommand = (): Command => ({
   prefix: [`OXLINT_TSGOLINT_PATH=${binPath("oxlint-tsgolint", "tsgolint")}`, process.execPath, binPath("oxlint", "oxlint")]
 })
 
-/** The arguments after the oxlint binary for a lint run; files left out lints the whole project. */
+/**
+ * The arguments after the oxlint binary for a lint run; files left out lints the whole project. The file list comes
+ * after `--`, so a committed file named like a flag (`--ignore-pattern=**.ts`) is linted as a path, not obeyed.
+ */
 export const lintArgs = (files?: ReadonlyArray<string>): ReadonlyArray<string> => [
   "-c",
   presetPath,
   "-f",
   "json",
-  ...(files ?? [])
+  ...(files === undefined ? [] : ["--", ...files])
 ]
 
 /** The arguments that print the preset as oxlint resolves it, for the catalog's inherited entries. */
