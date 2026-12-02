@@ -240,6 +240,35 @@ const oxlintFindings = (run: Run): ReadonlyArray<string> =>
     .map((finding) => `${finding.rule} ${finding.file}`)
     .sort()
 
+/**
+ * Commits billing/helper.ts with double and triple, and billing/bulk.ts, the only user of triple; billing's entry
+ * re-exports bulk and double.
+ */
+const addPricing = (root: string) =>
+  Effect.gen(function*() {
+    yield* write(root, "src/billing/helper.ts", [
+      "/** Doubles a price. */",
+      "export const double = (cents: number): number => cents * 2",
+      "",
+      "/** Triples a price. */",
+      "export const triple = (cents: number): number => cents * 3",
+      ""
+    ].join("\n"))
+    yield* write(root, "src/billing/bulk.ts", [
+      "import { triple } from \"./helper.ts\"",
+      "",
+      "/** The price of three seats. */",
+      "export const bulk = (cents: number): number => triple(cents)",
+      ""
+    ].join("\n"))
+    yield* append(root, "src/billing/index.ts", "\nexport { bulk } from \"./bulk.ts\"\nexport { double } from \"./helper.ts\"\n")
+    yield* commitAll(root, "helper and its users")
+  })
+
+/** The files of a run's fallow:unused-export findings. */
+const unusedExportFiles = (run: Run): ReadonlyArray<string> =>
+  findingsOf(run).filter((finding) => finding.rule === "unused-export").map((finding) => finding.file)
+
 describe("--affected", () => {
   it.effect("an old max-lines violation on main and a new one on the branch → only the new one", () =>
     Effect.gen(function*() {
@@ -258,34 +287,6 @@ describe("--affected", () => {
       expect(oxlintFindings(full)).toEqual(["eslint/max-lines src/billing/new.ts", "eslint/max-lines src/billing/old.ts"])
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
-  it.effect("a changed export that breaks an unedited file → still reported", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
-      const fs = yield* FileSystem.FileSystem
-      const platform = yield* fs.readFileString(`${root}/src/platform/index.ts`)
-      yield* fs.writeFileString(`${root}/src/platform/index.ts`, platform.replace("export const logLine", "export const writeLine"))
-      yield* commitAll(root, "rename an export")
-
-      const run = yield* check(root, ["--affected", "--format", "json"])
-      expect(findingsOf(run).filter((finding) => finding.engine === "ts").map((finding) => finding.file)).toContain(
-        "src/billing/index.ts"
-      )
-      expect(run.code).toBe(1)
-    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("a standard.json edit that forbids an existing import → reported, as in a full run", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
-      const map = yield* read(`${root}/standard.json`)
-      yield* write(root, "standard.json", map.replace('"mayUse": ["platform"]', '"mayUse": []'))
-      yield* commitAll(root, "narrow billing's map")
-
-      const affected = yield* check(root, ["--affected", "--format", "json"])
-      expect(rulesOf(affected)).toContain("standard:forbidden-dependency")
-      expect(affected.code).toBe(1)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
   it.effect("a committed file named like an oxlint flag is linted as a path, not obeyed", () =>
     Effect.gen(function*() {
@@ -309,4 +310,54 @@ describe("--affected", () => {
       expect(findingsOf(run)).toEqual([])
       expect(run.code).toBe(0)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
+describe("--affected: changes that reach files they didn't touch", () => {
+  it.effect("a changed export that breaks an unedited file → still reported", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      const fs = yield* FileSystem.FileSystem
+      const platform = yield* fs.readFileString(`${root}/src/platform/index.ts`)
+      yield* fs.writeFileString(`${root}/src/platform/index.ts`, platform.replace("export const logLine", "export const writeLine"))
+      yield* commitAll(root, "rename an export")
+
+      const run = yield* check(root, ["--affected", "--format", "json"])
+      expect(findingsOf(run).filter((finding) => finding.engine === "ts").map((finding) => finding.file)).toContain(
+        "src/billing/index.ts"
+      )
+      expect(run.code).toBe(1)
+    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("deleting the last user of an export → its unused-export is reported, as in a full run", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* addPricing(root)
+      expect((yield* check(root, ["--format", "json"])).code).toBe(0)
+
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      yield* git(root, ["rm", "--quiet", "src/billing/bulk.ts"])
+      const entry = yield* read(`${root}/src/billing/index.ts`)
+      yield* write(root, "src/billing/index.ts", entry.replace("export { bulk } from \"./bulk.ts\"\n", ""))
+      yield* commitAll(root, "drop bulk pricing")
+
+      expect(unusedExportFiles(yield* check(root, ["--format", "json"]))).toEqual(["src/billing/helper.ts"])
+      const affected = yield* check(root, ["--affected", "--format", "json"])
+      expect(unusedExportFiles(affected)).toEqual(["src/billing/helper.ts"])
+      expect(affected.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("a standard.json edit that forbids an existing import → reported, as in a full run", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      const map = yield* read(`${root}/standard.json`)
+      yield* write(root, "standard.json", map.replace('"mayUse": ["platform"]', '"mayUse": []'))
+      yield* commitAll(root, "narrow billing's map")
+
+      const affected = yield* check(root, ["--affected", "--format", "json"])
+      expect(rulesOf(affected)).toContain("standard:forbidden-dependency")
+      expect(affected.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
 })

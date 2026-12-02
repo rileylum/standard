@@ -96,6 +96,7 @@ const platform = (setup: Setup = {}) =>
           ? Effect.fail(new GitFailed({ args: ["merge-base", "HEAD", "main"], message: "fatal: Not a valid object name main" }))
           : Effect.succeed("base-sha"),
       changedFiles: () => Effect.succeed(["src/app/index.ts"]),
+      deletedFiles: () => Effect.succeed([]),
       show: (_root, _ref, path) => Effect.succeed(Option.fromNullishOr(setup.atBase?.[path]))
     }),
     processLayer(() => ({ code: 0, stdout: `{"boundary_violations":[]}`, stderr: "" }))
@@ -129,11 +130,13 @@ describe("pipeline: stages", () => {
         expect(Option.isNone(outcome.saved)).toBe(true)
       })).pipe(Effect.provide(platform())))
 
-  it.effect("--affected narrows the engines to the changed files and the merge-base", () =>
+  it.effect("--affected narrows the engines to the changed files and the merge-base, and names deleted files", () =>
     withEngine([], (d, calls) =>
       Effect.gen(function*() {
         yield* pipeline(options({ affected: true }), d)
-        expect(yield* Ref.get(calls)).toEqual([{ root: ROOT, files: ["src/app/index.ts"], baseRef: "base-sha" }])
+        expect(yield* Ref.get(calls)).toEqual([
+          { root: ROOT, files: ["src/app/index.ts"], deleted: [], baseRef: "base-sha" }
+        ])
       })).pipe(Effect.provide(platform())))
 
   it.effect("a module with no folder → standard:missing-module", () =>

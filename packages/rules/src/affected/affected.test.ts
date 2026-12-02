@@ -20,11 +20,19 @@ describe("affected.changedFiles", () => {
           asked.push(`changedFiles ${root} ${from}`)
           return Effect.succeed(["src/b.ts", "src/a.ts", "src/new.ts"])
         },
+        deletedFiles: (root, from) => {
+          asked.push(`deletedFiles ${root} ${from}`)
+          return Effect.succeed(["src/z.ts", "src/gone.ts"])
+        },
         untracked: () => Effect.succeed(["src/new.ts", "src/c.ts"])
       })
       const result = yield* changedFiles(ROOT).pipe(Effect.provide(layer))
-      expect(result).toEqual({ files: ["src/a.ts", "src/b.ts", "src/c.ts", "src/new.ts"], baseRef: SHA })
-      expect(asked).toEqual([`mergeBase ${ROOT} main`, `changedFiles ${ROOT} ${SHA}`])
+      expect(result).toEqual({
+        files: ["src/a.ts", "src/b.ts", "src/c.ts", "src/new.ts"],
+        deleted: ["src/gone.ts", "src/z.ts"],
+        baseRef: SHA
+      })
+      expect(asked).toEqual([`mergeBase ${ROOT} main`, `changedFiles ${ROOT} ${SHA}`, `deletedFiles ${ROOT} ${SHA}`])
     }))
 
   it.effect("measures from the merge-base with the given base", () =>
@@ -32,9 +40,14 @@ describe("affected.changedFiles", () => {
       const layer = gitLayer({
         mergeBase: (_root, ref) => Effect.succeed(ref === "develop" ? SHA : "wrong"),
         changedFiles: () => Effect.succeed([]),
+        deletedFiles: () => Effect.succeed([]),
         untracked: () => Effect.succeed([])
       })
-      expect(yield* changedFiles(ROOT, "develop").pipe(Effect.provide(layer))).toEqual({ files: [], baseRef: SHA })
+      expect(yield* changedFiles(ROOT, "develop").pipe(Effect.provide(layer))).toEqual({
+        files: [],
+        deleted: [],
+        baseRef: SHA
+      })
     }))
 
   it.effect("a missing repo gives NotAGitRepo", () =>

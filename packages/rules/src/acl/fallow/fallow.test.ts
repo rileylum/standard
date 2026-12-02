@@ -245,6 +245,24 @@ describe("acl/fallow engine", () => {
       expect(call?.args).not.toContain("--changed-since")
     }).pipe(Effect.provide(fakes(() => recordings.clean))))
 
+  it.effect("a package.json among ctx.files, at the root or nested → the whole project: no --changed-since", () =>
+    Effect.gen(function*() {
+      const engine = yield* make(cleanMap)
+      yield* engine.run({ root: ROOT, files: ["package.json"], baseRef: "abc123" })
+      yield* engine.run({ root: ROOT, files: ["packages/a/package.json"], baseRef: "abc123" })
+      const calls = yield* Ref.get(yield* ProcessCalls)
+      expect(calls.map((call) => call.args.includes("--changed-since"))).toEqual([false, false])
+    }).pipe(Effect.provide(fakes(() => recordings.clean))))
+
+  it.effect("a deleted file → the whole project, even when no other file changed", () =>
+    Effect.gen(function*() {
+      const engine = yield* make(cleanMap)
+      yield* engine.run({ root: ROOT, files: [], deleted: ["src/billing/bulk.ts"], baseRef: "abc123" })
+      const calls = yield* Ref.get(yield* ProcessCalls)
+      expect(calls).toHaveLength(1)
+      expect(calls[0]?.args).not.toContain("--changed-since")
+    }).pipe(Effect.provide(fakes(() => recordings.clean))))
+
   it.effect("ctx.files = [] → no findings, and fallow isn't run", () =>
     Effect.gen(function*() {
       const engine = yield* make(cleanMap)

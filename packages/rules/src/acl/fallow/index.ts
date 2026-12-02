@@ -1,5 +1,5 @@
 import { Effect, Option, Record, Schema } from "effect"
-import type { Engine, EngineFailed, Finding, Severity } from "../../findings/index.ts"
+import type { Engine, EngineContext, EngineFailed, Finding, Severity } from "../../findings/index.ts"
 import { MAP_FILE, renderConfig, toEdgesConfig, toFallowConfig, zoneOwner } from "../../map/index.ts"
 import type { StandardMap } from "../../map/index.ts"
 import { Files, Process } from "../../platform/index.ts"
@@ -390,9 +390,17 @@ export const decodeEdges = (result: ProcessResult): Effect.Effect<ReadonlyArray<
 const join = (root: string, path: string) => `${root.replace(/\/+$/, "")}/${path}`
 
 /**
+ * Whether a narrowed run must still look at the whole project, because the change can alter the verdict on files it
+ * didn't touch: standard.json (R1: a map edit can change the verdict on every import), any package.json (it decides
+ * entry points and dependencies), or a deleted file (it may have been the last user of an export or a file).
+ */
+const needsWholeProject = (ctx: EngineContext): boolean =>
+  (ctx.deleted ?? []).length > 0 ||
+  (ctx.files ?? []).some((file) => file === MAP_FILE || file === "package.json" || file.endsWith("/package.json"))
+
+/**
  * The fallow engine for a map: writes .standard/fallow.json from it, then runs bare fallow, narrowed to changes since
- * ctx.baseRef when that is set. ctx.files = [] means nothing changed, so fallow isn't run. A change to standard.json
- * runs fallow on the whole project (R1): a map edit can change the verdict on every import, edited or not.
+ * ctx.baseRef when that is set, unless needsWholeProject. Nothing changed or deleted means fallow isn't run.
  */
 export const make = (map: StandardMap): Effect.Effect<Engine, never, Process | Files> =>
   Effect.gen(function*() {
@@ -401,11 +409,10 @@ export const make = (map: StandardMap): Effect.Effect<Engine, never, Process | F
     return {
       name: ENGINE,
       run: (ctx) => {
-        if (ctx.files !== undefined && ctx.files.length === 0) {
+        if (ctx.files !== undefined && ctx.files.length === 0 && (ctx.deleted ?? []).length === 0) {
           return Effect.succeed([])
         }
-        const mapChanged = ctx.files?.includes(MAP_FILE) === true
-        const { args, bin } = command(mapChanged ? undefined : ctx.baseRef)
+        const { args, bin } = command(needsWholeProject(ctx) ? undefined : ctx.baseRef)
         return files.write(join(ctx.root, CONFIG_FILE), renderConfig(toFallowConfig(map))).pipe(
           Effect.andThen(process.runBin(bin, args, ctx.root)),
           Effect.mapError((error) => failed(error.message)),

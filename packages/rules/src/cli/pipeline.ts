@@ -139,7 +139,7 @@ const collect = (options: Options, deps: Deps) =>
     const scope = options.affected ? Option.some(yield* affectedScope(options)) : Option.none()
     const ctx: EngineContext = Option.match(scope, {
       onNone: () => ({ root: options.root }),
-      onSome: ({ baseRef, files }) => ({ root: options.root, files, baseRef })
+      onSome: ({ baseRef, deleted, files }) => ({ root: options.root, files, deleted, baseRef })
     })
     const engines = yield* deps.engines(map)
     const stages = yield* Effect.all([

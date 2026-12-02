@@ -95,6 +95,7 @@ export const gitLayer = (script: Partial<Git["Service"]>): Layer.Layer<Git> =>
     Git.of({
       mergeBase: unscripted("mergeBase"),
       changedFiles: unscripted("changedFiles"),
+      deletedFiles: unscripted("deletedFiles"),
       untracked: unscripted("untracked"),
       tracked: unscripted("tracked"),
       show: unscripted("show"),

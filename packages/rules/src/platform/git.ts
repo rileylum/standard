@@ -11,6 +11,8 @@ export class Git extends Context.Service<Git, {
   readonly mergeBase: (root: string, ref: string) => Effect.Effect<string, GitFailed>
   /** Files that differ between `from` and the working tree; deletions are left out, a rename gives its new path. */
   readonly changedFiles: (root: string, from: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
+  /** Files that exist at `from` and are gone from the working tree; a rename isn't a deletion. */
+  readonly deletedFiles: (root: string, from: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
   /** Untracked files that git does not ignore. */
   readonly untracked: (root: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
   readonly tracked: (root: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
@@ -40,6 +42,8 @@ export class Git extends Context.Service<Git, {
         mergeBase: (root, ref) => git(root, ["merge-base", "HEAD", ref]).pipe(Effect.map((out) => out.trim())),
         changedFiles: (root, from) =>
           paths(root, ["diff", "--name-only", "-z", "--relative", "--find-renames", "--diff-filter=d", from]),
+        deletedFiles: (root, from) =>
+          paths(root, ["diff", "--name-only", "-z", "--relative", "--find-renames", "--diff-filter=D", from]),
         untracked: (root) => paths(root, ["ls-files", "-z", "--others", "--exclude-standard"]),
         tracked: (root) => paths(root, ["ls-files", "-z"]),
         show: (root, ref, path) =>

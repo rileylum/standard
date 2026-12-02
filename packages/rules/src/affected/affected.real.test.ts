@@ -36,8 +36,27 @@ describe("affected.changedFiles on a real repo", () => {
 
       expect(yield* changedFiles(root)).toEqual({
         files: ["src/billing/extra.ts", "src/billing/index.ts"],
+        deleted: [],
         baseRef: mainSha
       })
+    }).pipe(Effect.provide(realLayer)))
+
+  it.effect("a file deleted on the branch is in deleted, not files; a renamed one counts under its new path", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const files = yield* Files
+      yield* files.write(`${root}/src/billing/extra.ts`, "export const extra = 1\n")
+      yield* files.write(`${root}/src/billing/moved.ts`, "export const moved = 1\n")
+      yield* run(root, ["add", "-A"])
+      yield* run(root, [...commit, "--quiet", "-m", "two more files"])
+      yield* run(root, ["switch", "--quiet", "-c", "work"])
+      yield* run(root, ["rm", "--quiet", "src/billing/extra.ts"])
+      yield* run(root, ["mv", "src/billing/moved.ts", "src/billing/renamed.ts"])
+      yield* run(root, [...commit, "--quiet", "-m", "delete one, rename one"])
+
+      const changed = yield* changedFiles(root)
+      expect(changed.files).toEqual(["src/billing/renamed.ts"])
+      expect(changed.deleted).toEqual(["src/billing/extra.ts"])
     }).pipe(Effect.provide(realLayer)))
 
   it.effect("a folder outside any repo gives NotAGitRepo", () =>

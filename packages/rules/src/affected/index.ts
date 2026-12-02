@@ -11,6 +11,8 @@ export class NotAGitRepo extends Schema.TaggedError<NotAGitRepo>()("NotAGitRepo"
 /** What --affected narrows to: changed paths relative to the root, and the merge-base commit they're measured from. */
 interface Affected {
   readonly files: ReadonlyArray<string>
+  /** Paths deleted since the merge-base. A deletion changes no remaining file, but can change the verdict on them. */
+  readonly deleted: ReadonlyArray<string>
   /** The merge-base commit; fallow's --changed-since gets this. */
   readonly baseRef: string
 }
@@ -23,7 +25,7 @@ export const asNotAGitRepo = (root: string) => (error: GitFailed): NotAGitRepo |
 
 /**
  * The files changed since the merge-base of HEAD and base, plus untracked files git doesn't ignore: sorted, without
- * duplicates. Deleted paths are left out, and a rename counts as its new path.
+ * duplicates. Deleted paths are listed apart, in deleted, and a rename counts as its new path.
  */
 export const changedFiles = (
   root: string,
@@ -32,8 +34,9 @@ export const changedFiles = (
   Effect.gen(function*() {
     const git = yield* Git
     const baseRef = yield* git.mergeBase(root, base).pipe(Effect.mapError(asNotAGitRepo(root)))
-    const [changed, untracked] = yield* Effect.all([git.changedFiles(root, baseRef), git.untracked(root)], {
-      concurrency: 2
-    })
-    return { files: [...new Set([...changed, ...untracked])].sort(), baseRef }
+    const [changed, deleted, untracked] = yield* Effect.all(
+      [git.changedFiles(root, baseRef), git.deletedFiles(root, baseRef), git.untracked(root)],
+      { concurrency: 3 }
+    )
+    return { files: [...new Set([...changed, ...untracked])].sort(), deleted: [...deleted].sort(), baseRef }
   })

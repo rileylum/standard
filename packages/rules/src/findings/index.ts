@@ -28,8 +28,10 @@ export const ruleId = (finding: Pick<Finding, "engine" | "rule">): string => `${
 
 export interface EngineContext {
   readonly root: string
-  /** Files to narrow to; left out means the whole project, [] means nothing changed. */
+  /** Files to narrow to; left out means the whole project, [] means no file changed. */
   readonly files?: ReadonlyArray<string>
+  /** With files: the paths deleted since baseRef, which files leaves out. */
+  readonly deleted?: ReadonlyArray<string>
   /** The ref changes are counted from, for engines that narrow by ref. */
   readonly baseRef?: string
 }

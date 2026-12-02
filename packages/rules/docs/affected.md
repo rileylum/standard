@@ -10,7 +10,8 @@ The changed set is:
   (committed, staged or not), plus
 - every untracked file git doesn't ignore.
 
-Deleted files are left out, and a renamed file counts under its new path. The base branch is `main`;
+A renamed file counts under its new path. Deleted files aren't in the set, since there's nothing left to lint, but
+`check` notes them: a deletion can change the verdict on files that remain (below). The base branch is `main`;
 `--base <ref>` picks another. Commits that landed on the base after you branched aren't yours, so they
 aren't in the set.
 
@@ -19,12 +20,16 @@ aren't in the set.
 | Engine | Under --affected |
 | --- | --- |
 | oxlint | only the changed files |
-| fallow | `--changed-since <merge-base commit>`, unless `standard.json` changed: then the whole project, because a map edit can change the verdict on every import |
+| fallow | `--changed-since <merge-base commit>`, unless `standard.json` or any `package.json` changed, or a file was deleted: then the whole project. A map edit can change the verdict on every import, a `package.json` decides entry points and dependencies, and a deleted file may have been the last user of an export or a file |
 | tsgo, effect-tsgo | the whole project, always: a changed export can break a file nobody edited |
 | unused-dependency, pins, inline suppressions | the whole project, always |
 
 The baseline still applies. `--save-baseline` is refused under `--affected` (exit 2), because a scoped run
 would erase counts for files it didn't look at.
+
+Known limit: fallow's `--changed-since` reports only on changed files. An edit that removes the last use of an
+export in another file (rather than deleting the file that used it) leaves that export's `fallow:unused-export`
+unreported until a full run. CI runs `check` on the whole project, so it's caught there.
 
 ## Errors
 
