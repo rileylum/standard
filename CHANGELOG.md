@@ -24,6 +24,9 @@ oxlint-tsgolint 7.0.2009, @oxlint/plugins 1.95.0 and @cloudflare/oxlint-config 0
 Consumers declare `typescript` 7.0.2 and an exact `effect` 4.x themselves (`standard:typescript-version`,
 `standard:effect-version`).
 
+Output: human output lists each error in full, then the warnings as one line per rule with a count and the fix;
+`--warnings` lists each warning in full. `--format json` always has every finding.
+
 Adopting on an existing project: write `standard.json`, run `pnpm exec check`, then either baseline every
 baselinable finding at once with `pnpm exec check --save-baseline` (this counts warnings too) or rule by rule with
 the commands below. Findings of the rules that can't be baselined must be fixed first.

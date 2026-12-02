@@ -120,6 +120,29 @@ describe("check on fixture copies", () => {
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
+describe("human output: warnings (R14)", () => {
+  it.effect("by default a rule's warnings are one line with a count and the fix; --warnings lists each one", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("violations/fallow-duplicate-export-alias")
+      const summarised = yield* check(root)
+      expect(summarised.stdout).toBe(
+        [
+          "Warnings, by rule (--warnings lists each one):",
+          "  1 warning  fallow:duplicate-export-alias  Fix: Keep one name for the binding and remove the other export names, after moving their importers to the kept name.",
+          "",
+          "0 errors, 1 warning",
+          ""
+        ].join("\n")
+      )
+      expect(summarised.code).toBe(0)
+
+      const listed = yield* check(root, ["--warnings"])
+      expect(listed.stdout).toMatch(
+        /^src\/billing\/index\.ts:14:10 {2}warning {2}fallow:duplicate-export-alias\n {2}One module exports .+\n {2}Fix: .+\n {2}See: node_modules\/@standard\/rules\/docs\/rules\/fallow\/duplicate-export-alias\.md .+\n\n0 errors, 1 warning\n$/u
+      )
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
 describe("fix text", () => {
   it.effect("a fallow rule with a hand-written doc → the doc's fix, not fallow's action", () =>
     Effect.gen(function*() {

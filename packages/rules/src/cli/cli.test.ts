@@ -298,6 +298,7 @@ describe("run", () => {
     Effect.gen(function*() {
       expect(yield* exit(["--root", ROOT], [])).toBe(0)
       expect(yield* exit(["--root", ROOT], [finding("warning", "src/a.ts", 1)])).toBe(0)
+      expect(yield* exit(["--root", ROOT, "--warnings"], [finding("warning", "src/a.ts", 1)])).toBe(0)
       expect(yield* exit(["--root", ROOT, "--format", "json"], [finding("error", "src/a.ts", 1)])).toBe(1)
     }))
 

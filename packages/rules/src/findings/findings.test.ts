@@ -77,6 +77,51 @@ describe("render human", () => {
   })
 })
 
+describe("render human: warnings (R14)", () => {
+  const unstable = (file: string): Finding => ({ ...warning, file, fix: "Use a stable API, or record why in an ADR." })
+  const alias: Finding = { ...warning, engine: "fallow", rule: "duplicate-export-alias", fix: "Keep one name." }
+
+  it("lists errors in full and warnings as one line per rule, with a count and the fix", () => {
+    expect(render([unstable("src/a.ts"), restricted, alias, unstable("src/b.ts")], "human")).toBe(
+      [
+        "src/billing/acl/stripe/client.ts:14:3  error  oxlint:eslint/no-restricted-properties",
+        "  process.env is read outside platform/.",
+        "  Fix: read it through the Config service (platform/config) and inject it.",
+        "  See: node_modules/@standard/rules/docs/rules/oxlint/eslint/no-restricted-properties.md (ADR: node_modules/@standard/rules/docs/adr/platform-boundary.md)",
+        "",
+        "Warnings, by rule (--warnings lists each one):",
+        "  2 warnings  effect:unstableApiUsage  Fix: Use a stable API, or record why in an ADR.",
+        "  1 warning  fallow:duplicate-export-alias  Fix: Keep one name.",
+        "",
+        "1 error, 3 warnings",
+        ""
+      ].join("\n")
+    )
+  })
+
+  it("with warnings: true, lists each warning in full, in the findings' order", () => {
+    expect(render([warning, restricted], "human", { warnings: true })).toBe(
+      [
+        "src/a.ts:1:1  warning  effect:unstableApiUsage",
+        "  unstable",
+        "",
+        "src/billing/acl/stripe/client.ts:14:3  error  oxlint:eslint/no-restricted-properties",
+        "  process.env is read outside platform/.",
+        "  Fix: read it through the Config service (platform/config) and inject it.",
+        "  See: node_modules/@standard/rules/docs/rules/oxlint/eslint/no-restricted-properties.md (ADR: node_modules/@standard/rules/docs/adr/platform-boundary.md)",
+        "",
+        "1 error, 1 warning",
+        ""
+      ].join("\n")
+    )
+  })
+
+  it("json always has every finding in full, whatever the option", () => {
+    expect(JSON.parse(render([warning], "json"))).toEqual({ findings: [warning] })
+    expect(render([warning, restricted], "json", { warnings: false })).toBe(render([warning, restricted], "json"))
+  })
+})
+
 describe("render json", () => {
   it("is the findings array under findings", () => {
     expect(JSON.parse(render([restricted, warning], "json"))).toEqual({ findings: [restricted, warning] })

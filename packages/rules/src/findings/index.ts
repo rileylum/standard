@@ -89,14 +89,46 @@ const renderOne = (finding: Finding): string =>
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`
 
+/** One rule's warnings: how many, and the fix of the first. */
+interface RuleWarnings {
+  readonly count: number
+  readonly fix: string | undefined
+}
+
+/** The warnings as one line per rule, sorted by rule id: count, id and fix. */
+const warningLines = (warnings: ReadonlyArray<Finding>): ReadonlyArray<string> => {
+  const byRule = new Map<string, RuleWarnings>()
+  for (const finding of warnings) {
+    const seen = byRule.get(ruleId(finding))
+    byRule.set(ruleId(finding), { count: (seen?.count ?? 0) + 1, fix: seen === undefined ? finding.fix : seen.fix })
+  }
+  return [...byRule.keys()].sort().map((rule) => {
+    const { count, fix } = byRule.get(rule) ?? { count: 0, fix: undefined }
+    return `  ${plural(count, "warning")}  ${rule}${fix === undefined ? "" : `  Fix: ${fix}`}`
+  })
+}
+
 const encodeFindings = Schema.encodeSync(Schema.Struct({ findings: Schema.Array(Finding) }))
 
-/** Human output is one block per finding plus a count; json is `{ "findings": [...] }`. */
-export const render = (findings: ReadonlyArray<Finding>, format: "human" | "json"): string => {
+interface RenderOptions {
+  /** Human output: list each warning in full, as errors are. Without it, warnings are one line per rule (R14). */
+  readonly warnings?: boolean
+}
+
+/**
+ * Human output is one block per error, then the warnings as one line per rule (or one block each, with warnings),
+ * then a count; json is `{ "findings": [...] }`, every finding in full.
+ */
+export const render = (findings: ReadonlyArray<Finding>, format: "human" | "json", options: RenderOptions = {}): string => {
   if (format === "json") {
     return `${JSON.stringify(encodeFindings({ findings }), null, 2)}\n`
   }
-  const errors = findings.filter((finding) => finding.severity === "error").length
-  const summary = `${plural(errors, "error")}, ${plural(findings.length - errors, "warning")}`
-  return [...findings.map(renderOne), summary].join("\n\n") + "\n"
+  const errors = findings.filter((finding) => finding.severity === "error")
+  const warnings = findings.filter((finding) => finding.severity === "warning")
+  const summary = `${plural(errors.length, "error")}, ${plural(warnings.length, "warning")}`
+  if (options.warnings === true || warnings.length === 0) {
+    return [...findings.map(renderOne), summary].join("\n\n") + "\n"
+  }
+  const grouped = ["Warnings, by rule (--warnings lists each one):", ...warningLines(warnings)].join("\n")
+  return [...errors.map(renderOne), grouped, summary].join("\n\n") + "\n"
 }

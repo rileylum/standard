@@ -107,7 +107,11 @@ const flags = {
   ),
   format: Flag.Literals("format", ["human", "json"]).pipe(
     Flag.withDefault("human"),
-    Flag.withDescription("human: one block per finding; json: { \"findings\": [...] }.")
+    Flag.withDescription("human: one block per error, warnings one line per rule; json: { \"findings\": [...] }, every finding.")
+  ),
+  warnings: Flag.Boolean("warnings").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("With human output: list each warning in full, as errors are, not one line per rule.")
   ),
   affected: Flag.Boolean("affected").pipe(
     Flag.withDefault(false),
@@ -135,6 +139,7 @@ const flags = {
 interface Parsed {
   readonly root: string
   readonly format: "human" | "json"
+  readonly warnings: boolean
   readonly affected: boolean
   readonly base: string
   readonly saveBaseline: boolean
@@ -159,7 +164,7 @@ const checkOnce = (parsed: Parsed, deps: RunDeps): Effect.Effect<ExitCode, never
   toOptions(parsed, deps.ci).pipe(
     Effect.flatMap((options) => pipeline(options, deps)),
     Effect.flatMap(({ findings, saved }) =>
-      Console.log(render(findings, parsed.format).trimEnd()).pipe(
+      Console.log(render(findings, parsed.format, { warnings: parsed.warnings }).trimEnd()).pipe(
         Effect.andThen(Option.match(saved, {
           onNone: () => Effect.void,
           onSome: (baseline) => Console.error(describeSave(baseline, parsed.rule))

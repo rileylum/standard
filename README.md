@@ -14,8 +14,9 @@ command, `check`. It runs four engines, prints every finding in one format, and 
 
 TSX and JSX aren't supported yet: `check` reports each `.tsx` or `.jsx` file as `standard:unsupported-file`.
 
-Every finding says what's wrong, how to fix it, and where the rule's doc and ADR are. The docs ship inside the
-package, so they can be read offline:
+Every error says what's wrong, how to fix it, and where the rule's doc and ADR are. The docs ship inside the
+package, so they can be read offline. Warnings come after the errors, one line per rule with its count and fix;
+`--warnings` lists each one in full, and `--format json` always has every finding:
 
 ```
 src/billing/index.ts:11:76  error  oxlint:eslint/no-restricted-properties
@@ -23,7 +24,10 @@ src/billing/index.ts:11:76  error  oxlint:eslint/no-restricted-properties
   Fix: Read it through a platform/ service and inject it: process.env through the Config service (platform/config), Date.now through the Clock.
   See: node_modules/@standard/rules/docs/rules/oxlint/eslint/no-restricted-properties.md (ADR: node_modules/@standard/rules/docs/adr/platform-boundary.md)
 
-1 error, 0 warnings
+Warnings, by rule (--warnings lists each one):
+  1 warning  fallow:duplicate-export-alias  Fix: Keep one name for the binding and remove the other export names, after moving their importers to the kept name.
+
+1 error, 1 warning
 ```
 
 ## Install
@@ -138,8 +142,9 @@ pnpm exec check --affected         # lint and analyse only what this branch chan
 | Flag | Meaning |
 | --- | --- |
 | `--root <dir>` | the project to check (default `.`) |
-| `--format human\|json` | one block per finding, or `{ "findings": [...] }` (default `human`) |
-| `--affected` | oxlint gets only the files changed since the merge-base with `--base`, plus untracked files, and fallow gets `--changed-since` (the whole project when `standard.json` changed). tsc, effect-tsgo, unused edges, pins and suppressions always cover the whole project. |
+| `--format human\|json` | `human`: one block per error, then the warnings as one line per rule with its count and fix; `json`: `{ "findings": [...] }` with every finding (default `human`) |
+| `--warnings` | with human output: list each warning in full, as errors are |
+| `--affected` | oxlint gets only the files changed since the merge-base with `--base`, plus untracked files, and fallow gets `--changed-since` (the whole project when `standard.json` or a `package.json` changed, or a file was deleted). tsc, effect-tsgo, unused edges, pins and suppressions always cover the whole project. |
 | `--base <ref>` | the branch `--affected` and the growth check measure from (default `main`) |
 | `--save-baseline` | write `.standard/baseline.json` from this run's baselinable findings, and say on stderr what it allows. Refused with `--affected`. Nothing is written when the run stops (exit 2). |
 | `--rule <id>` | with `--save-baseline`: replace only this rule's counts. Refused (exit 2) for an id no rule has, or a rule that can't be baselined. |
