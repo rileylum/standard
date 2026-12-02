@@ -123,6 +123,7 @@ const VIOLATIONS = {
   "fallow-unused-export": "fallow:unused-export",
   "map-forbidden-import": "standard:forbidden-dependency",
   "map-missing-module": "standard:missing-module",
+  "map-module-cycle": "standard:module-cycle",
   "map-test-reaches-internal": "standard:forbidden-dependency",
   "map-unmapped-folder": "standard:unmapped-file",
   "oxlint-anti-slop-effect-no-manual-effect-error-tag": "oxlint:anti-slop-effect/no-manual-effect-error-tag",

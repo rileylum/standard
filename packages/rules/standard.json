@@ -4,7 +4,11 @@
     "acl/effect-tsgo": { "path": "src/acl/effect-tsgo", "mayUse": ["acl/engine", "findings", "platform"] },
     "acl/engine": { "path": "src/acl/engine", "mayUse": ["findings", "platform"] },
     "acl/fallow": { "path": "src/acl/fallow", "mayUse": ["acl/engine", "findings", "map", "platform"] },
-    "acl/oxlint": { "path": "src/acl/oxlint", "mayUse": ["acl/engine", "findings", "oxlint", "platform"] },
+    "acl/oxlint": {
+      "path": "src/acl/oxlint",
+      "mayUse": ["acl/engine", "findings", "oxlint", "platform"],
+      "entries": ["src/acl/oxlint/gen-inherited.ts"]
+    },
     "acl/tsgo": { "path": "src/acl/tsgo", "mayUse": ["acl/engine", "findings", "platform"] },
     "affected": { "path": "src/affected", "mayUse": ["platform"] },
     "baseline": { "path": "src/baseline", "mayUse": ["findings", "platform"] },
@@ -25,13 +29,12 @@
     "suppressions": { "path": "src/suppressions", "mayUse": ["findings", "platform"] },
     "oxlint": {
       "path": "oxlint",
-      "mayUse": ["acl/oxlint"],
+      "mayUse": [],
       "entries": [
         "oxlint/preset.js",
         "oxlint/plugins/anti-slop/index.js",
         "oxlint/plugins/anti-slop/effect/index.js",
-        "oxlint/plugins/standard/index.js",
-        "oxlint/gen-inherited.ts"
+        "oxlint/plugins/standard/index.js"
       ]
     },
     "fallow": { "path": "fallow", "mayUse": ["acl/fallow"], "entries": ["fallow/gen-docs.ts"] },

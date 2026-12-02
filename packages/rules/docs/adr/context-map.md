@@ -23,6 +23,8 @@ unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-al
   JavaScript module such as the package's `oxlint/`). Adding or widening an entries glob widens the map, so it
   belongs to the design like a new edge; otherwise an entries line could make any file public and take a module out
   of the boundary and unused-code checks.
+- The `mayUse` graph has no cycles (decision 1): a cycle, direct or through other modules, is
+  `standard:module-cycle`, whatever the files import.
 - Map drift is a failing finding: `standard:missing-module`, `standard:unmapped-file`,
   `standard:forbidden-dependency`, and (from the edges pass) `standard:unused-dependency`. None can be baselined.
 - Widening the map (a new module or edge) belongs to the design, in a map slice. Narrowing is allowed in any slice.

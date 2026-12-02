@@ -171,6 +171,68 @@ export const missingModules = (map: StandardMap, files: ReadonlyArray<string>): 
     }]
   })
 
+/** Every module the given one may use, directly or through others. */
+const reachable = (map: StandardMap, from: string): ReadonlySet<string> => {
+  const seen = new Set<string>()
+  const queue = [...(map.modules[from]?.mayUse ?? [])]
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    if (!seen.has(next)) {
+      seen.add(next)
+      queue.push(...(map.modules[next]?.mayUse ?? []))
+    }
+  }
+  return seen
+}
+
+/** The shortest cycle from start back to start, through the given modules only, as the names along it. */
+const cycleFrom = (map: StandardMap, start: string, within: ReadonlySet<string>): ReadonlyArray<string> => {
+  const previous = new Map<string, string>()
+  const queue = [start]
+  for (let at = queue.shift(); at !== undefined; at = queue.shift()) {
+    for (const next of [...(map.modules[at]?.mayUse ?? [])].sort()) {
+      if (next === start) {
+        const path = [at]
+        for (let back = previous.get(at); back !== undefined; back = previous.get(back)) {
+          path.unshift(back)
+        }
+        return [...path, start]
+      }
+      if (within.has(next) && !previous.has(next)) {
+        previous.set(next, at)
+        queue.push(next)
+      }
+    }
+  }
+  return []
+}
+
+/**
+ * One standard:module-cycle finding per group of modules that may use each other, directly or through others
+ * (architecture decision 1: no module cycles). The message walks one cycle from the group's first module by name.
+ */
+export const moduleCycles = (map: StandardMap): ReadonlyArray<Finding> => {
+  const names = sortedNames(map)
+  const reach = new Map(names.map((name) => [name, reachable(map, name)]))
+  const grouped = new Set<string>()
+  return names.flatMap((name): ReadonlyArray<Finding> => {
+    if (grouped.has(name) || !reach.get(name)?.has(name)) {
+      return []
+    }
+    const group = new Set(names.filter((other) => reach.get(name)?.has(other) && reach.get(other)?.has(name)))
+    for (const member of group) {
+      grouped.add(member)
+    }
+    const cycle = cycleFrom(map, name, group).join(" → ")
+    return [{
+      engine: "standard",
+      rule: "module-cycle",
+      file: MAP_FILE,
+      severity: "error",
+      message: `standard.json lets modules depend on each other in a cycle: ${cycle}. Modules may not form cycles.`
+    }]
+  })
+}
+
 /** The generated zone a module's tests live in, and the one its testing/ helpers live in. */
 const TEST_SUFFIX = "~test"
 const TESTING_SUFFIX = "~testing"

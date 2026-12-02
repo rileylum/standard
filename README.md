@@ -109,6 +109,7 @@ every run. Every way the map and the tree can disagree is a finding:
 | a module whose folder is gone | `standard:missing-module` |
 | an allowed edge no import uses | `standard:unused-dependency` |
 | an import the map doesn't allow | `standard:forbidden-dependency` |
+| modules that may use each other, directly or through others | `standard:module-cycle` |
 
 Removing a module or an edge only makes the map stricter, and any change may do it. Adding one is a design decision.
 `docs/adr/context-map.md` in the package has the reasoning.

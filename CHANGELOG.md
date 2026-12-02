@@ -107,6 +107,7 @@ TypeScript errors, Effect diagnostics at error severity, and the standard's own 
 - `standard:forbidden-dependency`: Depend on an allowed module instead; if the module really needs the other, the design must add the edge in a map slice.
 - `standard:inline-suppression`: Remove the comment and fix the finding it hides. If the rule is baselinable, baseline it instead (check --save-baseline --rule <id>) and record why in an ADR; if the rule is wrong for this code, change the rule in the standard.
 - `standard:missing-module`: Remove the module from standard.json, or restore its folder.
+- `standard:module-cycle`: Merge the modules, or move what they share into a third module both may use; use an event only to break a cycle.
 - `standard:typescript-version`: Declare typescript in the root package.json's devDependencies at exactly the version @standard/rules pins (its own package.json's typescript).
 - `standard:unmapped-file`: Move it into an existing module; a new module needs a map slice in the design.
 - `standard:unpinned-dependency`: Pin the dependency to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a tag or commit (#v1.2.3).

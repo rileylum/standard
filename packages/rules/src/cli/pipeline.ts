@@ -17,7 +17,7 @@ import type { Catalog, CatalogInvalid, MissingCatalogEntry } from "../catalog/in
 import { check as checkEdges } from "../edges/index.ts"
 import { ruleId } from "../findings/index.ts"
 import type { Engine, EngineContext, EngineFailed, Finding } from "../findings/index.ts"
-import { decode as decodeMap, MAP_FILE, MapMissing, missingModules } from "../map/index.ts"
+import { decode as decodeMap, MAP_FILE, MapMissing, missingModules, moduleCycles } from "../map/index.ts"
 import type { MapInvalid, StandardMap } from "../map/index.ts"
 import { check as checkPins, read as readPins } from "../pins/index.ts"
 import type { PackageJsonInvalid } from "../pins/index.ts"
@@ -113,6 +113,7 @@ const collect = (options: Options, deps: Deps) =>
     const engines = yield* deps.engines(map)
     const stages = yield* Effect.all([
       seenFiles(options.root).pipe(Effect.map((files) => missingModules(map, files))),
+      Effect.succeed(moduleCycles(map)),
       Effect.forEach(engines, (engine) => engine.run(ctx), { concurrency: "unbounded" }).pipe(Effect.map((all) => all.flat())),
       checkEdges(map, source, options.root),
       readPins(options.root).pipe(Effect.map((pkgs) => checkPins(pkgs, { typescript: deps.typescript }))),

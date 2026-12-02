@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { decode, jsonSchema, missingModules, renderConfig, toEdgesConfig, toFallowConfig, zoneOwner } from "./index.ts"
+import { decode, jsonSchema, missingModules, moduleCycles, renderConfig, toEdgesConfig, toFallowConfig, zoneOwner } from "./index.ts"
 import type { StandardMap } from "./index.ts"
 
 const repo = fileURLToPath(new URL("../../../../", import.meta.url))
@@ -95,6 +95,51 @@ describe("decode's messages", () => {
       )
       expect((yield* invalidText("{")).problems).toEqual(["standard.json is not valid JSON. Fix its syntax."])
     }))
+})
+
+const cycleMessage = (cycle: string) =>
+  `standard.json lets modules depend on each other in a cycle: ${cycle}. Modules may not form cycles.`
+
+describe("moduleCycles", () => {
+  it("billing ⇄ platform → one standard:module-cycle on standard.json naming the cycle's path", () => {
+    const map: StandardMap = {
+      modules: {
+        billing: { path: "src/billing", mayUse: ["platform"] },
+        platform: { path: "src/platform", mayUse: ["billing"] }
+      }
+    }
+    expect(moduleCycles(map)).toEqual([{
+      engine: "standard",
+      rule: "module-cycle",
+      file: "standard.json",
+      severity: "error",
+      message: cycleMessage("billing → platform → billing")
+    }])
+  })
+
+  it("a longer cycle is reported once, walked from its first module; modules outside it are not named", () => {
+    const map: StandardMap = {
+      modules: {
+        a: { path: "src/a", mayUse: ["b"] },
+        b: { path: "src/b", mayUse: ["c", "shared"] },
+        c: { path: "src/c", mayUse: ["a"] },
+        main: { path: "src/main.ts", mayUse: ["a"] },
+        shared: { path: "src/shared", mayUse: [] }
+      }
+    }
+    expect(moduleCycles(map).map((finding) => finding.message)).toEqual([cycleMessage("a → b → c → a")])
+  })
+
+  it("an acyclic map, clean's included → []", () => {
+    const map: StandardMap = {
+      modules: {
+        billing: { path: "src/billing", mayUse: ["ledger", "platform"] },
+        ledger: { path: "src/ledger", mayUse: ["platform"] },
+        platform: { path: "src/platform", mayUse: [] }
+      }
+    }
+    expect(moduleCycles(map)).toEqual([])
+  })
 })
 
 describe("missingModules", () => {
