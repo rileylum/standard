@@ -33,5 +33,8 @@ except when the standard itself brings in a rule.
   one change. The changelog gives that command for every baselinable rule.
 - In any other change, the baseline can only shrink. Moving a violation into a file that had none for that rule
   counts as growth.
-- With a `workspace:*` or untagged dependency, the base's version is taken to be the installed one, so no rule
-  counts as new and every growth fails.
+- The base's version comes from the consumer's `@standard/rules` spec there: a `v<semver>` tag anywhere in a git
+  spec's fragment, an exact version, or an `npm:` alias at one. The pin check reads specs with the same parser
+  (`src/spec`), so a spec it accepts as a release is one the growth check can read. With `workspace:*`, the base's
+  version is taken to be the installed one, so no rule counts as new and every growth fails. A commit or a local
+  path is `standard:unpinned-dependency`.

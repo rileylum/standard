@@ -2,6 +2,7 @@ import { Effect, Schema } from "effect"
 import type { Finding } from "../findings/index.ts"
 import { Files, seenFiles } from "../platform/index.ts"
 import type { FileError, Git, GitFailed } from "../platform/index.ts"
+import { isCommitSha, isVersionTag, parse as parseSpec } from "../spec/index.ts"
 
 const ENGINE = "standard"
 const SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"] as const
@@ -81,41 +82,29 @@ export const read = (
       files.read(`${root}/${path}`).pipe(Effect.flatMap((text) => parse(path, text))))
   })
 
-const EXACT = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
-const GIT = /^(?:git\+[a-z]+:|git:|github:|gitlab:|bitbucket:|[\w.-]+\/[\w.-]+(?:#|$))/
-
-/** A full commit sha: a short one can grow ambiguous, and a branch name moves. */
-const COMMIT_SHA = /^[0-9a-f]{40}$/u
-/** A release tag, v<semver>: #v1.2.3. */
-const VERSION_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u
-
-/** The ref a git spec's fragment names (#<ref>&path:…), if any: the one fragment part that isn't key:value. */
-const gitRef = (spec: string): string | undefined => {
-  const hash = spec.indexOf("#")
-  return hash === -1 ? undefined : spec.slice(hash + 1).split("&").find((part) => part.length > 0 && !part.includes(":"))
-}
-
 /**
  * A git spec is pinned only when its ref is a 40-character commit sha or a v<semver> tag (R4): a branch, a short sha,
  * any other tag, #semver:… or no ref at all can move.
  */
-const gitPinned = (spec: string): boolean => {
-  const ref = gitRef(spec)
-  return ref !== undefined && (COMMIT_SHA.test(ref) || VERSION_TAG.test(ref))
-}
+const gitPinned = (ref: string | undefined): boolean => ref !== undefined && (isCommitSha(ref) || isVersionTag(ref))
 
 /** The standard itself, which the growth check reads its version from. */
 const STANDARD = "@standard/rules"
 
 /** Exact versions, workspace:* (or an exact workspace: version), local paths, npm aliases at an exact version, and git commits or v<semver> tags. */
 export const isPinned = (spec: string): boolean => {
-  if (spec.startsWith("workspace:")) {
-    return spec === "workspace:*" || EXACT.test(spec.slice("workspace:".length))
+  const parsed = parseSpec(spec)
+  switch (parsed.kind) {
+    case "exact":
+    case "local":
+      return true
+    case "workspace":
+      return spec === "workspace:*" || parsed.version !== undefined
+    case "git":
+      return gitPinned(parsed.ref)
+    case "range":
+      return false
   }
-  if (spec.startsWith("npm:")) {
-    return EXACT.test(spec.slice(spec.lastIndexOf("@") + 1))
-  }
-  return EXACT.test(spec) || spec.startsWith("file:") || spec.startsWith("link:") || (GIT.test(spec) && gitPinned(spec))
 }
 
 const escape = (text: string): string => text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
@@ -161,19 +150,34 @@ const unpinned = (pkg: PackageJson, dep: Dependency): Finding =>
     fix: `Pin ${dep.name} to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a v<semver> tag (#v1.2.3) or a full 40-character commit sha.`
   })
 
-/** @standard/rules as a git dependency must name a release tag: the growth check reads the standard's version from it. */
-const standardUntagged = (pkg: PackageJson, dep: Dependency): Finding =>
+/**
+ * Why a pinned @standard/rules spec still can't be read by the growth check, which needs the standard's version from
+ * it (R9): a git commit isn't a version, and a local path names none. workspace: is how the standard's own repo uses
+ * the package, and there the installed version is the one at hand.
+ */
+const standardUnreadable = (spec: string): string | undefined => {
+  const parsed = parseSpec(spec)
+  if (parsed.kind === "git" && gitPinned(parsed.ref) && parsed.version === undefined) {
+    return "a commit, not a release tag"
+  }
+  return parsed.kind === "local" ? "a local path, which names no version" : undefined
+}
+
+const standardUnversioned = (pkg: PackageJson, dep: Dependency, why: string): Finding =>
   finding({
     pkg,
     dep,
     rule: "unpinned-dependency",
-    message: `${STANDARD} is declared as "${dep.spec}" in ${dep.section}; the standard must be pinned to a release tag, ` +
-      "because the baseline growth check reads the standard's version from it.",
-    fix: `Pin ${STANDARD} to a release tag, e.g. "…/standard.git#v0.1.0&path:packages/rules", not a commit or branch.`
+    message: `${STANDARD} is declared as "${dep.spec}" in ${dep.section}: ${why}. The standard must be pinned to a ` +
+      "release, because the baseline growth check reads the standard's version from it.",
+    fix: `Pin ${STANDARD} to a release tag, e.g. "…/standard.git#v0.1.0&path:packages/rules", or an exact version such as "0.1.0"; not a commit, branch or local path.`
   })
 
-const isUntaggedStandard = (dep: Dependency): boolean =>
-  dep.name === STANDARD && GIT.test(dep.spec) && gitPinned(dep.spec) && !VERSION_TAG.test(gitRef(dep.spec) ?? "")
+/** The standard-specific finding for a dependency, if it is @standard/rules at a spec the growth check can't read. */
+const standardFindings = (pkg: PackageJson, dep: Dependency): ReadonlyArray<Finding> => {
+  const why = dep.name === STANDARD ? standardUnreadable(dep.spec) : undefined
+  return why === undefined ? [] : [standardUnversioned(pkg, dep, why)]
+}
 
 const EFFECT_4 = /^4\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
@@ -213,7 +217,7 @@ const rootTypescript = (root: PackageJson | undefined, typescript: string): Read
 const perPackage = (pkg: PackageJson): ReadonlyArray<Finding> =>
   dependencies(pkg).flatMap((dep) => [
     ...(isPinned(dep.spec) ? [] : [unpinned(pkg, dep)]),
-    ...(isUntaggedStandard(dep) ? [standardUntagged(pkg, dep)] : []),
+    ...standardFindings(pkg, dep),
     ...(dep.name === "effect" && !EFFECT_4.test(dep.spec) ? [effectVersion(pkg, dep)] : [])
   ])
 

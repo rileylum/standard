@@ -188,6 +188,22 @@ describe("standardVersionAt", () => {
       )
     }))
 
+  it.effect("a v<semver> tag anywhere in the fragment gives that version, as the pin check reads it (F5)", () =>
+    Effect.gen(function*() {
+      expect(yield* at(consumer("git+ssh://git@example.invalid/standard.git#path:packages/rules&v0.1.0"))).toEqual(
+        Option.some("0.1.0")
+      )
+      expect(yield* at(consumer("git+ssh://git@example.invalid/standard.git#v0.2.0-rc.1&path:packages/rules"))).toEqual(
+        Option.some("0.2.0")
+      )
+    }))
+
+  it.effect("an exact version, or an npm alias at one, gives that version (R9)", () =>
+    Effect.gen(function*() {
+      expect(yield* at(consumer("0.1.0"))).toEqual(Option.some("0.1.0"))
+      expect(yield* at(consumer("npm:@standard/rules@0.2.0"))).toEqual(Option.some("0.2.0"))
+    }))
+
   it.effect("the package itself gives its own version at ref", () =>
     Effect.gen(function*() {
       expect(yield* at(JSON.stringify({ name: "@standard/rules", version: "0.1.0" }))).toEqual(Option.some("0.1.0"))

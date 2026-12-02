@@ -11,7 +11,7 @@
     },
     "acl/tsgo": { "path": "src/acl/tsgo", "mayUse": ["acl/engine", "findings", "platform"] },
     "affected": { "path": "src/affected", "mayUse": ["platform"] },
-    "baseline": { "path": "src/baseline", "mayUse": ["findings", "platform"] },
+    "baseline": { "path": "src/baseline", "mayUse": ["findings", "platform", "spec"] },
     "catalog": { "path": "src/catalog", "mayUse": ["findings", "platform"] },
     "cli": {
       "path": "src/cli",
@@ -24,8 +24,9 @@
       "mayUse": ["acl/effect-tsgo", "acl/fallow", "acl/oxlint", "acl/tsgo", "cli", "map", "platform"]
     },
     "map": { "path": "src/map", "mayUse": ["findings"] },
-    "pins": { "path": "src/pins", "mayUse": ["findings", "platform"] },
+    "pins": { "path": "src/pins", "mayUse": ["findings", "platform", "spec"] },
     "platform": { "path": "src/platform", "mayUse": [] },
+    "spec": { "path": "src/spec", "mayUse": [] },
     "suppressions": { "path": "src/suppressions", "mayUse": ["findings", "platform"] },
     "oxlint": {
       "path": "oxlint",

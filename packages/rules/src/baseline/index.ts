@@ -3,6 +3,7 @@ import { ruleId } from "../findings/index.ts"
 import type { Finding } from "../findings/index.ts"
 import { Files, Git } from "../platform/index.ts"
 import type { FileError, GitFailed } from "../platform/index.ts"
+import { parse as parseSpec } from "../spec/index.ts"
 
 /** Where a consumer's baseline lives, relative to its root. */
 export const BASELINE_FILE = ".standard/baseline.json"
@@ -187,9 +188,11 @@ const PackageJson = Schema.fromJsonString(Schema.Struct({
 }))
 
 /**
- * The standard version the consumer root used at ref, from its package.json there: a `#vX.Y.Z` spec gives that
- * version; @standard/rules itself (the repo checking its own package) gives its version at ref; any other spec,
- * such as workspace:*, gives installed, so no rule counts as new; no dependency, or no package.json, gives none.
+ * The standard version the consumer root used at ref, from its package.json there: a spec that names a version (an
+ * exact "X.Y.Z", an npm alias at one, or a git `vX.Y.Z` tag anywhere in its fragment) gives that version, read by
+ * the parser the pin check uses; @standard/rules itself (the repo checking its own package) gives its version at
+ * ref; any other spec, such as workspace:*, gives installed, so no rule counts as new; no dependency, or no
+ * package.json, gives none.
  */
 export const standardVersionAt = Effect.fnUntraced(function*(
   root: string,
@@ -211,8 +214,9 @@ export const standardVersionAt = Effect.fnUntraced(function*(
   if (spec === undefined) {
     return Option.none()
   }
-  const tagged = /#v(\d+\.\d+\.\d+)(?![\w.])/.exec(spec)
-  return Option.some(tagged?.[1] ?? installed)
+  // The release itself, without a prerelease or build suffix, as compareVersions reads it.
+  const named = /^\d+\.\d+\.\d+/u.exec(parseSpec(spec).version ?? "")?.[0]
+  return Option.some(named ?? installed)
 })
 
 const decodeBaseline = (file: string, text: string) =>

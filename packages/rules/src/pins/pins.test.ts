@@ -29,6 +29,12 @@ const standardAt = (ref: string) =>
     }
   })], { typescript: "7.0.2" })
 
+/** check on a root package.json that declares @standard/rules at the given spec. */
+const standardSpec = (spec: string) =>
+  check([pkg("package.json", { devDependencies: { "@standard/rules": spec, typescript: TYPESCRIPT } })], {
+    typescript: TYPESCRIPT
+  })
+
 describe("pins.check: unpinned-dependency", () => {
   for (const spec of ["^1.2.0", "~1", "latest", ">=2"]) {
     it(`"${spec}" gives one finding`, () => {
@@ -72,6 +78,25 @@ describe("pins.check: unpinned-dependency", () => {
     expect(onSha?.message).toContain("release tag")
     expect(standardAt("v0.1.0")).toEqual([])
     expect(standardAt("main").map((finding) => finding.rule)).toEqual(["unpinned-dependency"])
+  })
+
+  it("@standard/rules at an exact version, an npm alias at one, a tag after path:, or workspace: → none (R9)", () => {
+    expect(standardSpec("0.1.0")).toEqual([])
+    expect(standardSpec("npm:@standard/rules@0.1.0")).toEqual([])
+    expect(standardSpec("git+ssh://git@example.com/org/standard.git#path:packages/rules&v0.1.0")).toEqual([])
+    expect(standardSpec("workspace:*")).toEqual([])
+  })
+
+  it("@standard/rules at a file: or link: path → one unpinned-dependency saying a path names no version (R9)", () => {
+    for (const spec of ["file:../standard/packages/rules", "link:../standard/packages/rules"]) {
+      const findings = standardSpec(spec)
+      expect(ruleIds(findings)).toEqual(["standard:unpinned-dependency"])
+      expect(findings[0]?.message).toContain("a local path, which names no version")
+    }
+  })
+
+  it("another package at a file: or link: path stays pinned", () => {
+    expect(check([root({ left: "file:../left", right: "link:../right" })], { typescript: TYPESCRIPT })).toEqual([])
   })
 
   it("covers dependencies, devDependencies and optionalDependencies of every package.json", () => {

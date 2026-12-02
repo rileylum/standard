@@ -16,8 +16,10 @@ in the project's own `node_modules` rather than in the standard's install.
   `optionalDependencies` entry must be pinned: an exact version, `workspace:*`, a local `file:`/`link:` path, an
   `npm:` alias at an exact version, or a git dependency whose ref is a full 40-character commit sha or a `v<semver>`
   tag (with or without `&path:…`). Branches, short shas and other tags can move. Anything else is
-  `standard:unpinned-dependency`. `@standard/rules` as a git dependency must use a `v<semver>` tag, because the
-  baseline growth check reads the standard's version from it (a rule's `since` is compared with that version). `peerDependencies` state compatibility, not what is installed, and are not
+  `standard:unpinned-dependency`. `@standard/rules` must name a release, because the baseline growth check reads
+  the standard's version from its spec (a rule's `since` is compared with that version): a `v<semver>` tag, an
+  exact version or an `npm:` alias at one. A commit pin or a `file:`/`link:` path is reported; `workspace:*` is
+  allowed for the standard's own repo. Both checks read specs through one parser, `src/spec`. `peerDependencies` state compatibility, not what is installed, and are not
   checked.
 - `effect` must be an exact 4.x version wherever it is declared: `standard:effect-version`.
 - The root `package.json` must declare `typescript` at exactly the version the standard pins:

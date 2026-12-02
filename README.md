@@ -44,7 +44,8 @@ The package isn't on a registry. Install a release tag as a git dependency, pinn
 
 - The `#v0.1.0` tag is the pin. Pin `@standard/rules` to a release tag, not a commit: the baseline growth check
   reads the standard's version from the tag. `check` reports any git dependency whose ref isn't a `v<semver>` tag or
-  a full 40-character commit sha, and a commit pin of `@standard/rules` (`standard:unpinned-dependency`).
+  a full 40-character commit sha, and a commit pin or a `file:`/`link:` path for `@standard/rules`
+  (`standard:unpinned-dependency`).
 - pnpm builds the package on install (its `prepare` script compiles `dist/`). pnpm 10 runs a git dependency's
   build scripts only when you allow them, so add the package to `onlyBuiltDependencies` in your
   `pnpm-workspace.yaml` (create the file if you don't have one) before `pnpm install`. Without it, the install stops

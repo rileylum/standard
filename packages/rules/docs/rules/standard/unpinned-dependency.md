@@ -16,9 +16,11 @@ branch or a loose tag can move, so the same `package.json` would install differe
 
 **Allowed:** an exact version (`1.2.3`, prereleases included), `workspace:*`, `npm:<name>@<exact>`, `file:` and
 `link:` paths, and a git dependency pinned to a full 40-character commit sha or a `v<semver>` tag:
-`git+ssh://…/standard.git#v0.1.0&path:packages/rules`. `@standard/rules` itself, as a git dependency, must be pinned
-to a `v<semver>` tag: the baseline growth check reads the standard's version from that tag, so a commit pin is
-reported too.
+`git+ssh://…/standard.git#v0.1.0&path:packages/rules` (the tag may come before or after `path:`).
+`@standard/rules` itself must name a release, because the baseline growth check reads the standard's version from
+its spec: a `v<semver>` tag, an exact version (`0.1.0`) or `npm:@standard/rules@<exact>`. A commit pin or a
+`file:`/`link:` path names no version, so they are reported too; `workspace:*` is allowed, for the standard's own
+repo.
 `peerDependencies` are not checked: a peer range states what a package works with, not what gets installed.
 
 **Fix:** replace the spec with the exact version in your lockfile, and keep it exact when you upgrade.
