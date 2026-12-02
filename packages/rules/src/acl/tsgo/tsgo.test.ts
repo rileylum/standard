@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Arbitrary, Cause, Effect, Exit, Ref, Schema } from "effect"
-import { ProcessCalls, processLayer } from "../../platform/testing/index.ts"
+import { Arbitrary, Cause, Effect, Exit, Layer, Ref, Schema } from "effect"
+import { filesLayer, ProcessCalls, processLayer } from "../../platform/testing/index.ts"
 import { decode, make } from "./index.ts"
 import { recordings } from "./testing/index.ts"
 
@@ -115,9 +115,19 @@ describe("acl/tsgo engine", () => {
       const calls = yield* Ref.get(yield* ProcessCalls)
       expect(calls).toEqual([{
         cmd: "tsc",
-        args: ["-p", "tsconfig.json", "--noEmit", "--pretty", "false"],
+        args: [
+          "-p",
+          "tsconfig.json",
+          "--noEmit",
+          "--pretty",
+          "false",
+          "--generateTrace",
+          "null",
+          "--tsBuildInfoFile",
+          "/tmp/files-layer/tsc.tsbuildinfo"
+        ],
         cwd: ROOT,
         bin: { pkg: "typescript", bin: "tsc" }
       }])
-    }).pipe(Effect.provide(processLayer(() => recordings["violations/ts-type-error"]))))
+    }).pipe(Effect.provide(Layer.mergeAll(processLayer(() => recordings["violations/ts-type-error"]), filesLayer({})))))
 })

@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url"
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { generate, outputDir, readRegistry } from "../../fallow/index.ts"
 import { severities } from "../../src/acl/effect-tsgo/index.ts"
 import { RULE_IDS } from "../../src/acl/fallow/index.ts"
@@ -23,7 +23,7 @@ const oxlintDocs = `${docsDir}/rules/oxlint`
  * schema.json and the base tsconfig's overrides.
  */
 export const effectRuleIds = severities.pipe(
-  Effect.map((all) => [...all].filter(([, severity]) => severity === "error" || severity === "warning").map(([rule]) => rule))
+  Effect.map((all) => [...all].flatMap(([rule, severity]) => (severity === "error" || severity === "warning" ? [rule] : [])))
 )
 
 /** Every oxlint:<plugin>/<rule> the preset enables, from `oxlint --print-config` output. */

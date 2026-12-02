@@ -60,7 +60,11 @@ The package isn't on a registry. Install a release tag as a git dependency, pinn
   the package pins, 7.0.2 for v0.1.0 (`standard:typescript-version`). `effect` is your own dependency, at an exact
   4.x version (`standard:effect-version`).
 
-Extend the package's TypeScript config, which turns on strict mode and the Effect diagnostics:
+Extend the package's TypeScript config, which turns on strict mode and the Effect diagnostics. `check` type-checks
+with your `tsconfig.json`, so it also checks that config (`standard:tsconfig-drift`): it must extend the base,
+directly or through another config, keep the base's strict flags and its `@effect/language-service` plugin entry,
+and not set `generateTrace`. Use one `tsconfig.json` that includes your sources: a solution-style config
+(`references` and no files of its own) isn't supported yet, and `check` stops on it.
 
 ```json
 {

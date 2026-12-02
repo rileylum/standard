@@ -1,10 +1,9 @@
 import { createRequire } from "node:module"
-import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 import type { Engine, EngineFailed, Finding } from "../../findings/index.ts"
 import { FileError, Files } from "../../platform/index.ts"
 import type { Process, ProcessResult } from "../../platform/index.ts"
-import { failure, relativeTo, wholeProject } from "../engine/index.ts"
+import { baseTsconfigFile, failure, relativeTo, wholeProject } from "../engine/index.ts"
 import type { ToolCommand } from "../engine/index.ts"
 
 const ENGINE = "effect"
@@ -64,15 +63,9 @@ export const decode = (result: ProcessResult, root: string): Effect.Effect<Reado
 /** Runs the Effect diagnostics on the whole project; like tsc, it never narrows. */
 export const make: Effect.Effect<Engine, never, Process> = wholeProject(ENGINE, command, decode)
 
-/**
- * @effect/tsgo's schema.json, which lists every Effect diagnostic and its default severity: the docs-coverage test
- * reads it to know which effect:<rule> ids check can report.
- */
-export const ruleSchemaFile = (): string =>
+/** @effect/tsgo's schema.json, which lists every Effect diagnostic and its default severity. */
+const ruleSchemaFile = (): string =>
   `${createRequire(import.meta.url).resolve("@effect/tsgo/package.json").replace(/package\.json$/, "")}schema.json`
-
-/** This package's tsconfig/base.json, which every consumer extends; it sets the Effect plugin's severities. */
-const baseTsconfigFile = (): string => fileURLToPath(new URL("../../../tsconfig/base.json", import.meta.url))
 
 const RuleDefaults = Schema.Struct({
   definitions: Schema.Struct({
@@ -89,14 +82,15 @@ const BaseTsconfig = Schema.Struct({
 const decodeDefaults = Schema.decodeUnknownEffect(Schema.fromJsonString(RuleDefaults))
 const decodeBase = Schema.decodeUnknownEffect(Schema.fromJsonString(BaseTsconfig))
 
+const unreadable = (file: string) => (error: { readonly message: string }) => new FileError({ path: file, message: error.message })
+
 /**
  * Every Effect rule's severity under tsconfig/base.json, keyed effect:<rule>: @effect/tsgo's defaults from its
  * schema.json, with the base's diagnosticSeverity overrides. standard:tsconfig-drift keeps a consumer's plugin entry
- * equal to the base's, so these are the severities check reports.
+ * equal to the base's, so these are the severities check reports. The docs-coverage test reads them too.
  */
 export const severities: Effect.Effect<ReadonlyMap<string, string>, FileError, Files> = Effect.gen(function*() {
   const files = yield* Files
-  const unreadable = (file: string) => (error: { readonly message: string }) => new FileError({ path: file, message: error.message })
   const defaults = yield* decodeDefaults(yield* files.read(ruleSchemaFile())).pipe(Effect.mapError(unreadable(ruleSchemaFile())))
   const base = yield* decodeBase(yield* files.read(baseTsconfigFile())).pipe(Effect.mapError(unreadable(baseTsconfigFile())))
   const plugin = base.compilerOptions.plugins.find((entry) => entry.name === "@effect/language-service")

@@ -19,7 +19,8 @@ describe("real tool on fixture copies", () => {
         const root = yield* copyFixture(fixture)
         if (recording) {
           const process = yield* Process
-          const result = yield* process.runBin(command.bin, command.args, root)
+          const { args, bin } = command(`${root}/.standard/tsc.tsbuildinfo`)
+          const result = yield* process.runBin(bin, args, root)
           yield* saveRecording(recordingFile(fixture), fixture, result, root)
         }
         const fs = yield* FileSystem.FileSystem

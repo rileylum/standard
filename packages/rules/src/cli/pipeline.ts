@@ -18,7 +18,7 @@ import { load } from "../catalog/index.ts"
 import type { Catalog, CatalogInvalid, MissingCatalogEntry } from "../catalog/index.ts"
 import { check as checkEdges } from "../edges/index.ts"
 import { ruleId } from "../findings/index.ts"
-import type { Engine, EngineContext, EngineFailed, Finding } from "../findings/index.ts"
+import type { Engine, EngineContext, EngineFailed, Finding, Unsupported } from "../findings/index.ts"
 import { decode as decodeMap, MAP_FILE, MapMissing, missingModules, moduleCycles } from "../map/index.ts"
 import type { MapInvalid, StandardMap } from "../map/index.ts"
 import { check as checkPins, read as readPins } from "../pins/index.ts"
@@ -44,6 +44,11 @@ export interface Options {
 export interface Deps {
   /** The four engines for a map; fallow's needs the map to write its config. */
   readonly engines: (map: StandardMap) => Effect.Effect<ReadonlyArray<Engine>, never, Process | Files>
+  /**
+   * The project's tsconfig.json against the package's base: standard:tsconfig-drift findings, or Unsupported (exit 2)
+   * for a config check can't type-check, such as a solution-style one. It runs before the engines.
+   */
+  readonly tsconfig: (root: string) => Effect.Effect<ReadonlyArray<Finding>, EngineFailed | Unsupported, Process | Files>
   /** This package's docs folder, which the catalog reads. */
   readonly docsDir: string
   /** How doc and ADR paths are shown to the consumer. */
@@ -91,6 +96,7 @@ export type PipelineFailure =
   | SaveRefused
   | GrowthBaseMissing
   | AffectedBaseMissing
+  | Unsupported
 
 const compare = (a: Finding, b: Finding): number =>
   a.file.localeCompare(b.file) ||
@@ -116,11 +122,10 @@ const readMap = (root: string) =>
 /** The files --affected narrows to; a merge-base git can't find is AffectedBaseMissing, with the ways to fix it. */
 const affectedScope = (options: Options) =>
   changedFiles(options.root, options.base).pipe(
-    Effect.mapError((error) =>
-      error._tag === "GitFailed" && error.args[0] === "merge-base"
-        ? new AffectedBaseMissing({ base: options.base, message: error.message })
-        : error
-    )
+    Effect.catchTag("GitFailed", (error) =>
+      Effect.fail(
+        error.args[0] === "merge-base" ? new AffectedBaseMissing({ base: options.base, message: error.message }) : error
+      ))
   )
 
 /** Every finding of every stage, before the catalog and the baseline. */
@@ -130,6 +135,7 @@ const collect = (options: Options, deps: Deps) =>
     // Read before any engine runs, so a missing repository or package.json stops check with its own message.
     const seen = yield* seenFiles(options.root).pipe(Effect.mapError(asNotAGitRepo(options.root)))
     const packageJsons = yield* readPins(options.root)
+    const tsconfig = yield* deps.tsconfig(options.root)
     const scope = options.affected ? Option.some(yield* affectedScope(options)) : Option.none()
     const ctx: EngineContext = Option.match(scope, {
       onNone: () => ({ root: options.root }),
@@ -137,7 +143,7 @@ const collect = (options: Options, deps: Deps) =>
     })
     const engines = yield* deps.engines(map)
     const stages = yield* Effect.all([
-      Effect.succeed([...missingModules(map, seen), ...unsupportedFiles(seen), ...moduleCycles(map)]),
+      Effect.succeed([...missingModules(map, seen), ...unsupportedFiles(seen), ...moduleCycles(map), ...tsconfig]),
       Effect.forEach(engines, (engine) => engine.run(ctx), { concurrency: "unbounded" }).pipe(Effect.map((all) => all.flat())),
       checkEdges(map, source, options.root),
       Effect.succeed(checkPins(packageJsons, { typescript: deps.typescript })),

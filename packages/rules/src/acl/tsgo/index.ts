@@ -1,17 +1,25 @@
 import { Effect } from "effect"
 import type { EngineFailed, Finding } from "../../findings/index.ts"
-import { failure, relativeTo, wholeProject } from "../engine/index.ts"
+import { failure, relativeTo } from "../engine/index.ts"
 import type { ToolCommand } from "../engine/index.ts"
-import type { Process, ProcessResult } from "../../platform/index.ts"
+import { Files, Process } from "../../platform/index.ts"
+import type { ProcessResult } from "../../platform/index.ts"
 import type { Engine } from "../../findings/index.ts"
+
+export { checkTsconfig, drift, isSolution, SOLUTION_REFUSED, toJson } from "./tsconfig.ts"
+export type { Base, Chain } from "./tsconfig.ts"
 
 const ENGINE = "ts"
 
-/** TypeScript 7's compiler, from this package's own install; it has no JSON output, so its lines are parsed. */
-export const command: ToolCommand = {
+/**
+ * TypeScript 7's compiler, from this package's own install; it has no JSON output, so its lines are parsed. tsc writes
+ * files even with --noEmit, wherever the project's config points: a trace folder (generateTrace), turned off here, and
+ * the build info of an incremental or composite project, which buildInfo sends to a folder of check's own.
+ */
+export const command = (buildInfo: string): ToolCommand => ({
   bin: { pkg: "typescript", bin: "tsc" },
-  args: ["-p", "tsconfig.json", "--noEmit", "--pretty", "false"]
-}
+  args: ["-p", "tsconfig.json", "--noEmit", "--pretty", "false", "--generateTrace", "null", "--tsBuildInfoFile", buildInfo]
+})
 
 const located = /^(.+?)\((\d+),(\d+)\): (error|warning) (TS\d+): (.*)$/
 const global = /^(error|warning) (TS\d+): (.*)$/
@@ -77,5 +85,24 @@ export const decode = (result: ProcessResult, root: string): Effect.Effect<Reado
     return Effect.succeed(findings)
   })
 
-/** Type-checks the whole project; it never narrows, because a changed export breaks files nobody edited. */
-export const make: Effect.Effect<Engine, never, Process> = wholeProject(ENGINE, command, decode)
+/**
+ * Type-checks the whole project; it never narrows, because a changed export breaks files nobody edited. Each run's
+ * build info goes to a new temporary folder, so neither the project's tree nor an old build info is ever used.
+ */
+export const make: Effect.Effect<Engine, never, Process | Files> = Effect.gen(function*() {
+  const process = yield* Process
+  const files = yield* Files
+  return {
+    name: ENGINE,
+    run: (ctx) =>
+      Effect.scoped(
+        files.tempDirectory.pipe(
+          Effect.flatMap((dir) => {
+            const { args, bin } = command(`${dir}/tsc.tsbuildinfo`)
+            return process.runBin(bin, args, ctx.root)
+          }),
+          Effect.mapError((error) => failed(error.message))
+        )
+      ).pipe(Effect.flatMap((result) => decode(result, ctx.root)))
+  }
+})

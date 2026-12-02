@@ -43,7 +43,8 @@
       "path": "test/coverage",
       "mayUse": ["acl/effect-tsgo", "acl/fallow", "acl/oxlint", "catalog", "fallow", "platform"]
     },
-    "e2e": { "path": "test/e2e/check.real.test.ts", "mayUse": ["platform", "test-support"] },
+    "e2e": { "path": "test/e2e/check.real.test.ts", "mayUse": ["test-support"] },
+    "e2e-stops": { "path": "test/e2e/stops.real.test.ts", "mayUse": ["test-support"] },
     "release": { "path": "scripts", "mayUse": ["platform"], "entries": ["scripts/release.ts"] },
     "release-test": { "path": "test/release/release.test.ts", "mayUse": ["platform"] }
   }

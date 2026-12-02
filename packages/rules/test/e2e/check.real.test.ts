@@ -1,96 +1,25 @@
 import { readdirSync } from "node:fs"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Path } from "effect"
-import { Process } from "../../src/platform/index.ts"
-import { copyFixture, fixturesDir, packageDir, realLayer } from "../support/index.ts"
+import { Effect, FileSystem } from "effect"
+import {
+  append,
+  check,
+  commitAll,
+  copyFixture,
+  findingsOf,
+  fixturesDir,
+  git,
+  read,
+  realLayer,
+  rulesOf,
+  write
+} from "../support/index.ts"
+import type { Finding, Run } from "../support/index.ts"
 
 /**
- * The check binary, end to end: built from this package, run as a consumer runs it (through
- * node_modules/@standard/rules) on fixture copies in temp git repos.
+ * The check binary, end to end, on fixture copies in temp git repos: each fixture's verdict, baselines and
+ * --affected. The runs that stop with exit 2 are in stops.real.test.ts.
  */
-
-interface Finding {
-  readonly engine: string
-  readonly rule: string
-  readonly file: string
-  readonly severity: string
-}
-
-interface Run {
-  readonly code: number
-  readonly stdout: string
-  readonly stderr: string
-}
-
-const BIN = "node_modules/@standard/rules/dist/main.js"
-
-const build = Effect.gen(function*() {
-  const proc = yield* Process
-  const result = yield* proc.runBin({ pkg: "typescript", bin: "tsc" }, ["-p", "tsconfig.build.json"], packageDir)
-  if (result.code !== 0) {
-    return yield* Effect.die(new Error(`build failed: ${result.stdout}${result.stderr}`))
-  }
-}).pipe(Effect.orDie, Effect.provide(realLayer))
-
-const built = Effect.runSync(Effect.cached(build))
-
-/**
- * Runs check in root with CI unset (or set, with ci), so the growth default doesn't follow the test runner's
- * environment.
- */
-const check = (root: string, args: ReadonlyArray<string> = [], options: { readonly ci?: boolean; readonly bin?: string } = {}) =>
-  Effect.gen(function*() {
-    yield* built
-    const proc = yield* Process
-    const env = options.ci === true ? ["CI=true"] : ["-u", "CI"]
-    const run: Run = yield* proc.run("env", [...env, process.execPath, options.bin ?? BIN, ...args], root)
-    return run
-  }).pipe(Effect.orDie)
-
-const findingsOf = (run: Run): ReadonlyArray<Finding> => {
-  const parsed: { readonly findings: ReadonlyArray<Finding> } = JSON.parse(run.stdout)
-  return parsed.findings
-}
-
-const rulesOf = (run: Run): ReadonlyArray<string> =>
-  [...new Set(findingsOf(run).map((finding) => `${finding.engine}:${finding.rule}`))].sort()
-
-const git = (root: string, args: ReadonlyArray<string>) =>
-  Effect.gen(function*() {
-    const proc = yield* Process
-    const result = yield* proc.run("git", [
-      "-c",
-      "user.name=fixture",
-      "-c",
-      "user.email=fixture@example.invalid",
-      "-c",
-      "commit.gpgsign=false",
-      ...args
-    ], root)
-    if (result.code !== 0) {
-      return yield* Effect.die(new Error(`git ${args.join(" ")}: ${result.stderr}`))
-    }
-    return result.stdout
-  }).pipe(Effect.orDie)
-
-const commitAll = (root: string, message: string) =>
-  git(root, ["add", "-A"]).pipe(Effect.andThen(git(root, ["commit", "--quiet", "-m", message])))
-
-const write = (root: string, file: string, content: string) =>
-  Effect.gen(function*() {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
-    yield* fs.makeDirectory(path.dirname(path.join(root, file)), { recursive: true })
-    yield* fs.writeFileString(path.join(root, file), content)
-  }).pipe(Effect.orDie)
-
-const append = (root: string, file: string, content: string) =>
-  Effect.gen(function*() {
-    const fs = yield* FileSystem.FileSystem
-    const path = yield* Path.Path
-    const before = yield* fs.readFileString(path.join(root, file))
-    yield* fs.writeFileString(path.join(root, file), `${before}${content}`)
-  }).pipe(Effect.orDie)
 
 /** Adds an exported function to the baseline fixture's legacy.ts and re-exports it from billing's entry, so it's used. */
 const addLegacy = (root: string, name: string, code: string) =>
@@ -101,8 +30,6 @@ const addLegacy = (root: string, name: string, code: string) =>
     const text = yield* fs.readFileString(entry)
     yield* fs.writeFileString(entry, text.replace("export { charge, refund }", `export { charge, refund, ${name} }`))
   }).pipe(Effect.orDie)
-
-const read = (file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(Effect.orDie)
 
 /** A module over 400 lines (max-lines skips blanks and comments, so every line is code). */
 const longModule = (name: string): string =>
@@ -151,6 +78,7 @@ const VIOLATIONS = {
   "pins-typescript-version": "standard:typescript-version",
   "pins-unpinned-dependency": "standard:unpinned-dependency",
   "suppression-ts-expect-error": "standard:inline-suppression",
+  "tsconfig-drift": "standard:tsconfig-drift",
   "ts-type-error": "ts:type-error",
   "unsupported-file": "standard:unsupported-file"
 }
@@ -203,175 +131,6 @@ describe("fix text", () => {
         )
       }
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
-})
-
-describe("check stops with exit 2 when it can't give a verdict", () => {
-  it.effect("a removed rule doc → exit 2 naming the rule", () =>
-    Effect.gen(function*() {
-      const fs = yield* FileSystem.FileSystem
-      yield* built
-      const pkg = yield* fs.makeTempDirectoryScoped({ prefix: "standard-package-" })
-      for (const dir of ["dist", "docs"]) {
-        yield* fs.copy(`${packageDir}/${dir}`, `${pkg}/${dir}`)
-      }
-      yield* fs.copyFile(`${packageDir}/package.json`, `${pkg}/package.json`)
-      for (const link of ["node_modules", "oxlint", "fallow", "tsconfig", "schema"]) {
-        yield* fs.symlink(`${packageDir}/${link}`, `${pkg}/${link}`)
-      }
-      yield* fs.remove(`${pkg}/docs/rules/ts/type-error.md`)
-
-      const run = yield* check(yield* copyFixture("violations/ts-type-error"), [], { bin: `${pkg}/dist/main.js` })
-      expect(run.stderr).toContain("ts:type-error")
-      expect(run.stdout).toBe("")
-      expect(run.code).toBe(2)
-    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("--affected --save-baseline → exit 2, and no baseline is written", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      const run = yield* check(root, ["--affected", "--save-baseline"])
-      expect(run.stderr).toContain("--affected")
-      expect(run.code).toBe(2)
-      expect(yield* FileSystem.FileSystem.use((fs) => fs.exists(`${root}/.standard/baseline.json`))).toBe(false)
-    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("an invalid standard.json → exit 2", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      yield* write(root, "standard.json", `{ "modules": { "billing": { "path": "src/billing", "mayUse": ["ledger"] } } }\n`)
-      const run = yield* check(root)
-      expect(run.stderr).toContain("standard.json is invalid")
-      expect(run.code).toBe(2)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("an unknown flag → exit 2", () =>
-    Effect.gen(function*() {
-      const run = yield* check(yield* copyFixture("clean"), ["--no-such-flag"])
-      expect(run.code).toBe(2)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-})
-
-describe("check stops with exit 2 and says how to fix it", () => {
-  it.effect("a committed symlink at .standard/fallow.json → exit 2, and the file it points at is untouched", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      const fs = yield* FileSystem.FileSystem
-      const outside = yield* fs.makeTempDirectoryScoped()
-      yield* fs.writeFileString(`${outside}/important.txt`, "precious")
-      yield* fs.makeDirectory(`${root}/.standard`)
-      yield* fs.symlink(`${outside}/important.txt`, `${root}/.standard/fallow.json`)
-      yield* commitAll(root, "a symlinked generated config")
-
-      const run = yield* check(root)
-      expect(run.stderr).toContain("symbolic link")
-      expect(run.code).toBe(2)
-      expect(yield* read(`${outside}/important.txt`)).toBe("precious")
-    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("no standard.json → exit 2, saying to create it or pass --root", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      yield* git(root, ["rm", "--quiet", "standard.json"])
-      const run = yield* check(root)
-      expect(run.stderr).toContain("No standard.json in")
-      expect(run.stderr).toContain("--root")
-      expect(run.code).toBe(2)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("a malformed module path → exit 2 with the readable rule, not the RegExp", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      const map = yield* read(`${root}/standard.json`)
-      yield* write(root, "standard.json", map.replace('"src/billing"', '"src/billing/"'))
-      const run = yield* check(root)
-      expect(run.stderr).toContain("modules.billing.path: A module path is a folder")
-      expect(run.stderr).not.toContain("RegExp")
-      expect(run.code).toBe(2)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("CI in a shallow clone without the base branch → exit 2 with the ways to fix it", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
-      const fs = yield* FileSystem.FileSystem
-      const shallow = `${yield* fs.makeTempDirectoryScoped()}/shallow`
-      yield* git(root, ["clone", "--quiet", "--depth", "1", "--branch", "feature", `file://${root}`, shallow])
-      yield* fs.symlink(`${root}/node_modules`, `${shallow}/node_modules`)
-
-      const run = yield* check(shallow, [], { ci: true })
-      expect(run.stderr).toContain("merge-base of HEAD and main")
-      expect(run.stderr).toContain("fetch-depth: 0")
-      expect(run.stderr).toContain("--no-fail-on-baseline-growth")
-      expect(run.code).toBe(2)
-    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("--affected in a shallow clone without the base branch → exit 2 with the ways to fix it", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
-      const fs = yield* FileSystem.FileSystem
-      const shallow = `${yield* fs.makeTempDirectoryScoped()}/shallow`
-      yield* git(root, ["clone", "--quiet", "--depth", "1", "--branch", "feature", `file://${root}`, shallow])
-      yield* fs.symlink(`${root}/node_modules`, `${shallow}/node_modules`)
-
-      const run = yield* check(shallow, ["--affected"], { ci: true })
-      expect(run.stderr).toContain("--affected compares with the merge-base of HEAD and main")
-      expect(run.stderr).toContain("fetch-depth: 0")
-      expect(run.code).toBe(2)
-    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("outside a git repository → exit 2, saying how to start one", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      yield* FileSystem.FileSystem.use((fs) => fs.remove(`${root}/.git`, { recursive: true }))
-      const run = yield* check(root)
-      expect(run.stderr).toContain("check needs a git repository")
-      expect(run.stderr).toContain("git init")
-      expect(run.code).toBe(2)
-    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("no package.json → exit 2, saying to create it or pass --root", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      yield* git(root, ["rm", "--quiet", "package.json"])
-      const run = yield* check(root)
-      expect(run.stderr).toContain("No package.json in")
-      expect(run.stdout).toBe("")
-      expect(run.code).toBe(2)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("a package.json that isn't JSON → exit 2, saying to fix its syntax", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      yield* write(root, "package.json", `${yield* read(`${root}/package.json`)},\n`)
-      const run = yield* check(root)
-      expect(run.stderr).toContain("package.json is not valid JSON")
-      expect(run.code).toBe(2)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("CI --save-baseline in a shallow clone → exit 2, and no baseline is written", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("violations/oxlint-eslint-no-console")
-      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
-      const fs = yield* FileSystem.FileSystem
-      const shallow = `${yield* fs.makeTempDirectoryScoped()}/shallow`
-      yield* git(root, ["clone", "--quiet", "--depth", "1", "--branch", "feature", `file://${root}`, shallow])
-      yield* fs.symlink(`${root}/node_modules`, `${shallow}/node_modules`)
-
-      const run = yield* check(shallow, ["--save-baseline"], { ci: true })
-      expect(run.stderr).toContain("merge-base of HEAD and main")
-      expect(run.code).toBe(2)
-      expect(yield* fs.exists(`${shallow}/.standard/baseline.json`)).toBe(false)
-    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("--save-baseline --rule with an id no rule has → exit 2, and no baseline is written", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("violations/oxlint-eslint-no-console")
-      const run = yield* check(root, ["--save-baseline", "--rule", "oxlint:nosuch/rule"])
-      expect(run.stderr).toContain("no rule has that id")
-      expect(run.code).toBe(2)
-      expect(yield* FileSystem.FileSystem.use((fs) => fs.exists(`${root}/.standard/baseline.json`))).toBe(false)
-    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
 })
 
 describe("baselines", () => {

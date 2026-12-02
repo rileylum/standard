@@ -39,6 +39,11 @@ export class EngineFailed extends Schema.TaggedError<EngineFailed>()("EngineFail
   message: Schema.String
 }) {}
 
+/** The project uses something this version of check doesn't support; check stops (exit 2) with this message. */
+export class Unsupported extends Schema.TaggedError<Unsupported>()("Unsupported", {
+  message: Schema.String
+}) {}
+
 /** A tool check runs. An engine that can narrow must honour files and baseRef. */
 export interface Engine {
   readonly name: string

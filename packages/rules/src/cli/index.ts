@@ -75,6 +75,7 @@ export const describeFailure = (failure: Failure): string =>
           error.message,
           "check the whole project instead: run check without --affected (in CI, the growth check needs the merge-base too)"
         ),
+      Unsupported: (error) => error.message,
       UsageError: (error) => error.message
     })
   )

@@ -41,8 +41,14 @@ export const processLayer = (respond: Respond): Layer.Layer<Process | ProcessCal
 
 const prefix = (dir: string) => (dir.endsWith("/") ? dir : `${dir}/`)
 
-/** An in-memory Files holding the given path → content map. */
-export const filesLayer = (initial: Readonly<Record<string, string>>): Layer.Layer<Files> =>
+/**
+ * An in-memory Files holding the given path → content map. links maps a symbolic link's path to its target, for
+ * realPath; reads don't follow them, so give a linked file's content under the path that's read.
+ */
+export const filesLayer = (
+  initial: Readonly<Record<string, string>>,
+  links: Readonly<Record<string, string>> = {}
+): Layer.Layer<Files> =>
   Layer.effect(
     Files,
     Effect.gen(function*() {
@@ -69,7 +75,12 @@ export const filesLayer = (initial: Readonly<Record<string, string>>): Layer.Lay
                 .flatMap((key) => (key.startsWith(prefix(dir)) ? [key.slice(prefix(dir).length)] : []))
                 .sort()
             )
-          )
+          ),
+        realPath: (path) => {
+          const link = Object.keys(links).find((from) => path === from || path.startsWith(prefix(from)))
+          return Effect.succeed(link === undefined ? path : `${links[link] ?? link}${path.slice(link.length)}`)
+        },
+        tempDirectory: Effect.succeed("/tmp/files-layer")
       })
     })
   )

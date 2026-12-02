@@ -1,4 +1,5 @@
 import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect"
+import type { Scope } from "effect"
 
 export class FileError extends Schema.TaggedError<FileError>()("FileError", {
   path: Schema.String,
@@ -15,6 +16,10 @@ export class Files extends Context.Service<Files, {
   readonly exists: (path: string) => Effect.Effect<boolean, FileError>
   /** Every file under dir, recursively, as sorted '/'-separated paths relative to dir. */
   readonly list: (dir: string) => Effect.Effect<ReadonlyArray<string>, FileError>
+  /** The path with every symbolic link resolved. */
+  readonly realPath: (path: string) => Effect.Effect<string, FileError>
+  /** A new empty folder outside the project, removed when the scope closes: for files a tool insists on writing. */
+  readonly tempDirectory: Effect.Effect<string, FileError, Scope.Scope>
 }>()("@standard/rules/platform/Files") {
   static readonly layer = Layer.effect(
     Files,
@@ -67,7 +72,10 @@ export class Files extends Context.Service<Files, {
           return files.sort()
         }).pipe(Effect.mapError(fail(dir)))
 
-      return Files.of({ read, write, exists, list })
+      const realPath = (target: string) => fs.realPath(target).pipe(Effect.mapError(fail(target)))
+      const tempDirectory = fs.makeTempDirectoryScoped({ prefix: "standard-check-" }).pipe(Effect.mapError(fail("temp directory")))
+
+      return Files.of({ read, write, exists, list, realPath, tempDirectory })
     })
   )
 }

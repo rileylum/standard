@@ -1,14 +1,13 @@
-import { fileURLToPath } from "node:url"
 import { NodeServices } from "@effect/platform-node"
 import { Config, Effect, FileSystem, Layer, Path } from "effect"
 import type { Scope } from "effect"
 import { layer as platformLayer, Process } from "../../src/platform/index.ts"
 import type { ProcessResult } from "../../src/platform/index.ts"
+import { fixturesDir, packageDir } from "./paths.ts"
 
-/** This package's folder, P/. */
-export const packageDir = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "")
-/** The repo's fixtures folder. */
-export const fixturesDir = fileURLToPath(new URL("../../../../fixtures/", import.meta.url)).replace(/\/$/, "")
+export { append, built, check, commitAll, findingsOf, git, read, rulesOf, write } from "./e2e.ts"
+export type { Finding, Run } from "./e2e.ts"
+export { fixturesDir, packageDir } from "./paths.ts"
 
 /** The real platform plus Node's FileSystem and Path, for test:real. */
 export const realLayer = Layer.mergeAll(platformLayer, NodeServices.layer)

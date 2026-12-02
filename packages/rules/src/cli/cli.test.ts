@@ -62,6 +62,7 @@ const options = (overrides: Partial<Options> = {}): Options => ({
 
 const deps = (engine: Engine): RunDeps => ({
   engines: () => Effect.succeed([engine]),
+  tsconfig: () => Effect.succeed([]),
   docsDir: DOCS,
   displayDir: "node_modules/@standard/rules/docs",
   version: "0.1.0",
@@ -203,6 +204,9 @@ describe("pipeline: catalog and baseline", () => {
         expect(yield* (yield* Files).read(`${ROOT}/${BASELINE_FILE}`)).toBe(encode(expected))
       })).pipe(Effect.provide(platform())))
 
+})
+
+describe("pipeline: --save-baseline", () => {
   it.effect("--save-baseline that stops on the growth check's missing merge-base writes no baseline", () =>
     withEngine([finding("warning", "src/a.ts", 1)], (d) =>
       Effect.gen(function*() {

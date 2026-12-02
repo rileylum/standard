@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url"
 import { Effect } from "effect"
 import { EngineFailed } from "../../findings/index.ts"
 import type { Engine, Finding } from "../../findings/index.ts"
@@ -20,6 +21,12 @@ export const relativeTo = (root: string, file: string): string => {
   const prefix = root.endsWith("/") ? root : `${root}/`
   return file.startsWith(prefix) ? file.slice(prefix.length) : file
 }
+
+/**
+ * This package's tsconfig/base.json, which every consumer extends: it holds the strict flags and the Effect plugin
+ * entry. Resolved from this file, which sits three levels below the package in src/ and in dist/ alike.
+ */
+export const baseTsconfigFile = (): string => fileURLToPath(new URL("../../../tsconfig/base.json", import.meta.url))
 
 /** The EngineFailed constructor for one engine. */
 export const failure = (engine: string) => (message: string): EngineFailed => new EngineFailed({ engine, message })
