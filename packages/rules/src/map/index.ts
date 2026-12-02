@@ -141,6 +141,12 @@ export interface FallowConfig {
 /** The package's fallow base config, as the generated config extends it. */
 export const BASE_CONFIG = "npm:@standard/rules/fallow/base.json"
 
+/** Where the shared test-support module lives: every module's tests may use it (P15). */
+export const TEST_SUPPORT_PATH = "test/support"
+
+const testSupportModules = (map: StandardMap): ReadonlyArray<string> =>
+  sortedNames(map).filter((name) => map.modules[name]?.path === TEST_SUPPORT_PATH)
+
 const moduleZones = (map: StandardMap, name: string, module: Module): {
   readonly entry: string
   readonly zones: ReadonlyArray<FallowZone>
@@ -160,6 +166,8 @@ const moduleZones = (map: StandardMap, name: string, module: Module): {
     const target = map.modules[used]
     return target === undefined || isFileModule(target) ? [] : [`${used}${TESTING_SUFFIX}`]
   })
+  // Tests may also use the public entries of the modules this one may use, and the shared test-support module (P15).
+  const support = testSupportModules(map).filter((other) => other !== name)
   return {
     entry: `${module.path}/**/*.test.ts`,
     // Test zones come before the module's zone: fallow puts a file in the first zone that matches.
@@ -170,7 +178,7 @@ const moduleZones = (map: StandardMap, name: string, module: Module): {
     ],
     // Every zone gets a rule: a zone with none is allow-all in fallow.
     rules: [
-      { from: test, allow: [name, testing, ...usedTesting] },
+      { from: test, allow: [name, testing, ...module.mayUse, ...usedTesting, ...support] },
       { from: testing, allow: [name, ...module.mayUse, ...usedTesting] },
       { from: name, allow: [...module.mayUse] }
     ]
@@ -179,7 +187,8 @@ const moduleZones = (map: StandardMap, name: string, module: Module): {
 
 /**
  * The fallow config for a map: one zone per module whose public file is its index.ts; per folder module, a test zone
- * (its own index.ts and testing/, plus the testing/ of modules it may use) and a testing/ zone (what the module may
+ * (its own index.ts and testing/, the index.ts and testing/ of each module it may use, and the module at test/support)
+ * and a testing/ zone (what the module may
  * use, plus their testing/); a rule for every zone; and requireAllFiles. Tests and file modules (such as src/main.ts)
  * are entry points.
  * Modules come in name order, so the output depends only on the map's content.

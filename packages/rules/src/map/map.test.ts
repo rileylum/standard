@@ -112,7 +112,7 @@ const cleanConfig = {
       { name: "platform", patterns: ["src/platform/**"], publicFiles: ["src/platform/index.ts"] }
     ],
     rules: [
-      { from: "billing~test", allow: ["billing", "billing~testing", "platform~testing"] },
+      { from: "billing~test", allow: ["billing", "billing~testing", "platform", "platform~testing"] },
       { from: "billing~testing", allow: ["billing", "platform", "platform~testing"] },
       { from: "billing", allow: ["platform"] },
       { from: "platform~test", allow: ["platform", "platform~testing"] },
@@ -165,8 +165,27 @@ describe("toFallowConfig", () => {
     expect(config.entry).toContain("src/main.ts")
     expect(config.boundaries.zones).toContainEqual({ name: "main", patterns: ["src/main.ts"] })
     expect(config.boundaries.rules).toContainEqual({ from: "main", allow: ["billing"] })
-    expect(config.boundaries.rules).toContainEqual({ from: "billing~test", allow: ["billing", "billing~testing", "ledger~testing"] })
+    expect(config.boundaries.rules).toContainEqual({
+      from: "billing~test",
+      allow: ["billing", "billing~testing", "ledger", "main", "ledger~testing"]
+    })
     expect(config.boundaries.zones.map((zone) => zone.name)).not.toContain("main~testing")
+  })
+
+  it("tests may use their own module, the modules it may use, their testing/, and the module at test/support (P15)", () => {
+    const withSupport: StandardMap = {
+      modules: { ...bigger.modules, support: { path: "test/support", mayUse: ["ledger"] } }
+    }
+    const rules = toFallowConfig(withSupport).boundaries.rules
+    expect(rules).toContainEqual({
+      from: "billing~test",
+      allow: ["billing", "billing~testing", "ledger", "main", "ledger~testing", "support"]
+    })
+    expect(rules).toContainEqual({ from: "ledger~test", allow: ["ledger", "ledger~testing", "support"] })
+    expect(rules).toContainEqual({ from: "support~test", allow: ["support", "support~testing", "ledger", "ledger~testing"] })
+    // The module itself, and its testing/ helpers, stay as they were: P15 widens tests only.
+    expect(rules).toContainEqual({ from: "billing", allow: ["ledger", "main"] })
+    expect(rules).toContainEqual({ from: "billing~testing", allow: ["billing", "ledger", "main", "ledger~testing"] })
   })
 
   it("the edges config has the same zones and every allow list empty", () => {
