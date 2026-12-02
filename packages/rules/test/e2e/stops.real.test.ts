@@ -96,27 +96,6 @@ describe("check stops with exit 2 and says how to fix it: the project's files", 
       expect(run.code).toBe(2)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
-  it.effect("no standard.json → exit 2, saying to create it or pass --root", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      yield* git(root, ["rm", "--quiet", "standard.json"])
-      const run = yield* check(root)
-      expect(run.stderr).toContain("No standard.json in")
-      expect(run.stderr).toContain("--root")
-      expect(run.code).toBe(2)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("a malformed module path → exit 2 with the readable rule, not the RegExp", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("clean")
-      const map = yield* read(`${root}/standard.json`)
-      yield* write(root, "standard.json", map.replace('"src/billing"', '"src/billing/"'))
-      const run = yield* check(root)
-      expect(run.stderr).toContain("modules.billing.path: A module path is a folder")
-      expect(run.stderr).not.toContain("RegExp")
-      expect(run.code).toBe(2)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-
   it.effect("outside a git repository → exit 2, saying how to start one", () =>
     Effect.gen(function*() {
       const root = yield* copyFixture("clean")
@@ -144,6 +123,48 @@ describe("check stops with exit 2 and says how to fix it: the project's files", 
       const run = yield* check(root)
       expect(run.stderr).toContain("package.json is not valid JSON")
       expect(run.code).toBe(2)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
+describe("check stops with exit 2 and says how to fix it: standard.json", () => {
+  it.effect("no standard.json → exit 2, saying to create it or pass --root", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* git(root, ["rm", "--quiet", "standard.json"])
+      const run = yield* check(root)
+      expect(run.stderr).toContain("No standard.json in")
+      expect(run.stderr).toContain("--root")
+      expect(run.code).toBe(2)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("a malformed module path → exit 2 with the readable rule, not the RegExp", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const map = yield* read(`${root}/standard.json`)
+      yield* write(root, "standard.json", map.replace('"src/billing"', '"src/billing/"'))
+      const run = yield* check(root)
+      expect(run.stderr).toContain("modules.billing.path: A module path is a folder")
+      expect(run.stderr).not.toContain("RegExp")
+      expect(run.code).toBe(2)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("an entry that is a glob, or names no file → exit 2, saying to list each existing file (R12)", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const map = yield* read(`${root}/standard.json`)
+      const withEntry = (entry: string) =>
+        map.replace('"mayUse": ["platform"]', `"mayUse": ["platform"], "entries": ["${entry}"]`)
+
+      yield* write(root, "standard.json", withEntry("src/billing/*.ts"))
+      const glob = yield* check(root)
+      expect(glob.stderr).toContain("modules.billing.entries: An entry is one file")
+      expect(glob.code).toBe(2)
+
+      yield* write(root, "standard.json", withEntry("src/billing/gen.ts"))
+      const absent = yield* check(root)
+      expect(absent.stderr).toContain("billing.entries has src/billing/gen.ts, which is not a file in the project")
+      expect(absent.stdout).toBe("")
+      expect(absent.code).toBe(2)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 

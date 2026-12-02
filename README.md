@@ -103,10 +103,10 @@ each one may import:
 - **mayUse** lists the modules this one may import. Other modules reach a folder module only through its `index.ts`,
   and its tests may use its own `testing/` folder, plus the `index.ts` and `testing/` of each module in `mayUse`.
 - **mayUse** reaches a module only through its `index.ts` (or `index.js`, for a JavaScript module).
-- **entries** (optional) lists globs of files that a tool loads by path, such as a lint plugin, inside the
-  module's folder. They count as entry points, so they aren't reported as unused, but they are not public: another
-  module that needs something from one imports it through that module's index. Adding or widening an entries glob
-  widens the map, like adding an edge.
+- **entries** (optional) lists the files that a tool loads by path, such as a lint plugin, inside the module's
+  folder: one existing file each, with no globs (`check` stops with exit 2 on a glob or a missing file). They count
+  as entry points, so they aren't reported as unused, but they are not public: another module that needs something
+  from one imports it through that module's index. Adding an entry widens the map, like adding an edge.
 
 **Entry points.** fallow decides what code is live by walking imports from the entry points: your `package.json`'s
 `main`, `bin` and `exports`, plus every test file, every single-file module (`src/main.ts`) and each module's

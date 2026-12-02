@@ -2,7 +2,17 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { decode, jsonSchema, missingModules, moduleCycles, renderConfig, toEdgesConfig, toFallowConfig, zoneOwner } from "./index.ts"
+import {
+  decode,
+  jsonSchema,
+  missingEntries,
+  missingModules,
+  moduleCycles,
+  renderConfig,
+  toEdgesConfig,
+  toFallowConfig,
+  zoneOwner
+} from "./index.ts"
 import type { StandardMap } from "./index.ts"
 
 const repo = fileURLToPath(new URL("../../../../", import.meta.url))
@@ -57,6 +67,30 @@ describe("map decode", () => {
       expect((yield* invalid({ modules: { oxlint: { path: "oxlint", mayUse: [], entries: ["oxlint/../x.js"] } } }))._tag)
         .toBe("MapInvalid")
     }))
+
+  it.effect("an entry with a glob is MapInvalid, saying to list each file (R12)", () =>
+    Effect.gen(function*() {
+      for (const entry of ["oxlint/plugins/*/index.js", "oxlint/gen?.ts", "oxlint/{a,b}.js"]) {
+        const error = yield* invalid({ modules: { oxlint: { path: "oxlint", mayUse: [], entries: [entry] } } })
+        expect(error.problems).toEqual([
+          "modules.oxlint.entries: An entry is one file relative to the project root, inside the module's folder, written like oxlint/preset.js: no globs (*, ?, {}), no ./ or ../, and no leading or trailing /. List each file on its own."
+        ])
+      }
+    }))
+
+  it("missingEntries names each entry that isn't a file git sees, and nothing when all are (R12)", () => {
+    const map: StandardMap = {
+      modules: {
+        oxlint: { path: "oxlint", mayUse: [], entries: ["oxlint/preset.js", "oxlint/gone.js"] },
+        scripts: { path: "scripts", mayUse: [], entries: ["scripts/plugins"] }
+      }
+    }
+    expect(missingEntries(map, ["oxlint/preset.js", "scripts/plugins/a.js"])).toEqual([
+      "oxlint.entries has oxlint/gone.js, which is not a file in the project. An entry names one file that exists; fix the path or remove the entry.",
+      "scripts.entries has scripts/plugins, which is not a file in the project. An entry names one file that exists; fix the path or remove the entry."
+    ])
+    expect(missingEntries(map, ["oxlint/preset.js", "oxlint/gone.js", "scripts/plugins"])).toEqual([])
+  })
 
   it.effect("bad JSON, a missing field, a glob or ../ in a path, '~' in a name and an unknown key are MapInvalid", () =>
     Effect.gen(function*() {
@@ -261,14 +295,14 @@ describe("toFallowConfig: zones, entries and lifted folders", () => {
 
   it("a module's entries are fallow entry points, after its tests, and never public files", () => {
     const withEntries: StandardMap = {
-      modules: { ...bigger.modules, oxlint: { path: "oxlint", mayUse: [], entries: ["oxlint/plugins/*/index.js", "oxlint/gen.ts"] } }
+      modules: { ...bigger.modules, oxlint: { path: "oxlint", mayUse: [], entries: ["oxlint/plugins/standard/index.js", "oxlint/gen.ts"] } }
     }
     expect(toFallowConfig(withEntries).entry).toEqual([
       "src/billing/**/*.test.ts",
       "src/ledger/**/*.test.ts",
       "src/main.ts",
       "oxlint/**/*.test.ts",
-      "oxlint/plugins/*/index.js",
+      "oxlint/plugins/standard/index.js",
       "oxlint/gen.ts"
     ])
     expect(toFallowConfig(withEntries).boundaries.zones).toContainEqual({

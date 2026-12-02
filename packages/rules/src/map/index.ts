@@ -23,21 +23,22 @@ const ModulePath = Schema.String.check(Schema.isPattern(/^(?!(?:.*\/)?\.\.?(?:\/
     description: "The module's folder (or entry file) relative to the project root, e.g. src/billing; no globs, no ./ or ../."
   })
 
-const EntryGlob = Schema.String.check(Schema.isPattern(/^(?!(?:.*\/)?\.\.?(?:\/|$))[A-Za-z0-9._@*?{},-]+(?:\/[A-Za-z0-9._@*?{},-]+)*$/u, {
-  message: "An entry is a glob relative to the project root, inside the module's folder, written like " +
-    "oxlint/plugins/*/index.js: no ./ or ../, and no leading or trailing /. Fix the glob."
+// R12: an entry is one concrete file, so it can't quietly widen to files nobody reviewed.
+const EntryFile = Schema.String.check(Schema.isPattern(/^(?!(?:.*\/)?\.\.?(?:\/|$))[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*$/u, {
+  message: "An entry is one file relative to the project root, inside the module's folder, written like " +
+    "oxlint/preset.js: no globs (*, ?, {}), no ./ or ../, and no leading or trailing /. List each file on its own."
 }))
   .annotate({
-    description: "A glob, relative to the project root and inside the module's folder, of files a tool loads by path, e.g. oxlint/plugins/*/index.js."
+    description: "One file a tool loads by path, relative to the project root and inside the module's folder, e.g. oxlint/preset.js; no globs."
   })
 
 const Module = Schema.Struct({
   path: ModulePath,
   mayUse: Schema.Array(ModuleName).annotate({ description: "The modules this module may import." }),
   entries: Schema.optionalKey(
-    Schema.Array(EntryGlob).annotate({
+    Schema.Array(EntryFile).annotate({
       description:
-        "Files a tool loads by path, so no import reaches them (plugins, scripts, a config): fallow treats them as entry points. They are not public: other modules still reach the module only through its index.ts. Adding or widening an entry widens the map."
+        "Files a tool loads by path, so no import reaches them (plugins, scripts, a config): fallow treats them as entry points. Each is one file that exists, not a glob. They are not public: other modules still reach the module only through its index.ts. Adding an entry widens the map."
     })
   )
 })
@@ -136,6 +137,21 @@ const readable = (message: string): string => {
     default:
       return `${where}: ${located.what}`
   }
+}
+
+/**
+ * The entries that name no file in the project (R12), given every file git sees: each is a problem for MapInvalid,
+ * since an entry that matches nothing would quietly keep nothing alive.
+ */
+export const missingEntries = (map: StandardMap, files: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const present = new Set(files)
+  return sortedNames(map).flatMap((name) =>
+    (map.modules[name]?.entries ?? []).flatMap((entry) =>
+      present.has(entry)
+        ? []
+        : [`${name}.entries has ${entry}, which is not a file in the project. An entry names one file that exists; fix the path or remove the entry.`]
+    )
+  )
 }
 
 /** Reads standard.json: its shape by Schema, then every mayUse names a declared module, no self-edges, no nesting. */

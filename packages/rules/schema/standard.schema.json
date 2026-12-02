@@ -29,10 +29,10 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "pattern": "^(?!(?:.*\\/)?\\.\\.?(?:\\/|$))[A-Za-z0-9._@*?{},-]+(?:\\/[A-Za-z0-9._@*?{},-]+)*$",
-                "description": "A glob, relative to the project root and inside the module's folder, of files a tool loads by path, e.g. oxlint/plugins/*/index.js."
+                "pattern": "^(?!(?:.*\\/)?\\.\\.?(?:\\/|$))[A-Za-z0-9._@-]+(?:\\/[A-Za-z0-9._@-]+)*$",
+                "description": "One file a tool loads by path, relative to the project root and inside the module's folder, e.g. oxlint/preset.js; no globs."
               },
-              "description": "Files a tool loads by path, so no import reaches them (plugins, scripts, a config): fallow treats them as entry points. They are not public: other modules still reach the module only through its index.ts. Adding or widening an entry widens the map."
+              "description": "Files a tool loads by path, so no import reaches them (plugins, scripts, a config): fallow treats them as entry points. Each is one file that exists, not a glob. They are not public: other modules still reach the module only through its index.ts. Adding an entry widens the map."
             }
           },
           "required": [

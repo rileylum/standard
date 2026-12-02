@@ -156,6 +156,26 @@ describe("pipeline: stages", () => {
 })
 
 describe("pipeline: what stops it before any engine runs", () => {
+  it.effect("an entry that names no file in the project → MapInvalid, before any engine runs (R12)", () =>
+    withEngine([], (d, calls) =>
+      Effect.gen(function*() {
+        const error = yield* Effect.flip(pipeline(options(), d))
+        expect(error).toBeInstanceOf(MapInvalid)
+        expect(error).toMatchObject({
+          problems: [
+            "app.entries has src/app/gen.ts, which is not a file in the project. An entry names one file that exists; fix the path or remove the entry."
+          ]
+        })
+        expect(yield* Ref.get(calls)).toEqual([])
+      })).pipe(
+        Effect.provide(platform({
+          files: {
+            [`${ROOT}/standard.json`]:
+              `{ "modules": { "app": { "path": "src/app", "mayUse": [], "entries": ["src/app/index.ts", "src/app/gen.ts"] } } }\n`
+          }
+        }))
+      ))
+
   it.effect("no package.json at the root → PackageJsonMissing", () =>
     withEngine([], (d, calls) =>
       Effect.gen(function*() {

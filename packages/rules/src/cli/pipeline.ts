@@ -19,8 +19,16 @@ import type { Catalog, CatalogInvalid, MissingCatalogEntry } from "../catalog/in
 import { check as checkEdges } from "../edges/index.ts"
 import { ruleId } from "../findings/index.ts"
 import type { Engine, EngineContext, EngineFailed, Finding, Unsupported } from "../findings/index.ts"
-import { decode as decodeMap, MAP_FILE, MapMissing, missingModules, moduleCycles } from "../map/index.ts"
-import type { MapInvalid, StandardMap } from "../map/index.ts"
+import {
+  decode as decodeMap,
+  MAP_FILE,
+  MapInvalid,
+  MapMissing,
+  missingEntries,
+  missingModules,
+  moduleCycles
+} from "../map/index.ts"
+import type { StandardMap } from "../map/index.ts"
 import { check as checkPins, read as readPins } from "../pins/index.ts"
 import type { PackageJsonInvalid, PackageJsonMissing } from "../pins/index.ts"
 import { Files, Git, seenFiles } from "../platform/index.ts"
@@ -134,6 +142,10 @@ const collect = (options: Options, deps: Deps) =>
     const { map, source } = yield* readMap(options.root)
     // Read before any engine runs, so a missing repository or package.json stops check with its own message.
     const seen = yield* seenFiles(options.root).pipe(Effect.mapError(asNotAGitRepo(options.root)))
+    const absentEntries = missingEntries(map, seen)
+    if (absentEntries.length > 0) {
+      return yield* new MapInvalid({ problems: absentEntries })
+    }
     const packageJsons = yield* readPins(options.root)
     const tsconfig = yield* deps.tsconfig(options.root)
     const scope = options.affected ? Option.some(yield* affectedScope(options)) : Option.none()

@@ -17,9 +17,9 @@ project with none of `main`, `bin` or `exports` has no entry point but its tests
 reported here.
 
 **Fix:** delete the file if nothing loads it. If something does (your app's start file, a script node runs, a plugin
-a tool loads by path), declare it as an entry point: in `package.json`'s `main`, `bin` or `exports`, or as an
-`entries` glob of its module in `standard.json`. Adding an `entries` glob widens the map, so it belongs to the
-design.
+a tool loads by path), declare it as an entry point: in `package.json`'s `main`, `bin` or `exports`, or in its
+module's `entries` in `standard.json`, one existing file per line (no globs). Adding an entry widens the map, so it
+gets the review a new `mayUse` edge gets.
 
 **Baselinable:** yes, as `check --save-baseline --rule fallow:unused-file`.
 

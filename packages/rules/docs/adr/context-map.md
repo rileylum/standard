@@ -18,11 +18,12 @@ unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-al
   zone (its tests may use only the module's own `index.ts` and `testing/`, and the `testing/` test layers of the
   modules it may use) and a `testing/` zone, both listed before the module's own zone; a rule for every zone; and
   `requireAllFiles`. Test files and entry-file modules are fallow entry points.
-- A module's optional `entries` are globs of files a tool loads by path (plugins, scripts). They are fallow entry
-  points and never public files: other modules reach the module only through its `index.ts` (or `index.js`, for a
-  JavaScript module such as the package's `oxlint/`). Adding or widening an entries glob widens the map, so it
-  belongs to the design like a new edge; otherwise an entries line could make any file public and take a module out
-  of the boundary and unused-code checks.
+- A module's optional `entries` are the files a tool loads by path (plugins, scripts), each named on its own: an
+  entry is a file that exists inside the module, with no glob characters, or `standard.json` is invalid (exit 2).
+  They are fallow entry points and never public files: other modules reach the module only through its `index.ts`
+  (or `index.js`, for a JavaScript module such as the package's `oxlint/`). Adding an entry widens the map, so it is
+  reviewed like a new edge; a glob could otherwise keep files alive that nobody listed, and an entry that matches
+  nothing would quietly keep nothing alive.
 - The `mayUse` graph has no cycles (decision 1): a cycle, direct or through other modules, is
   `standard:module-cycle`, whatever the files import.
 - Map drift is a failing finding: `standard:missing-module`, `standard:unmapped-file`,
