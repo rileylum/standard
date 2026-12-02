@@ -106,6 +106,23 @@ describe("acl/fallow decode on recordings", () => {
       ])
     }))
 
+})
+
+describe("acl/fallow decode on recordings: messages and fixes", () => {
+  it.effect("an aliased export's locations carry no path: the finding is on the item's own file, naming every alias", () =>
+    Effect.gen(function*() {
+      const findings = yield* decode(recordings["violations/fallow-duplicate-export-alias"])
+      expect(findings).toEqual([expect.objectContaining({
+        engine: "fallow",
+        rule: "duplicate-export-alias",
+        file: "src/billing/index.ts",
+        line: 14,
+        col: 10,
+        severity: "warning",
+        message: "One module exports one binding under two or more names: price, exported as price and oldPrice."
+      })])
+    }))
+
   it.effect("a finding's fix is fallow's first action that doesn't suppress or add to fallow's config", () =>
     Effect.gen(function*() {
       const [finding] = yield* decode(recordings["violations/fallow-unused-export"])

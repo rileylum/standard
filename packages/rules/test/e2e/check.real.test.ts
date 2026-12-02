@@ -46,6 +46,7 @@ const VIOLATIONS = {
   "edges-unused": "standard:unused-dependency",
   "effect-floatingEffect": "effect:floatingEffect",
   "fallow-code-duplication": "fallow:code-duplication",
+  "fallow-duplicate-export-alias": "fallow:duplicate-export-alias",
   "fallow-high-cognitive-complexity": "fallow:high-cognitive-complexity",
   "fallow-unused-export": "fallow:unused-export",
   "map-forbidden-import": "standard:forbidden-dependency",
@@ -83,6 +84,9 @@ const VIOLATIONS = {
   "unsupported-file": "standard:unsupported-file"
 }
 
+/** The fixtures whose rule is a warning: check reports it and exits 0. */
+const WARNINGS: ReadonlySet<string> = new Set(["fallow-duplicate-export-alias"])
+
 describe("check on fixture copies", () => {
   it.effect("clean → exit 0, no findings", () =>
     Effect.gen(function*() {
@@ -97,11 +101,12 @@ describe("check on fixture copies", () => {
   })
 
   for (const [fixture, rule] of Object.entries(VIOLATIONS)) {
-    it.effect(`violations/${fixture} → exit 1 with exactly ${rule}`, () =>
+    const code = WARNINGS.has(fixture) ? 0 : 1
+    it.effect(`violations/${fixture} → exit ${code} with exactly ${rule}`, () =>
       Effect.gen(function*() {
         const run = yield* check(yield* copyFixture(`violations/${fixture}`), ["--format", "json"])
         expect(rulesOf(run)).toEqual([rule])
-        expect(run.code).toBe(1)
+        expect(run.code).toBe(code)
       }).pipe(Effect.scoped, Effect.provide(realLayer)))
   }
 

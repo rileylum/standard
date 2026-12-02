@@ -23,6 +23,7 @@ const decodeRegistry = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Str
 const HAND_WRITTEN: ReadonlySet<string> = new Set([
   "high-cognitive-complexity",
   "code-duplication",
+  "duplicate-export-alias",
   "unused-export",
   "unused-file"
 ])

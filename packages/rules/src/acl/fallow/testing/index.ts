@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url"
 import edgesClean from "./recordings/edges__clean.json" with { type: "json" }
 import edgesMapForbiddenImport from "./recordings/edges__violations__map-forbidden-import.json" with { type: "json" }
 import clean from "./recordings/clean.json" with { type: "json" }
+import fallowDuplicateExportAlias from "./recordings/violations__fallow-duplicate-export-alias.json" with { type: "json" }
 import fallowCodeDuplication from "./recordings/violations__fallow-code-duplication.json" with { type: "json" }
 import fallowHighCognitiveComplexity from "./recordings/violations__fallow-high-cognitive-complexity.json" with {
   type: "json"
@@ -21,7 +22,8 @@ export const recordings = {
   "violations/map-test-reaches-internal": mapTestReachesInternal,
   "violations/fallow-high-cognitive-complexity": fallowHighCognitiveComplexity,
   "violations/fallow-code-duplication": fallowCodeDuplication,
-  "violations/fallow-unused-export": fallowUnusedExport
+  "violations/fallow-unused-export": fallowUnusedExport,
+  "violations/fallow-duplicate-export-alias": fallowDuplicateExportAlias
 } as const
 
 /** Real runs of the edges pass (fallow architecture, every allow list empty) on fixture copies. */

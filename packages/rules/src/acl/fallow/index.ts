@@ -36,7 +36,8 @@ const FallowSeverity = Schema.NullOr(Schema.Literals(["error", "warn"]))
 
 const Action = Schema.Struct({ type: Schema.String, description: Schema.optionalKey(Schema.String) })
 
-const Site = Schema.Struct({ path: Schema.String, line: Schema.Int, col: Schema.Int })
+/** A place an item points to. Some kinds (duplicate_export_aliases) give it no path: it's in the item's own file. */
+const Site = Schema.Struct({ path: Schema.optionalKey(Schema.String), line: Schema.Int, col: Schema.Int })
 
 const BoundaryViolation = Schema.Struct({
   from_path: Schema.String,
@@ -62,6 +63,8 @@ const CheckItem = Schema.Struct({
   line: Schema.optionalKey(Schema.Int),
   col: Schema.optionalKey(Schema.Int),
   export_name: Schema.optionalKey(Schema.String),
+  local_name: Schema.optionalKey(Schema.String),
+  export_names: Schema.optionalKey(Schema.Array(Schema.String)),
   parent_name: Schema.optionalKey(Schema.String),
   member_name: Schema.optionalKey(Schema.String),
   specifier: Schema.optionalKey(Schema.String),
@@ -217,6 +220,9 @@ const detailOf = (item: CheckItem): string | undefined => {
   }
   if (item.files !== undefined) {
     return item.files.join(" → ")
+  }
+  if (item.local_name !== undefined && item.export_names !== undefined) {
+    return `${item.local_name}, exported as ${item.export_names.join(" and ")}`
   }
   return item.export_name ?? item.specifier ?? item.package_name ?? item.binary_name
 }
