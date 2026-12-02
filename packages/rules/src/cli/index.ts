@@ -9,7 +9,7 @@ import { pipeline } from "./pipeline.ts"
 import type { Deps, Options, PipelineFailure } from "./pipeline.ts"
 
 export type { Options } from "./pipeline.ts"
-export { GrowthBaseMissing, pipeline } from "./pipeline.ts"
+export { AffectedBaseMissing, GrowthBaseMissing, pipeline } from "./pipeline.ts"
 
 /** check's exit codes: 0 nothing left to fix, 1 at least one error finding, 2 check itself couldn't run. */
 type ExitCode = 0 | 1 | 2
@@ -26,6 +26,16 @@ type Failure = PipelineFailure | UsageError
 
 const inFile = (tag: string, file: string, message: string) => `${tag} (${file}): ${message}`
 
+/** What a missing merge-base says: which check needs it, why git can't find it, and the three ways out. */
+const baseMissing = (needs: string, base: string, message: string, lastWay: string): string =>
+  [
+    `${needs} compares with the merge-base of HEAD and ${base}, but git can't find one: ${message}`,
+    "Fix it in one of these ways:",
+    `  - fetch the base branch with its history: actions/checkout with fetch-depth: 0, or git fetch --unshallow origin ${base}`,
+    "  - pass --base with a ref this checkout has, such as --base origin/main",
+    `  - ${lastWay}`
+  ].join("\n")
+
 /** A readable message for a failure, written to stderr before exit 2. */
 export const describeFailure = (failure: Failure): string =>
   Match.value(failure).pipe(
@@ -38,22 +48,33 @@ export const describeFailure = (failure: Failure): string =>
         `No rule doc for ${error.rule}: every rule check reports needs an entry in the catalog. ` +
         "This is a bug in @standard/rules; report it.",
       EngineFailed: (error) => `${error.engine} could not run: ${error.message}`,
-      NotAGitRepo: (error) => `--affected needs a git repository: ${error.message}`,
+      NotAGitRepo: (error) =>
+        `check needs a git repository, and ${error.root} is not inside one (${error.message}): check lists the ` +
+        "project's files through git. Start one there with git init, then add and commit the files " +
+        "(git add -A && git commit -m \"Initial commit\"), or pass --root with a folder inside a repository.",
       GitFailed: (error) => `git ${error.args.join(" ")} failed: ${error.message}`,
       FileError: (error) => `${error.path}: ${error.message}`,
-      PackageJsonInvalid: (error) => inFile(error._tag, error.file, error.message),
+      PackageJsonInvalid: (error) => error.message,
+      PackageJsonMissing: (error) =>
+        `No package.json in ${error.root}. check reads the project's dependencies and entry points from it: create ` +
+        "one there (pnpm init), or pass --root with the folder that holds it.",
       CatalogInvalid: (error) => inFile(error._tag, error.file, error.message),
       BaselineInvalid: (error) => inFile(error._tag, error.file, error.message),
       SaveRefused: (error) => error.message,
       GrowthBaseMissing: (error) =>
-        [
-          `The baseline growth check (on by default when CI is set) compares with the merge-base of HEAD and ${error.base}, ` +
-          `but git can't find one: ${error.message}`,
-          "Fix it in one of these ways:",
-          `  - fetch the base branch with its history: actions/checkout with fetch-depth: 0, or git fetch --unshallow origin ${error.base}`,
-          "  - pass --base with a ref this checkout has, such as --base origin/main",
-          "  - turn the growth check off for this run with --no-fail-on-baseline-growth"
-        ].join("\n"),
+        baseMissing(
+          "The baseline growth check (on by default when CI is set)",
+          error.base,
+          error.message,
+          "turn the growth check off for this run with --no-fail-on-baseline-growth"
+        ),
+      AffectedBaseMissing: (error) =>
+        baseMissing(
+          "--affected",
+          error.base,
+          error.message,
+          "check the whole project instead: run check without --affected (in CI, the growth check needs the merge-base too)"
+        ),
       UsageError: (error) => error.message
     })
   )

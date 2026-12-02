@@ -140,8 +140,9 @@ pnpm exec check --affected         # lint and analyse only what this branch chan
 | `--fail-on-baseline-growth`, `--no-fail-on-baseline-growth` | compare the baseline with the base ref's. On by default when `CI` is set. |
 
 Exit codes: `0` when no error is left after the baseline (warnings alone pass), `1` when at least one is, and `2` when
-`check` couldn't give a verdict: a rule with no catalog entry, an engine that failed, an invalid `standard.json` or
-`package.json`, or not being in a git repository. `check` needs a git repository in every mode.
+`check` couldn't give a verdict: a rule with no catalog entry, an engine that failed, a missing or invalid
+`standard.json` or `package.json`, or not being in a git repository. `check` needs a git repository in every mode,
+because it lists the project's files through git: in a new project, run `git init` and commit the files first.
 
 ### Baselines
 

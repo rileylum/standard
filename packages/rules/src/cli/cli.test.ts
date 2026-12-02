@@ -7,9 +7,11 @@ import { MissingCatalogEntry } from "../catalog/index.ts"
 import { EngineFailed } from "../findings/index.ts"
 import type { Engine, EngineContext, Finding } from "../findings/index.ts"
 import { MapInvalid, MapMissing } from "../map/index.ts"
+import { NotAGitRepo } from "../affected/index.ts"
+import { PackageJsonMissing } from "../pins/index.ts"
 import { Files, GitFailed } from "../platform/index.ts"
 import { filesLayer, gitLayer, processLayer } from "../platform/testing/index.ts"
-import { describeFailure, describeSave, GrowthBaseMissing, pipeline, run } from "./index.ts"
+import { AffectedBaseMissing, describeFailure, describeSave, GrowthBaseMissing, pipeline, run } from "./index.ts"
 import type { Options, RunDeps } from "./index.ts"
 
 const ROOT = "/project"
@@ -74,12 +76,17 @@ interface Setup {
   readonly atBase?: Record<string, string>
   /** Set when git can't find a merge-base, as in a shallow clone. */
   readonly noMergeBase?: boolean
+  /** Project files to leave out. */
+  readonly omit?: ReadonlyArray<string>
 }
+
+const without = (files: Record<string, string>, omit: ReadonlyArray<string>) =>
+  Object.fromEntries(Object.entries(files).filter(([path]) => !omit.includes(path)))
 
 /** The platform as the pipeline sees it: Files over project + docs, a scripted Git, and fallow's edges pass empty. */
 const platform = (setup: Setup = {}) =>
   Layer.mergeAll(
-    filesLayer({ ...docs, ...project, ...setup.files }),
+    filesLayer(without({ ...docs, ...project, ...setup.files }, setup.omit ?? [])),
     gitLayer({
       tracked: () => Effect.succeed(Object.keys(project).map((path) => path.slice(ROOT.length + 1))),
       untracked: () => Effect.succeed([]),
@@ -142,6 +149,24 @@ describe("pipeline: stages", () => {
         }))
       ))
 
+})
+
+describe("pipeline: what stops it before any engine runs", () => {
+  it.effect("no package.json at the root → PackageJsonMissing", () =>
+    withEngine([], (d, calls) =>
+      Effect.gen(function*() {
+        const error = yield* Effect.flip(pipeline(options(), d))
+        expect(error._tag).toBe("PackageJsonMissing")
+        expect(yield* Ref.get(calls)).toEqual([])
+      })).pipe(Effect.provide(platform({ omit: [`${ROOT}/package.json`] }))))
+
+  it.effect("--affected with no merge-base → AffectedBaseMissing", () =>
+    withEngine([], (d, calls) =>
+      Effect.gen(function*() {
+        const error = yield* Effect.flip(pipeline(options({ affected: true }), d))
+        expect(error._tag).toBe("AffectedBaseMissing")
+        expect(yield* Ref.get(calls)).toEqual([])
+      })).pipe(Effect.provide(platform({ noMergeBase: true }))))
 })
 
 describe("pipeline: catalog and baseline", () => {
@@ -299,6 +324,26 @@ describe("describeFailure", () => {
     expect(message).toContain("fetch-depth: 0")
     expect(message).toContain("--base")
     expect(message).toContain("--no-fail-on-baseline-growth")
+  })
+
+  it("tells a shallow CI checkout how to give --affected its base", () => {
+    const message = describeFailure(new AffectedBaseMissing({ base: "main", message: "fatal: Not a valid object name main" }))
+    expect(message).toContain("--affected compares with the merge-base of HEAD and main")
+    expect(message).toContain("fetch-depth: 0")
+    expect(message).toContain("--base origin/main")
+    expect(message).toContain("without --affected")
+  })
+
+  it("says check needs a git repository and how to start one", () => {
+    const message = describeFailure(new NotAGitRepo({ root: "/work/app", message: "fatal: not a git repository" }))
+    expect(message).toContain("check needs a git repository, and /work/app is not inside one")
+    expect(message).toContain("git init")
+  })
+
+  it("says where package.json was looked for and how to fix it", () => {
+    const message = describeFailure(new PackageJsonMissing({ root: "/work/app" }))
+    expect(message).toContain("No package.json in /work/app")
+    expect(message).toContain("--root")
   })
 
   it("names the rule a catalog entry is missing for", () => {

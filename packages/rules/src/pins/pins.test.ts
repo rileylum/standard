@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { readFileSync } from "node:fs"
 import { Effect, Layer } from "effect"
 import { filesLayer, gitLayer } from "../platform/testing/index.ts"
-import { check, isPinned, PackageJsonInvalid, parse, read } from "./index.ts"
+import { check, isPinned, PackageJsonInvalid, PackageJsonMissing, parse, read } from "./index.ts"
 import type { PackageJson } from "./index.ts"
 
 const TYPESCRIPT = "7.0.2"
@@ -148,6 +148,26 @@ describe("pins.parse and pins.read", () => {
       const error = yield* Effect.flip(parse("package.json", "{ nope"))
       expect(error).toBeInstanceOf(PackageJsonInvalid)
       expect(error.file).toBe("package.json")
+      expect(error.message).toBe(
+        "package.json is not valid JSON. Fix its syntax (a trailing comma or a missing quote is the usual cause)."
+      )
+    }))
+
+  it.effect("a dependency that isn't a version string gives PackageJsonInvalid naming the field", () =>
+    Effect.gen(function*() {
+      const error = yield* Effect.flip(parse("package.json", `{ "dependencies": { "effect": 4 } }`))
+      expect(error.message).toContain("package.json: dependencies.effect: ")
+      expect(error.message).toContain(`"effect": "4.1.7"`)
+    }))
+
+  it.effect("no package.json at the root gives PackageJsonMissing", () =>
+    Effect.gen(function*() {
+      const layer = Effect.provide(Layer.mergeAll(
+        gitLayer({ tracked: () => Effect.succeed(["src/a.ts"]), untracked: () => Effect.succeed([]) }),
+        filesLayer({ "/repo/src/a.ts": "" })
+      ))
+      const error = yield* Effect.flip(read("/repo").pipe(layer))
+      expect(error).toBeInstanceOf(PackageJsonMissing)
     }))
 
   it.effect("read gives every package.json git sees, root first, skipping node_modules and deleted files", () =>

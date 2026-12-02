@@ -305,6 +305,50 @@ describe("check stops with exit 2 and says how to fix it", () => {
       expect(run.code).toBe(2)
     }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("--affected in a shallow clone without the base branch → exit 2 with the ways to fix it", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      const fs = yield* FileSystem.FileSystem
+      const shallow = `${yield* fs.makeTempDirectoryScoped()}/shallow`
+      yield* git(root, ["clone", "--quiet", "--depth", "1", "--branch", "feature", `file://${root}`, shallow])
+      yield* fs.symlink(`${root}/node_modules`, `${shallow}/node_modules`)
+
+      const run = yield* check(shallow, ["--affected"], { ci: true })
+      expect(run.stderr).toContain("--affected compares with the merge-base of HEAD and main")
+      expect(run.stderr).toContain("fetch-depth: 0")
+      expect(run.code).toBe(2)
+    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("outside a git repository → exit 2, saying how to start one", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* FileSystem.FileSystem.use((fs) => fs.remove(`${root}/.git`, { recursive: true }))
+      const run = yield* check(root)
+      expect(run.stderr).toContain("check needs a git repository")
+      expect(run.stderr).toContain("git init")
+      expect(run.code).toBe(2)
+    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("no package.json → exit 2, saying to create it or pass --root", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* git(root, ["rm", "--quiet", "package.json"])
+      const run = yield* check(root)
+      expect(run.stderr).toContain("No package.json in")
+      expect(run.stdout).toBe("")
+      expect(run.code).toBe(2)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("a package.json that isn't JSON → exit 2, saying to fix its syntax", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* write(root, "package.json", `${yield* read(`${root}/package.json`)},\n`)
+      const run = yield* check(root)
+      expect(run.stderr).toContain("package.json is not valid JSON")
+      expect(run.code).toBe(2)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("CI --save-baseline in a shallow clone → exit 2, and no baseline is written", () =>
     Effect.gen(function*() {
       const root = yield* copyFixture("violations/oxlint-eslint-no-console")

@@ -17,6 +17,10 @@ interface Affected {
 
 const notARepo = /not a git repository/i
 
+/** A git failure as NotAGitRepo when git says the root isn't in a work tree; any other failure as it is. */
+export const asNotAGitRepo = (root: string) => (error: GitFailed): NotAGitRepo | GitFailed =>
+  notARepo.test(error.message) ? new NotAGitRepo({ root, message: error.message }) : error
+
 /**
  * The files changed since the merge-base of HEAD and base, plus untracked files git doesn't ignore: sorted, without
  * duplicates. Deleted paths are left out, and a rename counts as its new path.
@@ -27,11 +31,7 @@ export const changedFiles = (
 ): Effect.Effect<Affected, NotAGitRepo | GitFailed, Git> =>
   Effect.gen(function*() {
     const git = yield* Git
-    const baseRef = yield* git.mergeBase(root, base).pipe(
-      Effect.mapError((error): NotAGitRepo | GitFailed =>
-        notARepo.test(error.message) ? new NotAGitRepo({ root, message: error.message }) : error
-      )
-    )
+    const baseRef = yield* git.mergeBase(root, base).pipe(Effect.mapError(asNotAGitRepo(root)))
     const [changed, untracked] = yield* Effect.all([git.changedFiles(root, baseRef), git.untracked(root)], {
       concurrency: 2
     })

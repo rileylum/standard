@@ -29,9 +29,9 @@ would erase counts for files it didn't look at.
 ## Errors
 
 `check` needs a git repository in every mode: it lists the project's files through git. Outside a git work tree
-`--affected` fails with `NotAGitRepo` (exit 2), and plain `check` fails too (exit 2, `git ls-files` failed). Run
-`git init` and commit, or run `check` from inside the repository.
+it stops with exit 2 and says so. Run `git init` and commit, or run `check` from inside the repository.
 
-`--affected` also needs the base branch's history: `git merge-base HEAD <base>` must find a common commit. In a
-shallow CI checkout, fetch the base branch with enough history (or `fetch-depth: 0`), or pass `--base <ref>` naming
-a ref the checkout has.
+`--affected` also needs the base branch's history: `git merge-base HEAD <base>` must find a common commit. When it
+can't (a shallow CI checkout, usually), `check` stops with exit 2 and lists the ways out: fetch the base branch with
+its history (`fetch-depth: 0`), pass `--base <ref>` naming a ref the checkout has, or check the whole project
+without `--affected`.

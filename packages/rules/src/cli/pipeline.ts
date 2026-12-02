@@ -1,5 +1,5 @@
 import { Effect, Option, Schema } from "effect"
-import { changedFiles } from "../affected/index.ts"
+import { asNotAGitRepo, changedFiles } from "../affected/index.ts"
 import type { NotAGitRepo } from "../affected/index.ts"
 import {
   apply,
@@ -22,7 +22,7 @@ import type { Engine, EngineContext, EngineFailed, Finding } from "../findings/i
 import { decode as decodeMap, MAP_FILE, MapMissing, missingModules, moduleCycles } from "../map/index.ts"
 import type { MapInvalid, StandardMap } from "../map/index.ts"
 import { check as checkPins, read as readPins } from "../pins/index.ts"
-import type { PackageJsonInvalid } from "../pins/index.ts"
+import type { PackageJsonInvalid, PackageJsonMissing } from "../pins/index.ts"
 import { Files, Git, seenFiles } from "../platform/index.ts"
 import type { FileError, GitFailed, Process } from "../platform/index.ts"
 import { scan, unsupportedFiles } from "../suppressions/index.ts"
@@ -69,6 +69,12 @@ export class GrowthBaseMissing extends Schema.TaggedError<GrowthBaseMissing>()("
   message: Schema.String
 }) {}
 
+/** --affected has no merge-base to diff against: usually a shallow checkout or a base branch it doesn't have. */
+export class AffectedBaseMissing extends Schema.TaggedError<AffectedBaseMissing>()("AffectedBaseMissing", {
+  base: Schema.String,
+  message: Schema.String
+}) {}
+
 /** Every failure that stops the pipeline from giving a verdict: check exits 2 on each. */
 export type PipelineFailure =
   | MapMissing
@@ -78,11 +84,13 @@ export type PipelineFailure =
   | FileError
   | EngineFailed
   | PackageJsonInvalid
+  | PackageJsonMissing
   | CatalogInvalid
   | MissingCatalogEntry
   | BaselineInvalid
   | SaveRefused
   | GrowthBaseMissing
+  | AffectedBaseMissing
 
 const compare = (a: Finding, b: Finding): number =>
   a.file.localeCompare(b.file) ||
@@ -105,22 +113,34 @@ const readMap = (root: string) =>
     return { map: yield* decodeMap(source), source }
   })
 
+/** The files --affected narrows to; a merge-base git can't find is AffectedBaseMissing, with the ways to fix it. */
+const affectedScope = (options: Options) =>
+  changedFiles(options.root, options.base).pipe(
+    Effect.mapError((error) =>
+      error._tag === "GitFailed" && error.args[0] === "merge-base"
+        ? new AffectedBaseMissing({ base: options.base, message: error.message })
+        : error
+    )
+  )
+
 /** Every finding of every stage, before the catalog and the baseline. */
 const collect = (options: Options, deps: Deps) =>
   Effect.gen(function*() {
     const { map, source } = yield* readMap(options.root)
-    const scope = options.affected ? Option.some(yield* changedFiles(options.root, options.base)) : Option.none()
+    // Read before any engine runs, so a missing repository or package.json stops check with its own message.
+    const seen = yield* seenFiles(options.root).pipe(Effect.mapError(asNotAGitRepo(options.root)))
+    const packageJsons = yield* readPins(options.root)
+    const scope = options.affected ? Option.some(yield* affectedScope(options)) : Option.none()
     const ctx: EngineContext = Option.match(scope, {
       onNone: () => ({ root: options.root }),
       onSome: ({ baseRef, files }) => ({ root: options.root, files, baseRef })
     })
     const engines = yield* deps.engines(map)
     const stages = yield* Effect.all([
-      seenFiles(options.root).pipe(Effect.map((files) => [...missingModules(map, files), ...unsupportedFiles(files)])),
-      Effect.succeed(moduleCycles(map)),
+      Effect.succeed([...missingModules(map, seen), ...unsupportedFiles(seen), ...moduleCycles(map)]),
       Effect.forEach(engines, (engine) => engine.run(ctx), { concurrency: "unbounded" }).pipe(Effect.map((all) => all.flat())),
       checkEdges(map, source, options.root),
-      readPins(options.root).pipe(Effect.map((pkgs) => checkPins(pkgs, { typescript: deps.typescript }))),
+      Effect.succeed(checkPins(packageJsons, { typescript: deps.typescript })),
       scan(options.root)
     ], { concurrency: "unbounded" })
     return { findings: stages.flat(), baseRef: Option.map(scope, (affected) => affected.baseRef) }

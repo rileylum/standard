@@ -30,22 +30,45 @@ export class PackageJsonInvalid extends Schema.TaggedError<PackageJsonInvalid>()
   message: Schema.String
 }) {}
 
+/** There is no package.json at the root; check stops (exit 2), since its dependencies and entry points live there. */
+export class PackageJsonMissing extends Schema.TaggedError<PackageJsonMissing>()("PackageJsonMissing", {
+  root: Schema.String
+}) {}
+
+/** Schema's message for a package.json, said as what's wrong in the file and how to fix it. */
+const readable = (file: string, message: string): string => {
+  if (message === "Expected a valid JSON string") {
+    return `${file} is not valid JSON. Fix its syntax (a trailing comma or a missing quote is the usual cause).`
+  }
+  const located = /^(?<what>[\s\S]*?)\n\s+at (?<at>\[.*\])$/u.exec(message)?.groups
+  const where = [...(located?.at ?? "").matchAll(/\["((?:[^"\\]|\\.)*)"\]/gu)].map((match) => match[1] ?? "").join(".")
+  return located?.what === undefined || where === ""
+    ? `${file}: ${message}`
+    : `${file}: ${where}: ${located.what}. Each dependency section maps a package name to a version string, e.g. "effect": "4.1.7".`
+}
+
 /** Parses one package.json's text. */
 export const parse = (file: string, text: string): Effect.Effect<PackageJson, PackageJsonInvalid> =>
   decodeManifest(text).pipe(
     Effect.map((json) => ({ file, text, json })),
-    Effect.mapError((error) => new PackageJsonInvalid({ file, message: error.message }))
+    Effect.mapError((error) => new PackageJsonInvalid({ file, message: readable(file, error.message) }))
   )
 
 const isManifest = (path: string): boolean =>
   (path === "package.json" || path.endsWith("/package.json")) && !path.split("/").includes("node_modules")
 
-/** Every package.json git sees under the root (tracked, or untracked and not ignored), root first. */
+/**
+ * Every package.json git sees under the root (tracked, or untracked and not ignored), root first. No package.json at
+ * the root is PackageJsonMissing.
+ */
 export const read = (
   root: string
-): Effect.Effect<ReadonlyArray<PackageJson>, PackageJsonInvalid | GitFailed | FileError, Git | Files> =>
+): Effect.Effect<ReadonlyArray<PackageJson>, PackageJsonInvalid | PackageJsonMissing | GitFailed | FileError, Git | Files> =>
   Effect.gen(function*() {
     const files = yield* Files
+    if (!(yield* files.exists(`${root}/package.json`))) {
+      return yield* new PackageJsonMissing({ root })
+    }
     const paths = (yield* seenFiles(root)).filter(isManifest)
     const present: Array<string> = []
     for (const path of paths) {
