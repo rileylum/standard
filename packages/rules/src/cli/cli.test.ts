@@ -6,7 +6,7 @@ import type { Baseline } from "../baseline/index.ts"
 import { MissingCatalogEntry } from "../catalog/index.ts"
 import { EngineFailed } from "../findings/index.ts"
 import type { Engine, EngineContext, Finding } from "../findings/index.ts"
-import { MapInvalid } from "../map/index.ts"
+import { MapInvalid, MapMissing } from "../map/index.ts"
 import { Files } from "../platform/index.ts"
 import { filesLayer, gitLayer, processLayer } from "../platform/testing/index.ts"
 import { describeFailure, pipeline, run } from "./index.ts"
@@ -230,6 +230,12 @@ describe("describeFailure", () => {
     expect(describeFailure(new MapInvalid({ problems: ["a.mayUse names b, which is not a declared module"] }))).toBe(
       "standard.json is invalid:\n  - a.mayUse names b, which is not a declared module"
     )
+  })
+
+  it("says where standard.json was looked for and how to fix it", () => {
+    const message = describeFailure(new MapMissing({ root: "/work/app" }))
+    expect(message).toContain("No standard.json in /work/app")
+    expect(message).toContain("--root")
   })
 
   it("names the rule a catalog entry is missing for", () => {

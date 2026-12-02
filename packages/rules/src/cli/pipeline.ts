@@ -17,7 +17,7 @@ import type { Catalog, CatalogInvalid, MissingCatalogEntry } from "../catalog/in
 import { check as checkEdges } from "../edges/index.ts"
 import { ruleId } from "../findings/index.ts"
 import type { Engine, EngineContext, EngineFailed, Finding } from "../findings/index.ts"
-import { decode as decodeMap, MAP_FILE, missingModules } from "../map/index.ts"
+import { decode as decodeMap, MAP_FILE, MapMissing, missingModules } from "../map/index.ts"
 import type { MapInvalid, StandardMap } from "../map/index.ts"
 import { check as checkPins, read as readPins } from "../pins/index.ts"
 import type { PackageJsonInvalid } from "../pins/index.ts"
@@ -61,6 +61,7 @@ interface Outcome {
 
 /** Every failure that stops the pipeline from giving a verdict: check exits 2 on each. */
 export type PipelineFailure =
+  | MapMissing
   | MapInvalid
   | NotAGitRepo
   | GitFailed
@@ -85,7 +86,11 @@ const join = (root: string, path: string) => `${root.replace(/\/+$/, "")}/${path
 /** standard.json, decoded, with its text (edges places findings by it). */
 const readMap = (root: string) =>
   Effect.gen(function*() {
-    const source = yield* (yield* Files).read(join(root, MAP_FILE))
+    const files = yield* Files
+    if (!(yield* files.exists(join(root, MAP_FILE)))) {
+      return yield* new MapMissing({ root })
+    }
+    const source = yield* files.read(join(root, MAP_FILE))
     return { map: yield* decodeMap(source), source }
   })
 

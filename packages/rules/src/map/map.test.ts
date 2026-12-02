@@ -76,6 +76,27 @@ describe("map decode", () => {
     }))
 })
 
+describe("decode's messages", () => {
+  it.effect("say where the problem is and how to fix it, in standard.json's terms", () =>
+    Effect.gen(function*() {
+      const problems = (json: unknown) => invalid(json).pipe(Effect.map((error) => error.problems))
+      expect(yield* problems({ modules: { billing: { path: "src/billing/", mayUse: [] } } })).toEqual([
+        "modules.billing.path: A module path is a folder (or one source file) relative to the project root, written " +
+        "like src/billing: no globs, no ./ or ../, and no leading or trailing /. Fix the path."
+      ])
+      expect((yield* problems({ modules: { "billing~test": { path: "src/billing", mayUse: [] } } }))[0]).toMatch(
+        /^"billing~test" is not a valid module name\. .*Rename the module\.$/u
+      )
+      expect(yield* problems({ modules: { billing: { path: "src/billing" } } })).toEqual([
+        'modules.billing.mayUse is missing. Every module needs path and mayUse ("mayUse": [] when it uses nothing).'
+      ])
+      expect((yield* problems({ modules: { billing: { path: "src/billing", mayUse: [], uses: [] } } }))[0]).toMatch(
+        /^modules\.billing\.uses is not a field standard\.json knows\./u
+      )
+      expect((yield* invalidText("{")).problems).toEqual(["standard.json is not valid JSON. Fix its syntax."])
+    }))
+})
+
 describe("missingModules", () => {
   it.effect("map-missing-module gives one finding for ledger", () =>
     Effect.gen(function*() {

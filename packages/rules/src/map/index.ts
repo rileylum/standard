@@ -6,16 +6,27 @@ import type { Finding } from "../findings/index.ts"
  * and the modules it may use. check turns it into fallow's boundary config on every run.
  */
 
-const ModuleName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/u)).annotate({
+const MODULE_NAME_RULE = "A module name starts with a letter or digit and uses only letters, digits, '.', '_', '-' " +
+  "and '/' ('~' is reserved for generated test zones). Rename the module."
+
+const ModuleName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/u, {
+  message: MODULE_NAME_RULE
+})).annotate({
   description: "A module name: letters, digits, '.', '_', '-' and '/'. '~' is reserved for generated test zones."
 })
 
-const ModulePath = Schema.String.check(Schema.isPattern(/^(?!(?:.*\/)?\.\.?(?:\/|$))[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*$/u))
+const ModulePath = Schema.String.check(Schema.isPattern(/^(?!(?:.*\/)?\.\.?(?:\/|$))[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*$/u, {
+  message: "A module path is a folder (or one source file) relative to the project root, written like src/billing: " +
+    "no globs, no ./ or ../, and no leading or trailing /. Fix the path."
+}))
   .annotate({
     description: "The module's folder (or entry file) relative to the project root, e.g. src/billing; no globs, no ./ or ../."
   })
 
-const EntryGlob = Schema.String.check(Schema.isPattern(/^(?!(?:.*\/)?\.\.?(?:\/|$))[A-Za-z0-9._@*?{},-]+(?:\/[A-Za-z0-9._@*?{},-]+)*$/u))
+const EntryGlob = Schema.String.check(Schema.isPattern(/^(?!(?:.*\/)?\.\.?(?:\/|$))[A-Za-z0-9._@*?{},-]+(?:\/[A-Za-z0-9._@*?{},-]+)*$/u, {
+  message: "An entry is a glob relative to the project root, inside the module's folder, written like " +
+    "oxlint/plugins/*/index.js: no ./ or ../, and no leading or trailing /. Fix the glob."
+}))
   .annotate({
     description: "A glob, relative to the project root and inside the module's folder, of files a tool loads by path, e.g. oxlint/plugins/*/index.js."
   })
@@ -42,6 +53,9 @@ export type StandardMap = typeof StandardMap.Type
 export class MapInvalid extends Schema.TaggedError<MapInvalid>()("MapInvalid", {
   problems: Schema.Array(Schema.String)
 }) {}
+
+/** There is no standard.json at the root; check stops (exit 2). */
+export class MapMissing extends Schema.TaggedError<MapMissing>()("MapMissing", { root: Schema.String }) {}
 
 /** The file the map lives in, relative to the consumer root. */
 export const MAP_FILE = "standard.json"
@@ -99,10 +113,35 @@ const problemsOf = (map: StandardMap): ReadonlyArray<string> => {
   })
 }
 
+/** A Schema issue's path, `["modules"]["billing"]["path"]`, as its segments. */
+const segmentsOf = (at: string): ReadonlyArray<string> =>
+  [...at.matchAll(/\["((?:[^"\\]|\\.)*)"\]/gu)].map((match) => match[1] ?? "")
+
+/** Schema's message for one issue, said in standard.json's terms: where it is, what's wrong, how to fix it. */
+const readable = (message: string): string => {
+  const located = /^(?<what>[\s\S]*?)\n\s+at (?<at>\[.*\])$/u.exec(message)?.groups
+  if (located?.what === undefined || located.at === undefined) {
+    return message === "Expected a valid JSON string" ? "standard.json is not valid JSON. Fix its syntax." : message
+  }
+  const segments = segmentsOf(located.at)
+  const where = segments.join(".")
+  switch (located.what) {
+    case "Expected no excess property":
+      return segments.length === 2 && segments[0] === "modules"
+        ? `"${segments[1] ?? ""}" is not a valid module name. ${MODULE_NAME_RULE}`
+        : `${where} is not a field standard.json knows. A module has path, mayUse and (optionally) entries; ` +
+          "remove the field or fix its spelling."
+    case "Missing key":
+      return `${where} is missing. Every module needs path and mayUse ("mayUse": [] when it uses nothing).`
+    default:
+      return `${where}: ${located.what}`
+  }
+}
+
 /** Reads standard.json: its shape by Schema, then every mayUse names a declared module, no self-edges, no nesting. */
 export const decode = (json: string): Effect.Effect<StandardMap, MapInvalid> =>
   decodeJson(json).pipe(
-    Effect.mapError((error) => new MapInvalid({ problems: [error.message] })),
+    Effect.mapError((error) => new MapInvalid({ problems: [readable(error.message)] })),
     Effect.flatMap((map) => {
       const problems = problemsOf(map)
       return problems.length === 0 ? Effect.succeed(map) : Effect.fail(new MapInvalid({ problems }))

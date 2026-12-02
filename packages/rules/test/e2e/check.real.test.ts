@@ -240,6 +240,27 @@ describe("check stops with exit 2 when it can't give a verdict", () => {
       expect(yield* read(`${outside}/important.txt`)).toBe("precious")
     }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("no standard.json → exit 2, saying to create it or pass --root", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* git(root, ["rm", "--quiet", "standard.json"])
+      const run = yield* check(root)
+      expect(run.stderr).toContain("No standard.json in")
+      expect(run.stderr).toContain("--root")
+      expect(run.code).toBe(2)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("a malformed module path → exit 2 with the readable rule, not the RegExp", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const map = yield* read(`${root}/standard.json`)
+      yield* write(root, "standard.json", map.replace('"src/billing"', '"src/billing/"'))
+      const run = yield* check(root)
+      expect(run.stderr).toContain("modules.billing.path: A module path is a folder")
+      expect(run.stderr).not.toContain("RegExp")
+      expect(run.code).toBe(2)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("an unknown flag → exit 2", () =>
     Effect.gen(function*() {
       const run = yield* check(yield* copyFixture("clean"), ["--no-such-flag"])

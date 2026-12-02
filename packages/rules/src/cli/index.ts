@@ -28,6 +28,9 @@ const inFile = (tag: string, file: string, message: string) => `${tag} (${file})
 export const describeFailure = (failure: Failure): string =>
   Match.value(failure).pipe(
     Match.tagsExhaustive({
+      MapMissing: (error) =>
+        `No standard.json in ${error.root}. Create one there (the README's "Write standard.json" shows its shape), ` +
+        "or pass --root with the folder that holds it.",
       MapInvalid: (error) => ["standard.json is invalid:", ...error.problems.map((problem) => `  - ${problem}`)].join("\n"),
       MissingCatalogEntry: (error) =>
         `No rule doc for ${error.rule}: every rule check reports needs an entry in the catalog. ` +
