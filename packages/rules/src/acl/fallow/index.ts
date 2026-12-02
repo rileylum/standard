@@ -1,14 +1,13 @@
-import { Effect, Schema } from "effect"
-import { type Engine, EngineFailed, type Finding, type Severity } from "../../findings/index.ts"
-import {
-  renderConfig,
-  type StandardMap,
-  toEdgesConfig,
-  toFallowConfig,
-  zoneOwner
-} from "../../map/index.ts"
-import { Files, type PackageBin, Process, type ProcessResult } from "../../platform/index.ts"
-import { CHECK_KINDS, type CheckKey } from "./kinds.ts"
+import { Effect, Option, Record, Schema } from "effect"
+import type { Engine, EngineFailed, Finding, Severity } from "../../findings/index.ts"
+import { renderConfig, toEdgesConfig, toFallowConfig, zoneOwner } from "../../map/index.ts"
+import type { StandardMap } from "../../map/index.ts"
+import { Files, Process } from "../../platform/index.ts"
+import type { PackageBin, ProcessResult } from "../../platform/index.ts"
+import { failure } from "../engine/index.ts"
+import type { ToolCommand } from "../engine/index.ts"
+import { CHECK_KINDS } from "./kinds.ts"
+import type { CheckKey } from "./kinds.ts"
 
 export { CHECK_KINDS, RULE_IDS } from "./kinds.ts"
 
@@ -22,13 +21,13 @@ const BIN: PackageBin = { pkg: "fallow", bin: "fallow" }
 const COMMON = ["--format", "json", "--quiet", "--no-cache"] as const
 
 /** Bare fallow (unused code, duplication, complexity, boundaries) on the generated config; baseRef narrows it. */
-export const command = (baseRef?: string): { readonly bin: PackageBin; readonly args: ReadonlyArray<string> } => ({
+export const command = (baseRef?: string): ToolCommand => ({
   bin: BIN,
   args: ["-c", CONFIG_FILE, ...COMMON, ...(baseRef === undefined ? [] : ["--changed-since", baseRef])]
 })
 
 /** The edges pass: boundaries only, every allow list empty, always the whole project. */
-export const edgesCommand: { readonly bin: PackageBin; readonly args: ReadonlyArray<string> } = {
+export const edgesCommand: ToolCommand = {
   bin: BIN,
   args: ["architecture", "-c", EDGES_CONFIG_FILE, ...COMMON]
 }
@@ -39,7 +38,7 @@ const Action = Schema.Struct({ type: Schema.String, description: Schema.optional
 
 const Site = Schema.Struct({ path: Schema.String, line: Schema.Int, col: Schema.Int })
 
-export const BoundaryViolation = Schema.Struct({
+const BoundaryViolation = Schema.Struct({
   from_path: Schema.String,
   to_path: Schema.String,
   from_zone: Schema.String,
@@ -50,15 +49,15 @@ export const BoundaryViolation = Schema.Struct({
   public_files: Schema.optionalKey(Schema.Array(Schema.String)),
   effective_severity: Schema.optionalKey(FallowSeverity)
 })
-export type BoundaryViolation = typeof BoundaryViolation.Type
+type BoundaryViolation = typeof BoundaryViolation.Type
 
-export const CoverageViolation = Schema.Struct({
+const CoverageViolation = Schema.Struct({
   path: Schema.String,
   effective_severity: Schema.optionalKey(FallowSeverity)
 })
 
 /** The fields check reads from any other `check.*` finding; each kind carries a subset. */
-export const CheckItem = Schema.Struct({
+const CheckItem = Schema.Struct({
   path: Schema.optionalKey(Schema.String),
   line: Schema.optionalKey(Schema.Int),
   col: Schema.optionalKey(Schema.Int),
@@ -75,21 +74,19 @@ export const CheckItem = Schema.Struct({
   actions: Schema.optionalKey(Schema.Array(Action)),
   effective_severity: Schema.optionalKey(FallowSeverity)
 })
-export type CheckItem = typeof CheckItem.Type
+type CheckItem = typeof CheckItem.Type
 
 const CheckItems = Schema.optionalKey(Schema.Array(CheckItem))
 
-const checkFields = Object.fromEntries(Object.keys(CHECK_KINDS).map((key) => [key, CheckItems])) as {
-  readonly [K in CheckKey]: typeof CheckItems
-}
+const checkFields = Record.map(CHECK_KINDS, () => CheckItems)
 
-export const Check = Schema.Struct({
+const Check = Schema.Struct({
   boundary_violations: Schema.optionalKey(Schema.Array(BoundaryViolation)),
   boundary_coverage_violations: Schema.optionalKey(Schema.Array(CoverageViolation)),
   ...checkFields
 })
 
-export const HealthFinding = Schema.Struct({
+const HealthFinding = Schema.Struct({
   path: Schema.String,
   name: Schema.optionalKey(Schema.String),
   line: Schema.Int,
@@ -99,15 +96,15 @@ export const HealthFinding = Schema.Struct({
   cognitive: Schema.optionalKey(Schema.Int),
   effective_severity: Schema.optionalKey(FallowSeverity)
 })
-export type HealthFinding = typeof HealthFinding.Type
+type HealthFinding = typeof HealthFinding.Type
 
-export const CloneGroup = Schema.Struct({
+const CloneGroup = Schema.Struct({
   instances: Schema.Array(
     Schema.Struct({ file: Schema.String, start_line: Schema.Int, end_line: Schema.Int, start_col: Schema.Int })
   ),
   line_count: Schema.Int
 })
-export type CloneGroup = typeof CloneGroup.Type
+type CloneGroup = typeof CloneGroup.Type
 
 /** The fields of bare `fallow --format json` that check reads; others are ignored. */
 export const Output = Schema.Struct({
@@ -116,13 +113,13 @@ export const Output = Schema.Struct({
   dupes: Schema.optionalKey(Schema.Struct({ clone_groups: Schema.Array(CloneGroup) })),
   health: Schema.optionalKey(Schema.Struct({ findings: Schema.Array(HealthFinding) }))
 })
-export type Output = typeof Output.Type
+type Output = typeof Output.Type
 
 /** The fields of `fallow architecture --format json` the edges pass reads. */
-export const ArchitectureOutput = Schema.Struct({
+const ArchitectureOutput = Schema.Struct({
   boundary_violations: Schema.optionalKey(Schema.Array(BoundaryViolation))
 })
-export type ArchitectureOutput = typeof ArchitectureOutput.Type
+type ArchitectureOutput = typeof ArchitectureOutput.Type
 
 /** fallow's answer when its config can't be loaded. */
 const ConfigError = Schema.Struct({ error: Schema.Literal(true), message: Schema.String })
@@ -131,14 +128,15 @@ const decodeOutput = Schema.decodeUnknownEffect(Schema.fromJsonString(Output))
 const decodeArchitecture = Schema.decodeUnknownEffect(Schema.fromJsonString(ArchitectureOutput))
 const decodeConfigError = Schema.decodeUnknownOption(Schema.fromJsonString(ConfigError))
 
-const failed = (message: string) => new EngineFailed({ engine: ENGINE, message })
+const failed = failure(ENGINE)
 
 const severityOf = (value: "error" | "warn" | null | undefined): Severity => value === "warn" ? "warning" : "error"
 
 const toolError = (result: ProcessResult): string => {
-  const reported = decodeConfigError(result.stdout)
-  if (reported._tag === "Some") return reported.value.message
-  return result.stderr.trim() || result.stdout.trim()
+  return Option.match(decodeConfigError(result.stdout), {
+    onSome: (reported) => reported.message,
+    onNone: () => result.stderr.trim() || result.stdout.trim()
+  })
 }
 
 // Boundary findings: standard:forbidden-dependency and standard:unmapped-file, with fixes specific to the import.
@@ -162,7 +160,9 @@ const describeTestImport = (violation: BoundaryViolation, module: string, target
 const describeBoundary = (violation: BoundaryViolation): Described => {
   const from = zoneOwner(violation.from_zone)
   const to = zoneOwner(violation.to_zone)
-  if (from.part === "test") return describeTestImport(violation, from.module, to.module)
+  if (from.part === "test") {
+    return describeTestImport(violation, from.module, to.module)
+  }
   const source = from.part === "testing" ? `${from.module}/testing/` : from.module
   if (to.part !== "module") {
     return {
@@ -215,16 +215,28 @@ const detailOf = (item: CheckItem): string | undefined => {
   if (item.member_name !== undefined) {
     return item.parent_name === undefined ? item.member_name : `${item.parent_name}.${item.member_name}`
   }
-  if (item.files !== undefined) return item.files.join(" → ")
+  if (item.files !== undefined) {
+    return item.files.join(" → ")
+  }
   return item.export_name ?? item.specifier ?? item.package_name ?? item.binary_name
 }
 
+/** Where an item without a path of its own points: its first location, import site or use. */
+const siteOf = (item: CheckItem): typeof Site.Type | undefined =>
+  item.locations?.[0] ?? item.imported_from?.[0] ?? item.used_in?.[0]
+
+/** A line and a 0-based column as a finding's position, with the column made 1-based like tsc's. */
+const positionOf = (at: { readonly line?: number | undefined; readonly col?: number | undefined }): Pick<Finding, "line" | "col"> => {
+  if (at.line === undefined) {
+    return {}
+  }
+  return at.col === undefined ? { line: at.line } : { line: at.line, col: at.col + 1 }
+}
+
 const locationOf = (item: CheckItem): Pick<Finding, "file" | "line" | "col"> => {
-  const site = item.locations?.[0] ?? item.imported_from?.[0] ?? item.used_in?.[0]
+  const site = siteOf(item)
   const at = item.path === undefined && site !== undefined ? site : item
-  const file = item.path ?? site?.path ?? item.files?.[0] ?? "package.json"
-  if (at.line === undefined) return { file }
-  return at.col === undefined ? { file, line: at.line } : { file, line: at.line, col: at.col + 1 }
+  return { file: item.path ?? site?.path ?? item.files?.[0] ?? "package.json", ...positionOf(at) }
 }
 
 const withFix = (fix: string | undefined): Pick<Finding, "fix"> => fix === undefined ? {} : { fix }
@@ -309,12 +321,12 @@ const byLocation = (a: Finding, b: Finding): number =>
   a.rule.localeCompare(b.rule)
 
 /** The findings in a decoded fallow output, sorted by file and position. */
-export const findingsOf = (output: Output): ReadonlyArray<Finding> => {
+const findingsOf = (output: Output): ReadonlyArray<Finding> => {
   const check = output.check
   const fromCheck = check === undefined ? [] : [
     ...(check.boundary_violations ?? []).map(boundaryFinding),
     ...(check.boundary_coverage_violations ?? []).map(coverageFinding),
-    ...(Object.keys(CHECK_KINDS) as Array<CheckKey>).flatMap((key) => checkFindings(key, check[key] ?? []))
+    ...Record.keys(CHECK_KINDS).flatMap((key) => checkFindings(key, check[key] ?? []))
   ]
   return [
     ...fromCheck,
@@ -343,12 +355,14 @@ export interface Edge {
 }
 
 /** The module-to-module edges in an edges-pass output; imports from tests and testing/ are not uses. */
-export const edgesOf = (output: ArchitectureOutput): ReadonlyArray<Edge> => {
+const edgesOf = (output: ArchitectureOutput): ReadonlyArray<Edge> => {
   const seen = new Map<string, Edge>()
   for (const violation of output.boundary_violations ?? []) {
     const from = zoneOwner(violation.from_zone)
     const to = zoneOwner(violation.to_zone).module
-    if (from.part !== "module" || to === from.module) continue
+    if (from.part !== "module" || to === from.module) {
+      continue
+    }
     seen.set(JSON.stringify([from.module, to]), { from: from.module, to })
   }
   return [...seen.values()].sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
@@ -378,7 +392,9 @@ export const make = (map: StandardMap): Effect.Effect<Engine, never, Process | F
     return {
       name: ENGINE,
       run: (ctx) => {
-        if (ctx.files !== undefined && ctx.files.length === 0) return Effect.succeed([])
+        if (ctx.files !== undefined && ctx.files.length === 0) {
+          return Effect.succeed([])
+        }
         const { args, bin } = command(ctx.baseRef)
         return files.write(join(ctx.root, CONFIG_FILE), renderConfig(toFallowConfig(map))).pipe(
           Effect.andThen(process.runBin(bin, args, ctx.root)),

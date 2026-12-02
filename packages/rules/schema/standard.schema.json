@@ -24,6 +24,15 @@
                 "description": "A module name: letters, digits, '.', '_', '-' and '/'. '~' is reserved for generated test zones."
               },
               "description": "The modules this module may import."
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?!(?:.*\\/)?\\.\\.?(?:\\/|$))[A-Za-z0-9._@*?{},-]+(?:\\/[A-Za-z0-9._@*?{},-]+)*$",
+                "description": "A glob, relative to the project root and inside the module's folder, of files a tool loads by path, e.g. oxlint/plugins/*/index.js."
+              },
+              "description": "Files a tool loads by path, so no import reaches them (plugins, scripts, a config): fallow treats them as entry points, and other modules may name them as they do the module's index.ts."
             }
           },
           "required": [

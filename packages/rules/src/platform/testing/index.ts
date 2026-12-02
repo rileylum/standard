@@ -1,7 +1,10 @@
-import { Context, Effect, Layer, Ref } from "effect"
-import { Files, Git, GitFailed, type PackageBin, Process, type ProcessFailed, type ProcessResult } from "../index.ts"
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { Context, Effect, Layer, Ref, Schema } from "effect"
+import { Files, Git, GitFailed, Process } from "../index.ts"
+import type { PackageBin, ProcessFailed, ProcessResult } from "../index.ts"
 
-export interface ProcessCall {
+interface ProcessCall {
   readonly cmd: string
   readonly args: ReadonlyArray<string>
   readonly cwd: string
@@ -14,7 +17,7 @@ export class ProcessCalls extends Context.Service<ProcessCalls, Ref.Ref<Readonly
   "@standard/rules/platform/testing/ProcessCalls"
 ) {}
 
-export type Respond = (call: ProcessCall) => ProcessResult | Effect.Effect<ProcessResult, ProcessFailed>
+type Respond = (call: ProcessCall) => ProcessResult | Effect.Effect<ProcessResult, ProcessFailed>
 
 /** A Process that answers every call with respond, and records it in ProcessCalls. */
 export const processLayer = (respond: Respond): Layer.Layer<Process | ProcessCalls> =>
@@ -36,13 +39,14 @@ export const processLayer = (respond: Respond): Layer.Layer<Process | ProcessCal
     })
   )
 
+const prefix = (dir: string) => (dir.endsWith("/") ? dir : `${dir}/`)
+
 /** An in-memory Files holding the given path → content map. */
 export const filesLayer = (initial: Readonly<Record<string, string>>): Layer.Layer<Files> =>
   Layer.effect(
     Files,
     Effect.gen(function*() {
       const store = yield* Ref.make(new Map(Object.entries(initial)))
-      const prefix = (dir: string) => (dir.endsWith("/") ? dir : `${dir}/`)
       return Files.of({
         read: (path) =>
           Ref.get(store).pipe(
@@ -62,8 +66,7 @@ export const filesLayer = (initial: Readonly<Record<string, string>>): Layer.Lay
           Ref.get(store).pipe(
             Effect.map((files) =>
               [...files.keys()]
-                .filter((key) => key.startsWith(prefix(dir)))
-                .map((key) => key.slice(prefix(dir).length))
+                .flatMap((key) => (key.startsWith(prefix(dir)) ? [key.slice(prefix(dir).length)] : []))
                 .sort()
             )
           )
@@ -87,3 +90,26 @@ export const gitLayer = (script: Partial<Git["Service"]>): Layer.Layer<Git> =>
       ...script
     })
   )
+
+/** A real tool run as an acl module's testing/recordings stores it, with the fixture root stored as /fixture. */
+const Recording = Schema.Struct({ fixture: Schema.String, code: Schema.Int, stdout: Schema.String, stderr: Schema.String })
+type Recording = typeof Recording.Type
+
+/**
+ * Where an acl module's testing/ keeps the recording of a fixture run: testing/recordings/<fixture>.json, with the
+ * fixture's "/" spelled "__" (violations/x → violations__x.json). moduleUrl is the testing module's import.meta.url.
+ */
+const recordingPath = (moduleUrl: string, fixture: string): string =>
+  fileURLToPath(new URL(`./recordings/${fixture.replace("/", "__")}.json`, moduleUrl))
+
+/**
+ * An acl module's recordings of real tool runs on the given fixtures, read and checked when the module loads, and
+ * the file each lives in, for test:real to rewrite under RECORD=1.
+ */
+export const recordedRuns = <const F extends string>(moduleUrl: string, fixtures: readonly [F, ...ReadonlyArray<F>]) => {
+  const decode = Schema.decodeUnknownSync(Schema.Record(Schema.Literals(fixtures), Recording))
+  const recordings: Readonly<Record<F, Recording>> = decode(
+    Object.fromEntries(fixtures.map((fixture) => [fixture, JSON.parse(readFileSync(recordingPath(moduleUrl, fixture), "utf8"))]))
+  )
+  return { recordings, recordingFile: (fixture: string): string => recordingPath(moduleUrl, fixture) }
+}

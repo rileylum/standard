@@ -1,14 +1,8 @@
-import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Option, Ref, Schema } from "effect"
-import { load } from "../../catalog/index.ts"
-import { Files, layer as platformLayer } from "../../platform/index.ts"
 import { ProcessCalls, processLayer } from "../../platform/testing/index.ts"
 import {
   decode,
-  decodePrintConfig,
-  enabledRules,
-  INHERITED_FIX,
   inheritedDocs,
   make,
   Output,
@@ -18,11 +12,9 @@ import {
   ruleUrl
 } from "./index.ts"
 import type { RecordedFixture } from "./testing/index.ts"
-import { printConfigRecording, recordings } from "./testing/index.ts"
+import { recordings } from "./testing/index.ts"
 
 const ROOT = "/fixture"
-const packageDir = fileURLToPath(new URL("../../../", import.meta.url))
-const oxlintDocs = `${packageDir}docs/rules/oxlint`
 
 /** Design P6/P8: one violation fixture per rule the preset adds or configures, each yielding exactly that rule. */
 const violations: ReadonlyArray<readonly [RecordedFixture, string]> = [
@@ -124,6 +116,7 @@ describe("acl/oxlint decode", () => {
       expect(ruleOfCode("eslint(max-lines)")).toBe("eslint/max-lines")
       expect(ruleOfCode("@nkzw(no-instanceof)")).toBe("@nkzw/no-instanceof")
       expect(ruleOfCode("jsx-a11y(alt-text)")).toBe("jsx-a11y/alt-text")
+      expect(ruleOfCode("react-hooks(rules-of-hooks)")).toBe("react/rules-of-hooks")
       expect(ruleOfConfigName("max-lines")).toBe("eslint/max-lines")
       expect(ruleOfConfigName("jsx_a11y/alt-text")).toBe("jsx-a11y/alt-text")
       expect(ruleOfConfigName("@nkzw/no-instanceof")).toBe("@nkzw/no-instanceof")
@@ -199,50 +192,7 @@ describe("acl/oxlint engine", () => {
     }).pipe(Effect.provide(processLayer(() => recordings.clean))))
 })
 
-const idOf = (text: string): string | undefined => /^id:\s*(\S+)\s*$/mu.exec(text)?.[1]
-
-/** The ids of the hand-written oxlint docs: every doc under docs/rules/oxlint except inherited/. */
-const handWrittenIds = Effect.gen(function*() {
-  const files = yield* Files
-  const paths = (yield* files.list(oxlintDocs)).filter((path) => path.endsWith(".md") && !path.startsWith("inherited/"))
-  const ids = yield* Effect.forEach(paths, (path) => files.read(`${oxlintDocs}/${path}`).pipe(Effect.map(idOf)))
-  return ids.filter((id) => id !== undefined)
-})
-
 describe("the shipped oxlint catalog", () => {
-  it.effect("every rule the preset enables has an entry, and every hand-written entry is an enabled rule", () =>
-    Effect.gen(function*() {
-      const config = yield* decodePrintConfig(printConfigRecording.stdout)
-      const enabled = enabledRules(config).map((rule) => `oxlint:${rule}`)
-      const catalog = yield* load(`${packageDir}docs`)
-      expect(enabled.filter((id) => !catalog.entries.has(id))).toEqual([])
-      expect((yield* handWrittenIds).filter((id) => id !== "oxlint:parse-error" && !enabled.includes(id))).toEqual([])
-      expect(enabled).toContain("oxlint:eslint/max-lines")
-      expect(enabled).toContain("oxlint:standard/no-root-reexport")
-      expect(enabled).not.toContain("oxlint:quality/no-object-parameters")
-    }).pipe(Effect.provide(platformLayer)))
-
-  it.effect("every finding in the recordings is catalogued", () =>
-    Effect.gen(function*() {
-      const catalog = yield* load(`${packageDir}docs`)
-      for (const recording of Object.values(recordings)) {
-        yield* catalog.enrich(yield* decode(recording, ROOT))
-      }
-    }).pipe(Effect.provide(platformLayer)))
-
-  it.effect("re-running the generator on the recorded print-config changes no file", () =>
-    Effect.gen(function*() {
-      const files = yield* Files
-      const config = yield* decodePrintConfig(printConfigRecording.stdout)
-      const generated = yield* inheritedDocs(enabledRules(config), new Set(yield* handWrittenIds))
-      const onDisk = (yield* files.list(`${oxlintDocs}/inherited`)).filter((path) => path.endsWith(".md"))
-      expect(onDisk.map((path) => `inherited/${path}`).sort()).toEqual(generated.map((doc) => doc.path))
-      for (const doc of generated) {
-        expect(yield* files.read(`${oxlintDocs}/${doc.path}`)).toBe(doc.content)
-      }
-      expect(generated[0]?.content).toContain(`fix: ${INHERITED_FIX}`)
-    }).pipe(Effect.provide(platformLayer)))
-
   it.effect("the generator's oxc.rs url pattern matches the url oxlint itself reports", () =>
     Effect.sync(() => {
       const diagnostics = Object.values(recordings).flatMap((recording) => {

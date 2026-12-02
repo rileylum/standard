@@ -2,21 +2,16 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import {
-  decode,
-  jsonSchema,
-  missingModules,
-  renderConfig,
-  type StandardMap,
-  toEdgesConfig,
-  toFallowConfig,
-  zoneOwner
-} from "./index.ts"
+import { decode, jsonSchema, missingModules, renderConfig, toEdgesConfig, toFallowConfig, zoneOwner } from "./index.ts"
+import type { StandardMap } from "./index.ts"
 
 const repo = fileURLToPath(new URL("../../../../", import.meta.url))
 const read = (path: string) => readFileSync(`${repo}${path}`, "utf8")
 
 const cleanJson = read("fixtures/clean/standard.json")
+
+const invalidText = (json: string) => Effect.flip(decode(json))
+const invalid = (map: object) => invalidText(JSON.stringify(map))
 
 describe("map decode", () => {
   it.effect("reads clean's standard.json", () =>
@@ -28,8 +23,6 @@ describe("map decode", () => {
         }
       })
     }))
-
-  const invalid = (json: unknown) => Effect.flip(decode(typeof json === "string" ? json : JSON.stringify(json)))
 
   it.effect("a mayUse entry that names no declared module is MapInvalid", () =>
     Effect.gen(function*() {
@@ -54,11 +47,21 @@ describe("map decode", () => {
       expect(same.problems).toEqual(["a and b have the same path src/x"])
     }))
 
+  it.effect("an entry outside its module's folder, or on a file module, is MapInvalid", () =>
+    Effect.gen(function*() {
+      const outside = yield* invalid({ modules: { oxlint: { path: "oxlint", mayUse: [], entries: ["src/x.ts"] } } })
+      expect(outside.problems).toEqual(["oxlint.entries has src/x.ts, which is not inside oxlint/"])
+      const file = yield* invalid({ modules: { main: { path: "src/main.ts", mayUse: [], entries: ["src/main.ts/x.js"] } } })
+      expect(file.problems).toEqual(["main.entries has src/main.ts/x.js, which is not inside src/main.ts/"])
+      expect((yield* invalid({ modules: { oxlint: { path: "oxlint", mayUse: [], entries: ["oxlint/../x.js"] } } }))._tag)
+        .toBe("MapInvalid")
+    }))
+
   it.effect("bad JSON, a missing field, a glob or ../ in a path, '~' in a name and an unknown key are MapInvalid", () =>
     Effect.gen(function*() {
+      expect((yield* invalidText("{"))._tag).toBe("MapInvalid")
       for (
         const json of [
-          "{",
           { modules: { billing: { path: "src/billing" } } },
           { modules: { billing: { path: "src/*", mayUse: [] } } },
           { modules: { billing: { path: "../src/billing", mayUse: [] } } },
@@ -123,6 +126,14 @@ const cleanConfig = {
   }
 }
 
+const bigger: StandardMap = {
+  modules: {
+    main: { path: "src/main.ts", mayUse: ["billing"] },
+    billing: { path: "src/billing", mayUse: ["ledger", "main"] },
+    ledger: { path: "src/ledger", mayUse: [] }
+  }
+}
+
 describe("toFallowConfig", () => {
   it.effect("clean's map gives the expected config", () =>
     Effect.gen(function*() {
@@ -139,19 +150,13 @@ describe("toFallowConfig", () => {
       expect(first.endsWith("}\n")).toBe(true)
     }))
 
-  const bigger: StandardMap = {
-    modules: {
-      main: { path: "src/main.ts", mayUse: ["billing"] },
-      billing: { path: "src/billing", mayUse: ["ledger", "main"] },
-      ledger: { path: "src/ledger", mayUse: [] }
-    }
-  }
-
   it("every zone has a rule, since a zone without one is allow-all", () => {
     const { boundaries } = toFallowConfig(bigger)
     expect(boundaries.rules.map((rule) => rule.from)).toEqual(boundaries.zones.map((zone) => zone.name))
   })
+})
 
+describe("toFallowConfig: zones, entries and lifted folders", () => {
   it("each test and testing/ zone comes before its module's zone, since the first matching zone wins", () => {
     const names = toFallowConfig(bigger).boundaries.zones.map((zone) => zone.name)
     for (const module of ["billing", "ledger"]) {
@@ -186,6 +191,38 @@ describe("toFallowConfig", () => {
     // The module itself, and its testing/ helpers, stay as they were: P15 widens tests only.
     expect(rules).toContainEqual({ from: "billing", allow: ["ledger", "main"] })
     expect(rules).toContainEqual({ from: "billing~testing", allow: ["billing", "ledger", "main", "ledger~testing"] })
+  })
+
+  it("a module's entries are fallow entry points, after its tests, and public files beside its index.ts", () => {
+    const withEntries: StandardMap = {
+      modules: { ...bigger.modules, oxlint: { path: "oxlint", mayUse: [], entries: ["oxlint/plugins/*/index.js", "oxlint/gen.ts"] } }
+    }
+    expect(toFallowConfig(withEntries).entry).toEqual([
+      "src/billing/**/*.test.ts",
+      "src/ledger/**/*.test.ts",
+      "src/main.ts",
+      "oxlint/**/*.test.ts",
+      "oxlint/plugins/*/index.js",
+      "oxlint/gen.ts"
+    ])
+    expect(toFallowConfig(withEntries).boundaries.zones).toContainEqual({
+      name: "oxlint",
+      patterns: ["oxlint/**"],
+      publicFiles: ["oxlint/index.ts", "oxlint/plugins/*/index.js", "oxlint/gen.ts"]
+    })
+  })
+
+  it("a module under a folder fallow skips by default is brought back; other maps have no ignorePatterns", () => {
+    const covered: StandardMap = {
+      modules: {
+        ...bigger.modules,
+        coverage: { path: "test/coverage", mayUse: [] },
+        built: { path: "build/main.ts", mayUse: [] }
+      }
+    }
+    expect(toFallowConfig(covered).ignorePatterns).toEqual(["!build/main.ts", "!test/coverage/**"])
+    expect(toEdgesConfig(covered).ignorePatterns).toEqual(["!build/main.ts", "!test/coverage/**"])
+    expect(Object.keys(toFallowConfig(bigger))).not.toContain("ignorePatterns")
   })
 
   it("the edges config has the same zones and every allow list empty", () => {

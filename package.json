@@ -9,6 +9,7 @@
     "check": "node packages/rules/dist/main.js --root packages/rules"
   },
   "devDependencies": {
+    "@standard/rules": "workspace:*",
     "vitest": "5.1.2"
   }
 }

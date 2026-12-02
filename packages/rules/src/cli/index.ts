@@ -6,11 +6,11 @@ import type { Files, Git, Process } from "../platform/index.ts"
 import { pipeline } from "./pipeline.ts"
 import type { Deps, Options, PipelineFailure } from "./pipeline.ts"
 
-export type { Deps, Options, Outcome, PipelineFailure } from "./pipeline.ts"
+export type { Options } from "./pipeline.ts"
 export { pipeline } from "./pipeline.ts"
 
 /** check's exit codes: 0 nothing left to fix, 1 at least one error finding, 2 check itself couldn't run. */
-export type ExitCode = 0 | 1 | 2
+type ExitCode = 0 | 1 | 2
 
 /** What the composition root passes besides the engines: whether CI is set, for the growth check's default. */
 export interface RunDeps extends Deps {
@@ -18,9 +18,9 @@ export interface RunDeps extends Deps {
 }
 
 /** Flags that parse but don't make sense together. */
-export class UsageError extends Schema.TaggedError<UsageError>()("UsageError", { message: Schema.String }) {}
+class UsageError extends Schema.TaggedError<UsageError>()("UsageError", { message: Schema.String }) {}
 
-export type Failure = PipelineFailure | UsageError
+type Failure = PipelineFailure | UsageError
 
 const inFile = (tag: string, file: string, message: string) => `${tag} (${file}): ${message}`
 

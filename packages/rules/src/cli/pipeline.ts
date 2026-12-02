@@ -21,7 +21,7 @@ import { decode as decodeMap, MAP_FILE, missingModules } from "../map/index.ts"
 import type { MapInvalid, StandardMap } from "../map/index.ts"
 import { check as checkPins, read as readPins } from "../pins/index.ts"
 import type { PackageJsonInvalid } from "../pins/index.ts"
-import { Files, Git } from "../platform/index.ts"
+import { Files, Git, seenFiles } from "../platform/index.ts"
 import type { FileError, GitFailed, Process } from "../platform/index.ts"
 import { scan } from "../suppressions/index.ts"
 
@@ -52,7 +52,7 @@ export interface Deps {
   readonly typescript: string
 }
 
-export interface Outcome {
+interface Outcome {
   /** What is left to report after the baseline, growth included, in a stable order. */
   readonly findings: ReadonlyArray<Finding>
   /** Set when --save-baseline wrote a baseline. */
@@ -82,14 +82,6 @@ const sorted = (findings: ReadonlyArray<Finding>): ReadonlyArray<Finding> => [..
 
 const join = (root: string, path: string) => `${root.replace(/\/+$/, "")}/${path}`
 
-/** Every path git sees under the root: tracked, plus untracked files it doesn't ignore. */
-const tree = (root: string) =>
-  Effect.gen(function*() {
-    const git = yield* Git
-    const [tracked, untracked] = yield* Effect.all([git.tracked(root), git.untracked(root)], { concurrency: 2 })
-    return [...new Set([...tracked, ...untracked])]
-  })
-
 /** standard.json, decoded, with its text (edges places findings by it). */
 const readMap = (root: string) =>
   Effect.gen(function*() {
@@ -108,7 +100,7 @@ const collect = (options: Options, deps: Deps) =>
     })
     const engines = yield* deps.engines(map)
     const stages = yield* Effect.all([
-      tree(options.root).pipe(Effect.map((files) => missingModules(map, files))),
+      seenFiles(options.root).pipe(Effect.map((files) => missingModules(map, files))),
       Effect.forEach(engines, (engine) => engine.run(ctx), { concurrency: "unbounded" }).pipe(Effect.map((all) => all.flat())),
       checkEdges(map, source, options.root),
       readPins(options.root).pipe(Effect.map((pkgs) => checkPins(pkgs, { typescript: deps.typescript }))),

@@ -1,5 +1,5 @@
 /** A comment in JS/TS source: its text, delimiters included, and the index where it starts. */
-export interface Comment {
+interface Comment {
   readonly text: string
   readonly start: number
 }

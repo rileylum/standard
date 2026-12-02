@@ -1,7 +1,8 @@
 import { fileURLToPath } from "node:url"
 import { NodeServices } from "@effect/platform-node"
-import { Effect, FileSystem, Layer, Path, type Scope } from "effect"
-import * as Platform from "../../src/platform/index.ts"
+import { Config, Effect, FileSystem, Layer, Path } from "effect"
+import type { Scope } from "effect"
+import { layer as platformLayer, Process } from "../../src/platform/index.ts"
 import type { ProcessResult } from "../../src/platform/index.ts"
 
 /** This package's folder, P/. */
@@ -10,16 +11,18 @@ export const packageDir = fileURLToPath(new URL("../../", import.meta.url)).repl
 export const fixturesDir = fileURLToPath(new URL("../../../../fixtures/", import.meta.url)).replace(/\/$/, "")
 
 /** The real platform plus Node's FileSystem and Path, for test:real. */
-export const realLayer = Layer.mergeAll(Platform.layer, NodeServices.layer)
+export const realLayer = Layer.mergeAll(platformLayer, NodeServices.layer)
 
 /** Packages a fixture resolves from this package's own install, as a consumer's install would provide them. */
 const linkedPackages = ["effect", "typescript", "@types/node"]
 
 const git = (root: string, args: ReadonlyArray<string>) =>
   Effect.gen(function*() {
-    const process = yield* Platform.Process
+    const process = yield* Process
     const result = yield* process.run("git", args, root)
-    if (result.code !== 0) return yield* Effect.die(new Error(`git ${args.join(" ")}: ${result.stderr}`))
+    if (result.code !== 0) {
+      return yield* Effect.die(new Error(`git ${args.join(" ")}: ${result.stderr}`))
+    }
     return result.stdout
   })
 
@@ -30,14 +33,16 @@ const git = (root: string, args: ReadonlyArray<string>) =>
  */
 export const copyFixture = (
   name: string
-): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path | Platform.Process | Scope.Scope> =>
+): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path | Process | Scope.Scope> =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const path = yield* Path.Path
     const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "standard-fixture-" }))
 
     yield* fs.copy(path.join(fixturesDir, "clean"), root)
-    if (name !== "clean") yield* fs.copy(path.join(fixturesDir, name), root, { overwrite: true })
+    if (name !== "clean") {
+      yield* fs.copy(path.join(fixturesDir, name), root, { overwrite: true })
+    }
 
     yield* fs.makeDirectory(path.join(root, "node_modules/@standard"), { recursive: true })
     yield* fs.makeDirectory(path.join(root, "node_modules/@types"), { recursive: true })
@@ -68,18 +73,24 @@ export const copyFixture = (
 export const RECORDED_ROOT = "/fixture"
 
 /** A tool run as stored in an acl module's testing/recordings. */
-export interface Recording extends ProcessResult {
+interface Recording extends ProcessResult {
   readonly fixture: string
 }
 
 /** Whether test:real should rewrite recordings from the real tools (RECORD=1). */
-export const recording = process.env["RECORD"] === "1"
+export const recording: boolean = Effect.runSync(
+  Effect.gen(function*() {
+    return yield* Config.String("RECORD").pipe(Config.withDefault(""), Config.map((value) => value === "1"))
+  })
+)
+
+const stripRoot = (root: string) => (text: string) => text.split(root).join(RECORDED_ROOT)
 
 /** Stores a real run with its temp root replaced by RECORDED_ROOT. */
 export const saveRecording = (file: string, fixture: string, result: ProcessResult, root: string) =>
   Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
-    const strip = (text: string) => text.split(root).join(RECORDED_ROOT)
+    const strip = stripRoot(root)
     const stored: Recording = { fixture, code: result.code, stdout: strip(result.stdout), stderr: strip(result.stderr) }
     yield* fs.writeFileString(file, `${JSON.stringify(stored, null, 2)}\n`)
   }).pipe(Effect.orDie)

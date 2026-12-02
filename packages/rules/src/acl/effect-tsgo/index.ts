@@ -1,16 +1,19 @@
+import { createRequire } from "node:module"
 import { Effect, Schema } from "effect"
-import { type Engine, EngineFailed, type Finding } from "../../findings/index.ts"
-import { type PackageBin, Process, type ProcessResult } from "../../platform/index.ts"
+import type { Engine, EngineFailed, Finding } from "../../findings/index.ts"
+import type { Process, ProcessResult } from "../../platform/index.ts"
+import { failure, relativeTo, wholeProject } from "../engine/index.ts"
+import type { ToolCommand } from "../engine/index.ts"
 
 const ENGINE = "effect"
 
 /** effect-tsgo's diagnostics, errors and warnings only: suggestions are editor hints, not findings. */
-export const command: { readonly bin: PackageBin; readonly args: ReadonlyArray<string> } = {
+export const command: ToolCommand = {
   bin: { pkg: "@effect/tsgo", bin: "effect-tsgo" },
   args: ["diagnostics", "--project", "tsconfig.json", "--format", "json", "--severity", "error,warning"]
 }
 
-export const Diagnostic = Schema.Struct({
+const Diagnostic = Schema.Struct({
   file: Schema.String,
   line: Schema.Int,
   column: Schema.Int,
@@ -25,16 +28,11 @@ export const Output = Schema.Struct({
   diagnostics: Schema.Array(Diagnostic),
   summary: Schema.Struct({ errors: Schema.Int, warnings: Schema.Int })
 })
-export type Output = typeof Output.Type
+type Output = typeof Output.Type
 
 const decodeOutput = Schema.decodeUnknownEffect(Schema.fromJsonString(Output))
 
-const relative = (file: string, root: string): string => {
-  const prefix = root.endsWith("/") ? root : `${root}/`
-  return file.startsWith(prefix) ? file.slice(prefix.length) : file
-}
-
-const failed = (message: string) => new EngineFailed({ engine: ENGINE, message })
+const failed = failure(ENGINE)
 
 /** Turns the tool's JSON into effect:<name> findings; anything else it prints is EngineFailed. */
 export const decode = (result: ProcessResult, root: string): Effect.Effect<ReadonlyArray<Finding>, EngineFailed> => {
@@ -50,7 +48,7 @@ export const decode = (result: ProcessResult, root: string): Effect.Effect<Reado
         diagnostic.severity === "message" ? [] : [{
           engine: ENGINE,
           rule: diagnostic.name,
-          file: relative(diagnostic.file, root),
+          file: relativeTo(root, diagnostic.file),
           line: diagnostic.line,
           col: diagnostic.column,
           severity: diagnostic.severity,
@@ -62,14 +60,11 @@ export const decode = (result: ProcessResult, root: string): Effect.Effect<Reado
 }
 
 /** Runs the Effect diagnostics on the whole project; like tsc, it never narrows. */
-export const make: Effect.Effect<Engine, never, Process> = Effect.gen(function*() {
-  const process = yield* Process
-  return {
-    name: ENGINE,
-    run: (ctx) =>
-      process.runBin(command.bin, command.args, ctx.root).pipe(
-        Effect.mapError((error) => failed(error.message)),
-        Effect.flatMap((result) => decode(result, ctx.root))
-      )
-  }
-})
+export const make: Effect.Effect<Engine, never, Process> = wholeProject(ENGINE, command, decode)
+
+/**
+ * @effect/tsgo's schema.json, which lists every Effect diagnostic and its default severity: the docs-coverage test
+ * reads it to know which effect:<rule> ids check can report.
+ */
+export const ruleSchemaFile = (): string =>
+  `${createRequire(import.meta.url).resolve("@effect/tsgo/package.json").replace(/package\.json$/, "")}schema.json`

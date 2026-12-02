@@ -66,7 +66,7 @@ describe("acl/tsgo decode", () => {
 })
 
 const positive = Arbitrary.map(Arbitrary.schema(Schema.Int), (n) => (Math.abs(n) % 5000) + 1)
-const oneLine = Arbitrary.map(Arbitrary.schema(Schema.String), (text) => text.replace(/[\r\n]+/g, " ").trim())
+const oneLine = Arbitrary.map(Arbitrary.schema(Schema.String), (text) => text.replaceAll(/[\r\n]+/g, " ").trim())
 
 describe("acl/tsgo properties", () => {
   it.prop(

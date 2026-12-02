@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { exitCode, type Finding, render, ruleId } from "./index.ts"
+import { exitCode, render, ruleId } from "./index.ts"
+import type { Finding } from "./index.ts"
 
 // The worked example from design §3.
 const restricted: Finding = {

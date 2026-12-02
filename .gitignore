@@ -1,5 +1,7 @@
 node_modules/
 dist/
 *.tsbuildinfo
-# check's generated fallow config; .standard/baseline.json is committed
-.standard/fallow.json
+# check's generated fallow configs, wherever check runs (the repo checks packages/rules);
+# .standard/baseline.json is committed
+**/.standard/fallow.json
+**/.standard/fallow-edges.json

@@ -3,19 +3,53 @@ import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer, Ref, Schema } from "effect"
-import { generate, outputDir, readRegistry } from "../../../fallow/gen-docs.ts"
-import { load } from "../../catalog/index.ts"
-import { decode as decodeMap, type StandardMap } from "../../map/index.ts"
+import { decode as decodeMap } from "../../map/index.ts"
+import type { StandardMap } from "../../map/index.ts"
 import type { EngineFailed } from "../../findings/index.ts"
-import { Files, layer as platformLayer, type ProcessResult } from "../../platform/index.ts"
+import { Files } from "../../platform/index.ts"
+import type { ProcessResult } from "../../platform/index.ts"
 import { filesLayer, ProcessCalls, processLayer } from "../../platform/testing/index.ts"
-import { CHECK_KINDS, decode, decodeEdges, make, Output, RULE_IDS, usedEdges } from "./index.ts"
+import { decode, decodeEdges, make, Output, usedEdges } from "./index.ts"
 import { edgesRecordings, recordings } from "./testing/index.ts"
 
 const ROOT = "/fixture"
 const packageDir = fileURLToPath(new URL("../../../", import.meta.url))
+
+/** The part of a JSON Schema the base-config test walks: properties, and $ref into the definitions. */
+interface SchemaNode {
+  readonly $ref?: string
+  readonly properties?: { readonly [key: string]: SchemaNode }
+}
+const SchemaNode: Schema.Codec<SchemaNode> = Schema.Struct({
+  $ref: Schema.optionalKey(Schema.String),
+  properties: Schema.optionalKey(Schema.Record(Schema.String, Schema.suspend((): Schema.Codec<SchemaNode> => SchemaNode)))
+})
+const decodeConfigSchema = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
+  $ref: Schema.optionalKey(Schema.String),
+  properties: Schema.optionalKey(Schema.Record(Schema.String, SchemaNode)),
+  $defs: Schema.optionalKey(Schema.Record(Schema.String, SchemaNode)),
+  definitions: Schema.optionalKey(Schema.Record(Schema.String, SchemaNode))
+})))
+
+const isConfigObject = Schema.is(Schema.JsonObject)
+const decodeConfig = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))
+
+/** A fallow output with one health finding that exceeded the given limits. */
+const healthOutput = (exceeded: string) =>
+  JSON.stringify({
+    kind: "combined",
+    health: { findings: [{ path: "src/a.ts", name: "f", line: 1, col: 0, exceeded, cyclomatic: 25, cognitive: 20 }] }
+  })
+
+const EdgesConfig = Schema.fromJsonString(Schema.Struct({
+  boundaries: Schema.Struct({ rules: Schema.Array(Schema.Struct({ allow: Schema.Array(Schema.String) })) })
+}))
 const rulesOf = (findings: ReadonlyArray<{ readonly engine: string; readonly rule: string }>) =>
   findings.map((finding) => `${finding.engine}:${finding.rule}`)
+
+/** The rules fallow's findings come out as, for a health finding that exceeded the given limits. */
+const healthRules = (exceeded: string) =>
+  decode({ stdout: healthOutput(exceeded), stderr: "", code: 0 }).pipe(Effect.map(rulesOf))
 
 describe("acl/fallow decode on recordings", () => {
   it.effect("clean and map-missing-module give no findings", () =>
@@ -84,16 +118,9 @@ describe("acl/fallow decode on recordings", () => {
 
   it.effect("CRAP is never a finding, though fallow names it in `exceeded`", () =>
     Effect.gen(function*() {
-      const health = (exceeded: string) =>
-        JSON.stringify({
-          kind: "combined",
-          health: { findings: [{ path: "src/a.ts", name: "f", line: 1, col: 0, exceeded, cyclomatic: 25, cognitive: 20 }] }
-        })
-      const rules = (exceeded: string) =>
-        decode({ stdout: health(exceeded), stderr: "", code: 0 }).pipe(Effect.map(rulesOf))
-      expect(yield* rules("cognitive_crap")).toEqual(["fallow:high-cognitive-complexity"])
-      expect(yield* rules("crap")).toEqual([])
-      expect(yield* rules("all")).toEqual(["fallow:high-cognitive-complexity", "fallow:high-cyclomatic-complexity"])
+      expect(yield* healthRules("cognitive_crap")).toEqual(["fallow:high-cognitive-complexity"])
+      expect(yield* healthRules("crap")).toEqual([])
+      expect(yield* healthRules("all")).toEqual(["fallow:high-cognitive-complexity", "fallow:high-cyclomatic-complexity"])
     }))
 
   it.effect("exit 2 with fallow's config error is EngineFailed carrying its message", () =>
@@ -197,58 +224,30 @@ describe("acl/fallow engine", () => {
       expect((yield* Ref.get(yield* ProcessCalls)).map((call) => call.args)).toEqual([
         ["architecture", "-c", ".standard/fallow-edges.json", "--format", "json", "--quiet", "--no-cache"]
       ])
-      const written = JSON.parse(yield* (yield* Files).read(`${ROOT}/.standard/fallow-edges.json`))
-      expect(written.boundaries.rules.every((rule: { allow: Array<string> }) => rule.allow.length === 0)).toBe(true)
+      const written = Schema.decodeUnknownSync(EdgesConfig)(yield* (yield* Files).read(`${ROOT}/.standard/fallow-edges.json`))
+      expect(written.boundaries.rules.every((rule) => rule.allow.length === 0)).toBe(true)
     }).pipe(Effect.provide(fakes(() => edgesRecordings.clean))))
 })
 
-describe("fallow's catalog entries and base config", () => {
-  it.effect("every rule the engine can report has a catalog entry", () =>
-    Effect.gen(function*() {
-      const catalog = yield* load(`${packageDir}docs`)
-      expect(RULE_IDS.filter((id) => !catalog.entries.has(id))).toEqual([])
-    }).pipe(Effect.provide(platformLayer)))
-
-  it("re-running fallow/gen-docs.ts changes no file", () => {
-    for (const [name, content] of generate(readRegistry())) {
-      expect(readFileSync(`${outputDir}${name}`, "utf8"), name).toBe(content)
-    }
-  })
-
-  it("CHECK_KINDS is fallow's issue registry: every result key, its id and its description", () => {
-    const fromRegistry = Object.fromEntries(
-      readRegistry().flatMap((entry) => {
-        const key = (entry as { readonly result_key?: string | null }).result_key
-        return key === null || key === undefined || key.startsWith("boundary_") && key !== "boundary_call_violations"
-          ? []
-          : [[key, { id: entry.id, description: entry.description }]]
-      })
-    )
-    expect(CHECK_KINDS).toEqual(fromRegistry)
-  })
-
+describe("fallow's base config", () => {
   it("fallow/base.json uses only keys fallow's config schema knows (fallow ignores unknown ones silently)", () => {
     const require = createRequire(import.meta.url)
-    interface Node {
-      readonly $ref?: string
-      readonly properties?: Record<string, Node>
-    }
-    const schema = JSON.parse(readFileSync(require.resolve("fallow/schema.json"), "utf8")) as Node & {
-      readonly $defs?: Record<string, Node>
-      readonly definitions?: Record<string, Node>
-    }
+    const schema = decodeConfigSchema(readFileSync(require.resolve("fallow/schema.json"), "utf8"))
     const defs = schema.$defs ?? schema.definitions ?? {}
-    const resolve = (node: Node): Node => node.$ref === undefined ? node : resolve(defs[node.$ref.split("/").pop() ?? ""] ?? {})
+    const resolve = (node: SchemaNode): SchemaNode =>
+      node.$ref === undefined ? node : resolve(defs[node.$ref.split("/").pop() ?? ""] ?? {})
     const unknown: Array<string> = []
-    const walk = (value: unknown, node: Node, path: string): void => {
-      if (typeof value !== "object" || value === null || Array.isArray(value)) return
+    const walk = (value: Schema.JsonObject, node: SchemaNode, path: string): void => {
       for (const [key, child] of Object.entries(value)) {
         const known = resolve(node).properties?.[key]
-        if (known === undefined) unknown.push(`${path}${key}`)
-        else walk(child, known, `${path}${key}.`)
+        if (known === undefined) {
+          unknown.push(`${path}${key}`)
+        } else if (isConfigObject(child) && !Array.isArray(child)) {
+          walk(child, known, `${path}${key}.`)
+        }
       }
     }
-    const base: unknown = JSON.parse(readFileSync(`${packageDir}fallow/base.json`, "utf8"))
+    const base = decodeConfig(readFileSync(`${packageDir}fallow/base.json`, "utf8"))
     walk(base, schema, "")
     expect(unknown).toEqual([])
     expect(base).toMatchObject({ rules: { "complexity-crap": "off" }, health: { maxCognitive: 15 } })

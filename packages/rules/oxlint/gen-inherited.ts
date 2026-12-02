@@ -1,15 +1,15 @@
 /**
  * Writes docs/rules/oxlint/inherited/<plugin>/<rule>.md for every rule the preset enables that the package doesn't
- * add or configure (design P14), from the recorded `oxlint --print-config` in src/acl/oxlint/testing/recordings.
- * Refresh that recording with `RECORD=1 pnpm test:real`, then run `node oxlint/gen-inherited.ts` from packages/rules.
+ * add or configure (design P14), from a saved `oxlint --print-config` output: the recording acl/oxlint's tests keep.
+ * Refresh that recording with `RECORD=1 pnpm test:real`, then run, from packages/rules:
+ *   node oxlint/gen-inherited.ts src/acl/oxlint/testing/recordings/print-config.json
  * A rule counts as added or configured when docs/rules/oxlint/ holds a hand-written doc with its id.
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { decodePrintConfig, enabledRules, inheritedDocs } from "../src/acl/oxlint/index.ts"
-import { printConfigRecording } from "../src/acl/oxlint/testing/index.ts"
 
 const docsDir = fileURLToPath(new URL("../docs/rules/oxlint/", import.meta.url))
 const inheritedDir = join(docsDir, "inherited")
@@ -24,8 +24,15 @@ const handWritten = new Set(
     .filter((id) => id !== undefined)
 )
 
+/** A recorded run, as acl/oxlint's tests store it: the print-config JSON is its stdout. */
+const decodeRecording = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ stdout: Schema.String })))
+
+const [printConfigFile] = process.argv.slice(2)
+if (printConfigFile === undefined) {
+  throw new Error("usage: node oxlint/gen-inherited.ts <print-config recording>")
+}
 const docs = await Effect.runPromise(
-  decodePrintConfig(printConfigRecording.stdout).pipe(
+  decodePrintConfig(decodeRecording(readFileSync(printConfigFile, "utf8")).stdout).pipe(
     Effect.flatMap((config) => inheritedDocs(enabledRules(config), handWritten))
   )
 )

@@ -1,11 +1,11 @@
 import { Effect } from "effect"
-import { type Edge, usedEdges } from "../acl/fallow/index.ts"
+import { usedEdges } from "../acl/fallow/index.ts"
+import type { Edge } from "../acl/fallow/index.ts"
 import type { EngineFailed, Finding } from "../findings/index.ts"
-import { MAP_FILE, type StandardMap } from "../map/index.ts"
+import { MAP_FILE } from "../map/index.ts"
+import type { StandardMap } from "../map/index.ts"
 import type { Files, Process } from "../platform/index.ts"
 import { positionOf, stringPositions } from "./locate.ts"
-
-export type { Edge } from "../acl/fallow/index.ts"
 
 const key = (from: string, to: string) => JSON.stringify([from, to])
 
@@ -20,17 +20,19 @@ export const unused = (map: StandardMap, used: ReadonlyArray<Edge>, source: stri
   return Object.keys(map.modules).sort().flatMap((name) => {
     const mayUse = map.modules[name]?.mayUse ?? []
     return mayUse.flatMap((target, index): ReadonlyArray<Finding> => {
-      if (inUse.has(key(name, target))) return []
-      const at = positionOf(positions, ["modules", name, "mayUse", index])
-      return [{
+      if (inUse.has(key(name, target))) {
+        return []
+      }
+      const finding: Finding = {
         engine: "standard",
         rule: "unused-dependency",
         file: MAP_FILE,
-        ...(at === undefined ? {} : { line: at.line, col: at.col }),
         severity: "error",
         message: `${name} may use ${target} but imports nothing from it.`,
         fix: `Remove ${target} from ${name}.mayUse in standard.json.`
-      }]
+      }
+      const at = positionOf(positions, ["modules", name, "mayUse", index])
+      return [at === undefined ? finding : { ...finding, line: at.line, col: at.col }]
     })
   })
 }

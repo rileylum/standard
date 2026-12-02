@@ -1,14 +1,14 @@
 import { Effect } from "effect"
 import type { Finding } from "../findings/index.ts"
-import { Files, Git } from "../platform/index.ts"
-import type { FileError, GitFailed } from "../platform/index.ts"
+import { Files, seenFiles } from "../platform/index.ts"
+import type { FileError, Git, GitFailed } from "../platform/index.ts"
 import { comments } from "./comments.ts"
 
 /**
  * The suppression markers check refuses, one per engine's comment syntax. Built from parts so this file's own text
  * never holds a whole marker, in case a later edit moves one into a comment.
  */
-export const MARKERS: ReadonlyArray<string> = [
+const MARKERS: ReadonlyArray<string> = [
   ["oxlint", "disable"],
   ["eslint", "disable"],
   ["fallow", "ignore"],
@@ -20,7 +20,7 @@ export const MARKERS: ReadonlyArray<string> = [
 ].map((parts) => parts.join("-"))
 
 /** The extensions scanned: every JS and TS source kind. */
-export const EXTENSIONS: ReadonlyArray<string> = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
+const EXTENSIONS: ReadonlyArray<string> = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]
 
 const escape = (text: string): string => text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)
 /** A marker, with any suffix such as -line, -next-line or -file, not part of a longer word. */
@@ -65,10 +65,8 @@ const scanned = (path: string): boolean =>
  */
 export const scan = (root: string): Effect.Effect<ReadonlyArray<Finding>, GitFailed | FileError, Git | Files> =>
   Effect.gen(function*() {
-    const git = yield* Git
     const files = yield* Files
-    const [tracked, untracked] = yield* Effect.all([git.tracked(root), git.untracked(root)], { concurrency: 2 })
-    const paths = [...new Set([...tracked, ...untracked])].filter(scanned).sort()
+    const paths = (yield* seenFiles(root)).filter(scanned).sort()
     const found = yield* Effect.forEach(paths, (path) =>
       Effect.gen(function*() {
         if (!(yield* files.exists(`${root}/${path}`))) {

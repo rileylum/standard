@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect"
 import type { Finding } from "../findings/index.ts"
-import { Files, Git } from "../platform/index.ts"
-import type { FileError, GitFailed } from "../platform/index.ts"
+import { Files, seenFiles } from "../platform/index.ts"
+import type { FileError, Git, GitFailed } from "../platform/index.ts"
 
 const ENGINE = "standard"
 const SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"] as const
@@ -45,10 +45,8 @@ export const read = (
   root: string
 ): Effect.Effect<ReadonlyArray<PackageJson>, PackageJsonInvalid | GitFailed | FileError, Git | Files> =>
   Effect.gen(function*() {
-    const git = yield* Git
     const files = yield* Files
-    const [tracked, untracked] = yield* Effect.all([git.tracked(root), git.untracked(root)], { concurrency: 2 })
-    const paths = [...new Set([...tracked, ...untracked])].filter(isManifest)
+    const paths = (yield* seenFiles(root)).filter(isManifest)
     const present: Array<string> = []
     for (const path of paths) {
       if (yield* files.exists(`${root}/${path}`)) {
@@ -168,7 +166,7 @@ const perPackage = (pkg: PackageJson): ReadonlyArray<Finding> =>
     ...(dep.name === "effect" && !EFFECT_4.test(dep.spec) ? [effectVersion(pkg, dep)] : [])
   ])
 
-export interface PinOptions {
+interface PinOptions {
   /** The TypeScript version this standard pins; the root package.json must declare exactly this. */
   readonly typescript: string
 }

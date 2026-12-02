@@ -1,6 +1,7 @@
-import { type Effect, Schema } from "effect"
+import { Schema } from "effect"
+import type { Effect } from "effect"
 
-export const Severity = Schema.Literals(["error", "warning"])
+const Severity = Schema.Literals(["error", "warning"])
 export type Severity = typeof Severity.Type
 
 /**
@@ -8,7 +9,7 @@ export type Severity = typeof Severity.Type
  * file is relative to the consumer root. A finding with no source location names the file it is about
  * (standard.json, package.json, tsconfig.json) and leaves out line and col.
  */
-export const Finding = Schema.Struct({
+const Finding = Schema.Struct({
   engine: Schema.NonEmptyString,
   rule: Schema.NonEmptyString,
   file: Schema.NonEmptyString,
@@ -59,9 +60,15 @@ const indent = (text: string): string =>
   text.split("\n").map((line) => `  ${line}`).join("\n")
 
 const see = (finding: Finding): string | undefined => {
-  if (finding.doc !== undefined && finding.adr !== undefined) return `See: ${finding.doc} (ADR: ${finding.adr})`
-  if (finding.doc !== undefined) return `See: ${finding.doc}`
-  if (finding.adr !== undefined) return `See: ADR: ${finding.adr}`
+  if (finding.doc !== undefined && finding.adr !== undefined) {
+    return `See: ${finding.doc} (ADR: ${finding.adr})`
+  }
+  if (finding.doc !== undefined) {
+    return `See: ${finding.doc}`
+  }
+  if (finding.adr !== undefined) {
+    return `See: ADR: ${finding.adr}`
+  }
   return undefined
 }
 
@@ -79,7 +86,9 @@ const encodeFindings = Schema.encodeSync(Schema.Struct({ findings: Schema.Array(
 
 /** Human output is one block per finding plus a count; json is `{ "findings": [...] }`. */
 export const render = (findings: ReadonlyArray<Finding>, format: "human" | "json"): string => {
-  if (format === "json") return `${JSON.stringify(encodeFindings({ findings }), null, 2)}\n`
+  if (format === "json") {
+    return `${JSON.stringify(encodeFindings({ findings }), null, 2)}\n`
+  }
   const errors = findings.filter((finding) => finding.severity === "error").length
   const summary = `${plural(errors, "error")}, ${plural(findings.length - errors, "warning")}`
   return [...findings.map(renderOne), summary].join("\n\n") + "\n"

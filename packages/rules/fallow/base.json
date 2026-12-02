@@ -1,7 +1,8 @@
 {
   "rules": {
     "complexity-crap": "off",
-    "policy-violation": "off"
+    "policy-violation": "off",
+    "duplicate-exports": "off"
   },
   "health": {
     "maxCognitive": 15

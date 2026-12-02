@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "counts": {
+    "oxlint:anti-slop/no-runtime-typeof": {
+      "oxlint/plugins/anti-slop/effect/shared/tagged-values.js": 2,
+      "oxlint/plugins/anti-slop/rules/no-runtime-typeof.js": 1,
+      "oxlint/plugins/anti-slop/rules/require-safety-comment-for-type-assertion.js": 2
+    },
+    "oxlint:eslint/curly": {
+      "oxlint/plugins/anti-slop/effect/rules/no-manual-tagged-construction.js": 1,
+      "oxlint/plugins/anti-slop/effect/rules/no-service-constructor-imports.js": 4,
+      "oxlint/plugins/anti-slop/effect/rules/prefer-effect-match.js": 5,
+      "oxlint/plugins/anti-slop/effect/shared/tagged-values.js": 3,
+      "oxlint/plugins/anti-slop/rules/no-module-mocking.js": 5,
+      "oxlint/plugins/anti-slop/rules/no-runtime-typeof.js": 2,
+      "oxlint/plugins/anti-slop/rules/no-shape-in-symbol-names.js": 2,
+      "oxlint/plugins/anti-slop/rules/no-unknown-parameters.js": 3,
+      "oxlint/plugins/anti-slop/rules/require-safety-comment-for-type-assertion.js": 5,
+      "oxlint/plugins/anti-slop/shared/function-parameters.js": 3,
+      "oxlint/plugins/anti-slop/shared/scope.js": 1
+    },
+    "oxlint:unicorn/consistent-function-scoping": {
+      "oxlint/plugins/anti-slop/effect/rules/prefer-effect-match.js": 1
+    }
+  }
+}

@@ -1,6 +1,4 @@
 import { fileURLToPath } from "node:url"
-import { Effect } from "effect"
-import type { Engine, Finding } from "../../../findings/index.ts"
 import edgesClean from "./recordings/edges__clean.json" with { type: "json" }
 import edgesMapForbiddenImport from "./recordings/edges__violations__map-forbidden-import.json" with { type: "json" }
 import clean from "./recordings/clean.json" with { type: "json" }
@@ -32,15 +30,6 @@ export const edgesRecordings = {
   "violations/map-forbidden-import": edgesMapForbiddenImport
 } as const
 
-export type RecordedFixture = keyof typeof recordings
-export type RecordedEdgesFixture = keyof typeof edgesRecordings
-
 /** The file a fixture's recording lives in, for test:real to rewrite under RECORD=1. */
-export const recordingFile = (fixture: RecordedFixture, pass: "fallow" | "edges" = "fallow"): string =>
+export const recordingFile = (fixture: string, pass: "fallow" | "edges" = "fallow"): string =>
   fileURLToPath(new URL(`./recordings/${pass === "edges" ? "edges__" : ""}${fixture.replace("/", "__")}.json`, import.meta.url))
-
-/** An engine that returns the given findings, for tests of the stages after it. */
-export const fake = (findings: ReadonlyArray<Finding> = []): Engine => ({
-  name: "fallow",
-  run: () => Effect.succeed(findings)
-})

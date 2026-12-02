@@ -5,6 +5,8 @@ export class FileError extends Schema.TaggedError<FileError>()("FileError", {
   message: Schema.String
 }) {}
 
+const fail = (target: string) => (error: { readonly message: string }) => new FileError({ path: target, message: error.message })
+
 /** The file system as check uses it: whole-file text reads and writes, and recursive listings. */
 export class Files extends Context.Service<Files, {
   readonly read: (path: string) => Effect.Effect<string, FileError>
@@ -19,9 +21,6 @@ export class Files extends Context.Service<Files, {
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem
       const path = yield* Path.Path
-      const fail = (target: string) => (error: { readonly message: string }) =>
-        new FileError({ path: target, message: error.message })
-
       const read = (target: string) => fs.readFileString(target).pipe(Effect.mapError(fail(target)))
       const write = (target: string, content: string) =>
         fs.makeDirectory(path.dirname(target), { recursive: true }).pipe(
@@ -35,7 +34,9 @@ export class Files extends Context.Service<Files, {
           const files: Array<string> = []
           for (const name of names) {
             const info = yield* fs.stat(path.join(dir, name))
-            if (info.type === "File") files.push(name.split(path.sep).join("/"))
+            if (info.type === "File") {
+              files.push(name.split(path.sep).join("/"))
+            }
           }
           return files.sort()
         }).pipe(Effect.mapError(fail(dir)))

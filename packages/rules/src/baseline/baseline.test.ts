@@ -4,7 +4,6 @@ import type { Finding } from "../findings/index.ts"
 import { filesLayer, gitLayer } from "../platform/testing/index.ts"
 import {
   apply,
-  type Baseline,
   BASELINE_FILE,
   baselinable,
   empty,
@@ -17,6 +16,7 @@ import {
   standardVersionAt,
   write
 } from "./index.ts"
+import type { Baseline } from "./index.ts"
 
 const maxLines = (file: string, line: number): Finding => ({
   engine: "oxlint",
@@ -103,9 +103,9 @@ describe("save", () => {
     }))
 })
 
-describe("growth", () => {
-  const notNew = () => false
+const notNew = () => false
 
+describe("growth", () => {
   it("a count of 2 at the base and 3 now gives one baseline-growth", () => {
     const found = growth(baseline({ [MAX_LINES]: { "a.ts": 3 } }), baseline({ [MAX_LINES]: { "a.ts": 2 } }), notNew)
     expect(found).toEqual([{
@@ -164,19 +164,20 @@ describe("growth", () => {
   })
 })
 
-describe("standardVersionAt", () => {
-  const at = (packageJson: string | undefined) =>
-    standardVersionAt("/repo", "base", "0.3.0").pipe(
-      Effect.provide(gitLayer({
-        show: (root, ref, path) =>
-          Effect.succeed(
-            root === "/repo" && ref === "base" && path === "package.json" ? Option.fromNullishOr(packageJson) : Option.none()
-          )
-      }))
-    )
-  const consumer = (spec: string, field = "devDependencies") =>
-    JSON.stringify({ name: "app", [field]: { "@standard/rules": spec } })
+const at = (packageJson: string | undefined) =>
+  standardVersionAt("/repo", "base", "0.3.0").pipe(
+    Effect.provide(gitLayer({
+      show: (root, ref, path) =>
+        Effect.succeed(
+          root === "/repo" && ref === "base" && path === "package.json" ? Option.fromNullishOr(packageJson) : Option.none()
+        )
+    }))
+  )
 
+const consumer = (spec: string, field = "devDependencies") =>
+  JSON.stringify({ name: "app", [field]: { "@standard/rules": spec } })
+
+describe("standardVersionAt", () => {
   it.effect("a #vX.Y.Z git spec gives that version, with or without &path:", () =>
     Effect.gen(function*() {
       expect(yield* at(consumer("git+ssh://git@example.invalid/standard.git#v0.1.0&path:packages/rules"))).toEqual(
@@ -210,16 +211,17 @@ describe("standardVersionAt", () => {
     }))
 })
 
+const shown = (text: string | undefined) =>
+  gitLayer({
+    show: (_root, ref, path) =>
+      Effect.succeed(ref === "base" && path === BASELINE_FILE ? Option.fromNullishOr(text) : Option.none())
+  })
+
 describe("the baseline file", () => {
   const stored = baseline({ [MAX_LINES]: { "b.ts": 1, "a.ts": 2 } })
 
   it.effect("reads the base's file through Git.show; no file there is empty", () =>
     Effect.gen(function*() {
-      const shown = (text: string | undefined) =>
-        gitLayer({
-          show: (_root, ref, path) =>
-            Effect.succeed(ref === "base" && path === BASELINE_FILE ? Option.fromNullishOr(text) : Option.none())
-        })
       expect(yield* readAt("/repo", "base").pipe(Effect.provide(shown(encode(stored))))).toEqual(stored)
       expect(yield* readAt("/repo", "base").pipe(Effect.provide(shown(undefined)))).toEqual(empty)
       const error = yield* Effect.flip(readAt("/repo", "base").pipe(Effect.provide(shown('{"version":2,"counts":{}}'))))

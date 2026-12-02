@@ -1,6 +1,8 @@
 import { Effect, Option, Schema } from "effect"
-import { type Finding, ruleId } from "../findings/index.ts"
-import { type FileError, Files, Git, type GitFailed } from "../platform/index.ts"
+import { ruleId } from "../findings/index.ts"
+import type { Finding } from "../findings/index.ts"
+import { Files, Git } from "../platform/index.ts"
+import type { FileError, GitFailed } from "../platform/index.ts"
 
 /** Where a consumer's baseline lives, relative to its root. */
 export const BASELINE_FILE = ".standard/baseline.json"
@@ -8,11 +10,11 @@ export const BASELINE_FILE = ".standard/baseline.json"
 const Count = Schema.Int.check(Schema.isGreaterThan(0))
 
 /** rule id → file (relative to the root) → how many findings of that rule the file may keep. */
-export const Counts = Schema.Record(Schema.String, Schema.Record(Schema.String, Count))
-export type Counts = typeof Counts.Type
+const Counts = Schema.Record(Schema.String, Schema.Record(Schema.String, Count))
+type Counts = typeof Counts.Type
 
 /** The baseline file: `{ version: 1, counts }`. */
-export const Baseline = Schema.Struct({
+const Baseline = Schema.Struct({
   version: Schema.Literal(1),
   counts: Counts
 })
@@ -49,7 +51,9 @@ const pairKey = (finding: Finding): string => JSON.stringify([ruleId(finding), f
 export const apply = (findings: ReadonlyArray<Finding>, baseline: Baseline): ReadonlyArray<Finding> => {
   const perPair = new Map<string, number>()
   for (const finding of findings) {
-    if (baselinable(finding)) perPair.set(pairKey(finding), (perPair.get(pairKey(finding)) ?? 0) + 1)
+    if (baselinable(finding)) {
+      perPair.set(pairKey(finding), (perPair.get(pairKey(finding)) ?? 0) + 1)
+    }
   }
   return findings.filter((finding) =>
     !baselinable(finding) ||
@@ -63,7 +67,9 @@ const sorted = <A>(record: Readonly<Record<string, A>>): Record<string, A> =>
 const tally = (findings: ReadonlyArray<Finding>): Counts => {
   const counts: Record<string, Record<string, number>> = {}
   for (const finding of findings) {
-    if (!baselinable(finding)) continue
+    if (!baselinable(finding)) {
+      continue
+    }
     const byFile = (counts[ruleId(finding)] ??= {})
     byFile[finding.file] = (byFile[finding.file] ?? 0) + 1
   }
@@ -79,7 +85,7 @@ const normalise = (counts: Counts): Counts =>
     )
   )
 
-export interface SaveOptions {
+interface SaveOptions {
   /** Replace only this rule's counts and keep the others from previous. */
   readonly rule?: string
   /** The baseline being replaced; needed with rule. */
@@ -104,7 +110,9 @@ export const save = (
     )
   }
   const current = tally(findings)
-  if (options.rule === undefined) return Effect.succeed({ version: 1, counts: normalise(current) })
+  if (options.rule === undefined) {
+    return Effect.succeed({ version: 1, counts: normalise(current) })
+  }
   const { [options.rule]: _replaced, ...kept } = options.previous?.counts ?? {}
   const counts = current[options.rule] === undefined ? kept : { ...kept, [options.rule]: current[options.rule] ?? {} }
   return Effect.succeed({ version: 1, counts: normalise(counts) })
@@ -123,7 +131,9 @@ export const growth = (
   Object.entries(normalise(current.counts)).flatMap(([rule, byFile]) =>
     isNew(rule) ? [] : Object.entries(byFile).flatMap(([file, now]): ReadonlyArray<Finding> => {
       const before = countOf(atBase.counts, rule, file)
-      if (now <= before) return []
+      if (now <= before) {
+        return []
+      }
       return [{
         engine: "standard",
         rule: "baseline-growth",
@@ -141,7 +151,9 @@ const compareVersions = (a: string, b: string): number => {
   const pb = VERSION.exec(b)?.slice(1).map(Number) ?? []
   for (let i = 0; i < 3; i++) {
     const diff = (pa[i] ?? 0) - (pb[i] ?? 0)
-    if (diff !== 0) return diff
+    if (diff !== 0) {
+      return diff
+    }
   }
   return 0
 }
@@ -155,7 +167,9 @@ export const isNewSince = (
   baseVersion: Option.Option<string>
 ) =>
 (rule: string): boolean => {
-  if (Option.isNone(baseVersion)) return true
+  if (Option.isNone(baseVersion)) {
+    return true
+  }
   const entry = since.get(rule)
   return entry !== undefined && compareVersions(entry.since, baseVersion.value) > 0
 }
@@ -184,13 +198,19 @@ export const standardVersionAt = Effect.fnUntraced(function*(
 ): Effect.fn.Return<Option.Option<string>, GitFailed | BaselineInvalid, Git> {
   const git = yield* Git
   const text = yield* git.show(root, ref, "package.json")
-  if (Option.isNone(text)) return Option.none()
+  if (Option.isNone(text)) {
+    return Option.none()
+  }
   const manifest = yield* Schema.decodeUnknownEffect(PackageJson)(text.value).pipe(
     Effect.mapError((error) => new BaselineInvalid({ file: `${ref}:package.json`, message: error.message }))
   )
-  if (manifest.name === PACKAGE) return Option.fromNullishOr(manifest.version)
+  if (manifest.name === PACKAGE) {
+    return Option.fromNullishOr(manifest.version)
+  }
   const spec = DEPENDENCY_FIELDS.map((field) => manifest[field]?.[PACKAGE]).find((found) => found !== undefined)
-  if (spec === undefined) return Option.none()
+  if (spec === undefined) {
+    return Option.none()
+  }
   const tagged = /#v(\d+\.\d+\.\d+)(?![\w.])/.exec(spec)
   return Option.some(tagged?.[1] ?? installed)
 })
@@ -208,7 +228,9 @@ export const read = Effect.fnUntraced(function*(
 ): Effect.fn.Return<Baseline, BaselineInvalid | FileError, Files> {
   const files = yield* Files
   const path = join(root, BASELINE_FILE)
-  if (!(yield* files.exists(path))) return empty
+  if (!(yield* files.exists(path))) {
+    return empty
+  }
   return yield* decodeBaseline(BASELINE_FILE, yield* files.read(path))
 })
 
@@ -219,7 +241,9 @@ export const readAt = Effect.fnUntraced(function*(
 ): Effect.fn.Return<Baseline, BaselineInvalid | GitFailed, Git> {
   const git = yield* Git
   const text = yield* git.show(root, ref, BASELINE_FILE)
-  if (Option.isNone(text)) return empty
+  if (Option.isNone(text)) {
+    return empty
+  }
   return yield* decodeBaseline(`${ref}:${BASELINE_FILE}`, text.value)
 })
 
@@ -229,4 +253,7 @@ export const encode = (baseline: Baseline): string =>
 
 /** Writes the baseline to `<root>/.standard/baseline.json`. */
 export const write = (root: string, baseline: Baseline): Effect.Effect<void, FileError, Files> =>
-  Files.use((files) => files.write(join(root, BASELINE_FILE), encode(baseline)))
+  Effect.gen(function*() {
+    const files = yield* Files
+    yield* files.write(join(root, BASELINE_FILE), encode(baseline))
+  })

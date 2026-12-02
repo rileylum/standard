@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect"
-import { Git, type GitFailed } from "../platform/index.ts"
+import { Git } from "../platform/index.ts"
+import type { GitFailed } from "../platform/index.ts"
 
 /** check --affected was run outside a git work tree, so there is no merge-base to diff against. */
 export class NotAGitRepo extends Schema.TaggedError<NotAGitRepo>()("NotAGitRepo", {
@@ -8,7 +9,7 @@ export class NotAGitRepo extends Schema.TaggedError<NotAGitRepo>()("NotAGitRepo"
 }) {}
 
 /** What --affected narrows to: changed paths relative to the root, and the merge-base commit they're measured from. */
-export interface Affected {
+interface Affected {
   readonly files: ReadonlyArray<string>
   /** The merge-base commit; fallow's --changed-since gets this. */
   readonly baseRef: string

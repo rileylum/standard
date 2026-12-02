@@ -2,10 +2,10 @@ import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
-import type { Engine, Finding } from "../../findings/index.ts"
-import { EngineFailed } from "../../findings/index.ts"
+import type { Engine, EngineFailed, Finding } from "../../findings/index.ts"
 import type { ProcessResult } from "../../platform/index.ts"
 import { Process } from "../../platform/index.ts"
+import { failure, relativeTo } from "../engine/index.ts"
 
 const ENGINE = "oxlint"
 
@@ -19,7 +19,7 @@ export const presetPath: string = fileURLToPath(new URL("../../../oxlint/preset.
  * oxlint-tsgolint, because oxlint looks for tsgolint in the project and a consumer doesn't install it.
  * Process.run takes no environment, so the variable goes through `env`.
  */
-export interface Command {
+interface Command {
   readonly cmd: string
   readonly prefix: ReadonlyArray<string>
 }
@@ -62,7 +62,7 @@ const LINTABLE = /\.(?:[cm]?[jt]sx?)$/u
 
 const Span = Schema.Struct({ line: Schema.Int, column: Schema.Int })
 
-export const Diagnostic = Schema.Struct({
+const Diagnostic = Schema.Struct({
   message: Schema.String,
   /** `plugin(rule)`; absent for parse errors. */
   code: Schema.optionalKey(Schema.String),
@@ -72,34 +72,39 @@ export const Diagnostic = Schema.Struct({
   filename: Schema.NonEmptyString,
   labels: Schema.Array(Schema.Struct({ span: Span }))
 })
-export type Diagnostic = typeof Diagnostic.Type
+type Diagnostic = typeof Diagnostic.Type
 
 /** The fields of `oxlint -f json` that check reads; others are ignored. */
 export const Output = Schema.Struct({ diagnostics: Schema.Array(Diagnostic) })
-export type Output = typeof Output.Type
+type Output = typeof Output.Type
 
 const decodeOutput = Schema.decodeUnknownEffect(Schema.fromJsonString(Output))
 
-const failed = (message: string) => new EngineFailed({ engine: ENGINE, message })
+const failed = failure(ENGINE)
 
 const CODE = /^([^()\s]+)\(([^()\s]+)\)$/u
 
-/** A diagnostic's rule: `eslint(max-lines)` is `eslint/max-lines`; a parse error, which has no code, is `parse-error`. */
+/** Plugins whose findings carry another name than print-config's: oxlint's react plugin reports its hooks rules as react-hooks. */
+const PLUGIN_OF_CODE = new Map([["react-hooks", "react"]])
+
+/**
+ * A diagnostic's rule: `eslint(max-lines)` is `eslint/max-lines`; `react-hooks(rules-of-hooks)` is
+ * `react/rules-of-hooks`, as print-config names it; a parse error, which has no code, is `parse-error`.
+ */
 export const ruleOfCode = (code: string | undefined): string | undefined => {
   if (code === undefined) {
     return "parse-error"
   }
   const match = CODE.exec(code)
-  return match === null ? undefined : `${match[1]}/${match[2]}`
+  if (match === null) {
+    return undefined
+  }
+  const [, plugin = "", rule = ""] = match
+  return `${PLUGIN_OF_CODE.get(plugin) ?? plugin}/${rule}`
 }
 
 /** oxlint prints this instead of JSON when none of the given paths is lintable. */
 const NO_FILES = "No files found to lint."
-
-const relative = (file: string, root: string): string => {
-  const prefix = root.endsWith("/") ? root : `${root}/`
-  return file.startsWith(prefix) ? file.slice(prefix.length) : file
-}
 
 const toFinding = (diagnostic: Diagnostic, root: string): Effect.Effect<Finding, EngineFailed> => {
   const rule = ruleOfCode(diagnostic.code)
@@ -109,7 +114,7 @@ const toFinding = (diagnostic: Diagnostic, root: string): Effect.Effect<Finding,
   const finding: Finding = {
     engine: ENGINE,
     rule,
-    file: relative(diagnostic.filename, root),
+    file: relativeTo(root, diagnostic.filename),
     severity: diagnostic.severity,
     message: diagnostic.message
   }
@@ -162,11 +167,11 @@ const RuleSetting = Schema.Union([Schema.String, Schema.Array(Schema.Unknown)])
 const RuleMap = Schema.Record(Schema.String, RuleSetting)
 
 /** The fields of `oxlint --print-config` the catalog reads. */
-export const PrintConfig = Schema.Struct({
+const PrintConfig = Schema.Struct({
   rules: RuleMap,
   overrides: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Struct({ rules: Schema.optionalKey(Schema.NullOr(RuleMap)) }))))
 })
-export type PrintConfig = typeof PrintConfig.Type
+type PrintConfig = typeof PrintConfig.Type
 
 export const decodePrintConfig = Schema.decodeUnknownEffect(Schema.fromJsonString(PrintConfig))
 
@@ -234,13 +239,13 @@ export const ruleUrl = (rule: string): string | undefined => {
 
 export const INHERITED_FIX = "Follow the rule's documentation"
 
-export interface InheritedDoc {
+interface InheritedDoc {
   /** The doc's path under docs/rules/oxlint. */
   readonly path: string
   readonly content: string
 }
 
-export class UnknownPlugin extends Schema.TaggedError<UnknownPlugin>()("UnknownPlugin", { rule: Schema.String }) {}
+class UnknownPlugin extends Schema.TaggedError<UnknownPlugin>()("UnknownPlugin", { rule: Schema.String }) {}
 
 /**
  * The generated catalog entries for the rules the preset enables but doesn't add or configure (design P14):

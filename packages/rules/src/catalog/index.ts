@@ -1,6 +1,8 @@
 import { Effect, Schema } from "effect"
-import { type Finding, ruleId } from "../findings/index.ts"
-import { type FileError, Files } from "../platform/index.ts"
+import { ruleId } from "../findings/index.ts"
+import type { Finding } from "../findings/index.ts"
+import { Files } from "../platform/index.ts"
+import type { FileError } from "../platform/index.ts"
 
 const Version = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+$/))
 
@@ -14,7 +16,7 @@ const Frontmatter = Schema.Struct({
 })
 const decodeFrontmatter = Schema.decodeUnknownEffect(Frontmatter)
 
-export interface CatalogEntry {
+interface CatalogEntry {
   readonly id: string
   readonly fix: string
   readonly since: string
@@ -43,11 +45,15 @@ export interface Catalog {
 
 const parseFrontmatter = (text: string): Record<string, string> | undefined => {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
-  if (match === null) return undefined
+  if (match === null) {
+    return undefined
+  }
   const fields: Record<string, string> = {}
   for (const line of (match[1] ?? "").split(/\r?\n/)) {
     const field = /^([A-Za-z]+):\s*(.*)$/.exec(line)
-    if (field === null) continue
+    if (field === null) {
+      continue
+    }
     const raw = (field[2] ?? "").trim()
     fields[field[1] ?? ""] = /^(["']).*\1$/.test(raw) ? raw.slice(1, -1) : raw
   }
@@ -56,7 +62,7 @@ const parseFrontmatter = (text: string): Record<string, string> | undefined => {
 
 const join = (dir: string, path: string) => `${dir.replace(/\/+$/, "")}/${path}`
 
-export interface LoadOptions {
+interface LoadOptions {
   /** How doc and ADR paths are shown, e.g. node_modules/@standard/rules/docs. Defaults to docsDir. */
   readonly displayDir?: string
 }
@@ -77,11 +83,15 @@ export const load = Effect.fnUntraced(function*(
   for (const doc of docs) {
     const file = join(join(docsDir, "rules"), doc)
     const fields = parseFrontmatter(yield* files.read(file))
-    if (fields === undefined) return yield* new CatalogInvalid({ file, message: "no frontmatter" })
+    if (fields === undefined) {
+      return yield* new CatalogInvalid({ file, message: "no frontmatter" })
+    }
     const meta = yield* decodeFrontmatter(fields).pipe(
       Effect.mapError((error) => new CatalogInvalid({ file, message: error.message }))
     )
-    if (entries.has(meta.id)) return yield* new CatalogInvalid({ file, message: `duplicate id ${meta.id}` })
+    if (entries.has(meta.id)) {
+      return yield* new CatalogInvalid({ file, message: `duplicate id ${meta.id}` })
+    }
     const adrFile = `adr/${meta.adr}.md`
     if (!(yield* files.exists(join(docsDir, adrFile)))) {
       return yield* new CatalogInvalid({ file, message: `ADR ${meta.adr} has no file ${adrFile}` })

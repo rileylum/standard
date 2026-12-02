@@ -1,0 +1,72 @@
+import { describe, expect, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { CHECK_KINDS } from "../../src/acl/fallow/index.ts"
+import { decode as decodeOxlint, INHERITED_FIX } from "../../src/acl/oxlint/index.ts"
+import { printConfigRecording, recordings as oxlintRecordings } from "../../src/acl/oxlint/testing/index.ts"
+import { load } from "../../src/catalog/index.ts"
+import { layer as platformLayer } from "../../src/platform/index.ts"
+import { packageDir } from "../support/index.ts"
+import {
+  effectRuleIds,
+  fallowRuleIds,
+  handWrittenOxlintIds,
+  oxlintRuleIds,
+  registryKinds,
+  staleFallowDocs,
+  staleInheritedDocs,
+  uncatalogued
+} from "./index.ts"
+
+/** P7: every rule check can report has a catalog entry, and the generated entries are current. */
+
+describe("the shipped catalog: tsgo and Effect", () => {
+  it.effect("has an entry for ts:type-error and every Effect rule tsconfig/base.json reports", () =>
+    Effect.gen(function*() {
+      const reported = yield* effectRuleIds
+      expect(yield* uncatalogued(["ts:type-error", ...reported])).toEqual([])
+      expect(reported).toContain("effect:floatingEffect")
+    }).pipe(Effect.provide(platformLayer)))
+})
+
+describe("the shipped catalog: oxlint", () => {
+  it.effect("every rule the preset enables has an entry, and every hand-written entry is an enabled rule", () =>
+    Effect.gen(function*() {
+      const enabled = yield* oxlintRuleIds(printConfigRecording.stdout)
+      expect(yield* uncatalogued(enabled)).toEqual([])
+      expect((yield* handWrittenOxlintIds).filter((id) => id !== "oxlint:parse-error" && !enabled.includes(id))).toEqual([])
+      expect(enabled).toContain("oxlint:eslint/max-lines")
+      expect(enabled).toContain("oxlint:standard/no-root-reexport")
+      expect(enabled).not.toContain("oxlint:quality/no-object-parameters")
+    }).pipe(Effect.provide(platformLayer)))
+
+  it.effect("every finding in the recordings is catalogued", () =>
+    Effect.gen(function*() {
+      const catalog = yield* load(`${packageDir}/docs`)
+      for (const recording of Object.values(oxlintRecordings)) {
+        yield* catalog.enrich(yield* decodeOxlint(recording, "/fixture"))
+      }
+    }).pipe(Effect.provide(platformLayer)))
+
+  it.effect("re-running the generator on the recorded print-config changes no file", () =>
+    Effect.gen(function*() {
+      expect(yield* staleInheritedDocs(printConfigRecording.stdout)).toEqual({ changed: [], extra: [] })
+      const catalog = yield* load(`${packageDir}/docs`)
+      expect(catalog.entries.get("oxlint:eslint/curly")?.fix).toBe(INHERITED_FIX)
+    }).pipe(Effect.provide(platformLayer)))
+})
+
+describe("the shipped catalog: fallow", () => {
+  it.effect("every rule the engine can report has a catalog entry", () =>
+    Effect.gen(function*() {
+      expect(yield* uncatalogued(fallowRuleIds)).toEqual([])
+    }).pipe(Effect.provide(platformLayer)))
+
+  it("CHECK_KINDS is fallow's issue registry: every result key, its id and its description", () => {
+    expect(CHECK_KINDS).toEqual(registryKinds())
+  })
+
+  it.effect("re-running fallow/gen-docs.ts changes no file", () =>
+    Effect.gen(function*() {
+      expect(yield* staleFallowDocs).toEqual([])
+    }).pipe(Effect.provide(platformLayer)))
+})

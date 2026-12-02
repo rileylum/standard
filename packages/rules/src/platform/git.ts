@@ -55,3 +55,11 @@ export class Git extends Context.Service<Git, {
     })
   )
 }
+
+/** Every file git sees under root: tracked, or untracked and not ignored, each once. */
+export const seenFiles = (root: string): Effect.Effect<ReadonlyArray<string>, GitFailed, Git> =>
+  Effect.gen(function*() {
+    const git = yield* Git
+    const [tracked, untracked] = yield* Effect.all([git.tracked(root), git.untracked(root)], { concurrency: 2 })
+    return [...new Set([...tracked, ...untracked])]
+  })

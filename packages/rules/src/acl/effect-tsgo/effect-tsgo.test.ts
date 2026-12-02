@@ -1,15 +1,10 @@
-import { createRequire } from "node:module"
-import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Ref, Schema } from "effect"
-import { load } from "../../catalog/index.ts"
-import { Files, layer as platformLayer } from "../../platform/index.ts"
 import { ProcessCalls, processLayer } from "../../platform/testing/index.ts"
 import { decode, make, Output } from "./index.ts"
 import { recordings } from "./testing/index.ts"
 
 const ROOT = "/fixture"
-const packageDir = fileURLToPath(new URL("../../../", import.meta.url))
 
 describe("acl/effect-tsgo decode", () => {
   it.effect("the floatingEffect recording gives exactly one effect:floatingEffect at a.ts:2:1", () =>
@@ -88,47 +83,4 @@ describe("acl/effect-tsgo engine", () => {
         bin: { pkg: "@effect/tsgo", bin: "effect-tsgo" }
       }])
     }).pipe(Effect.provide(processLayer(() => recordings["violations/effect-floatingEffect"]))))
-})
-
-const SeverityMap = Schema.Record(Schema.String, Schema.String)
-const RuleDefaults = Schema.Struct({
-  definitions: Schema.Struct({
-    effectLanguageServicePluginDiagnosticSeverityDefinition: Schema.Struct({
-      properties: Schema.Record(Schema.String, Schema.Struct({ default: Schema.String }))
-    })
-  })
-})
-const BaseTsconfig = Schema.Struct({
-  compilerOptions: Schema.Struct({
-    plugins: Schema.Array(Schema.Struct({ name: Schema.String, diagnosticSeverity: SeverityMap }))
-  })
-})
-
-describe("the shipped catalog", () => {
-  it.effect("has an entry for ts:type-error and every Effect rule tsconfig/base.json reports", () =>
-    Effect.gen(function*() {
-      const files = yield* Files
-      const require = createRequire(import.meta.url)
-      const schemaFile = `${require.resolve("@effect/tsgo/package.json").replace(/package\.json$/, "")}schema.json`
-      const defaults = Schema.decodeUnknownSync(Schema.fromJsonString(RuleDefaults))(yield* files.read(schemaFile))
-      const base = Schema.decodeUnknownSync(Schema.fromJsonString(BaseTsconfig))(
-        yield* files.read(`${packageDir}tsconfig/base.json`)
-      )
-      const plugin = base.compilerOptions.plugins.find((entry) => entry.name === "@effect/language-service")
-      const severities = {
-        ...Object.fromEntries(
-          Object.entries(defaults.definitions.effectLanguageServicePluginDiagnosticSeverityDefinition.properties)
-            .map(([rule, { default: severity }]) => [rule, severity])
-        ),
-        ...plugin?.diagnosticSeverity
-      }
-      const reported = Object.entries(severities)
-        .filter(([, severity]) => severity === "error" || severity === "warning")
-        .map(([rule]) => `effect:${rule}`)
-
-      const catalog = yield* load(`${packageDir}docs`)
-      const missing = ["ts:type-error", ...reported].filter((id) => !catalog.entries.has(id))
-      expect(missing).toEqual([])
-      expect(reported).toContain("effect:floatingEffect")
-    }).pipe(Effect.provide(platformLayer)))
 })

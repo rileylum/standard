@@ -4,13 +4,7 @@ import { decode as decodeMap, renderConfig, toEdgesConfig, toFallowConfig } from
 import { Files, Process } from "../../platform/index.ts"
 import { copyFixture, realLayer, recording, saveRecording } from "../../../test/support/index.ts"
 import { command, CONFIG_FILE, decode, decodeEdges, EDGES_CONFIG_FILE, edgesCommand, make, usedEdges } from "./index.ts"
-import {
-  edgesRecordings,
-  type RecordedEdgesFixture,
-  type RecordedFixture,
-  recordingFile,
-  recordings
-} from "./testing/index.ts"
+import { edgesRecordings, recordingFile, recordings } from "./testing/index.ts"
 
 const Recording = Schema.fromJsonString(Schema.Struct({
   fixture: Schema.String,
@@ -32,7 +26,7 @@ const mapAt = (root: string) =>
   })
 
 describe("real fallow on fixture copies", () => {
-  for (const fixture of Object.keys(recordings) as Array<RecordedFixture>) {
+  for (const fixture of Object.keys(recordings)) {
     it.effect(`${fixture} gives the recorded findings`, () =>
       Effect.gen(function*() {
         const root = yield* copyFixture(fixture)
@@ -50,7 +44,7 @@ describe("real fallow on fixture copies", () => {
       }).pipe(Effect.provide(realLayer)))
   }
 
-  for (const fixture of Object.keys(edgesRecordings) as Array<RecordedEdgesFixture>) {
+  for (const fixture of Object.keys(edgesRecordings)) {
     it.effect(`${fixture} gives the recorded edges`, () =>
       Effect.gen(function*() {
         const root = yield* copyFixture(fixture)

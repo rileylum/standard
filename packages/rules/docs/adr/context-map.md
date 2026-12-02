@@ -24,6 +24,11 @@ unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-al
 - `fallow/base.json` keeps unused code and duplication on, cognitive complexity at 15, and turns off the CRAP score
   (no coverage data in a static check) and the policy detector (no rule packs). Every other fallow finding is
   `fallow:<issue>`.
+- `fallow/base.json` also turns off `duplicate-exports` (fallow:duplicate-export). Every module is reached only
+  through its own `index.ts`, so modules are namespaces: the same name in two entries (each acl adapter's `make`
+  and `decode`, `baseline.read` and `pins.read`) is the shared shape the standard asks for, and importers alias it. The ambiguity the rule guards
+  against comes from `export *` and root barrels, which decision 2 already bans (`standard/no-export-all`,
+  `standard/no-root-reexport`).
 - Inline suppressions are not allowed; `standard:inline-suppression` reports them.
 
 ## Consequences

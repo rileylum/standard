@@ -5,23 +5,28 @@
  */
 import { readFileSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import { Schema } from "effect"
 import { RULE_IDS } from "../src/acl/fallow/index.ts"
 
-export interface RegistryEntry {
-  readonly id: string
-  readonly description: string
-  readonly docs_url: string | null
-}
+const RegistryEntry = Schema.Struct({
+  id: Schema.String,
+  description: Schema.String,
+  docs_url: Schema.NullOr(Schema.String),
+  /** The key fallow's JSON output lists this rule's findings under; absent for rules with no key of their own. */
+  result_key: Schema.optionalKey(Schema.NullOr(Schema.String))
+})
+type RegistryEntry = typeof RegistryEntry.Type
+
+const decodeRegistry = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ issue_types: Schema.Array(RegistryEntry) })))
 
 /** Rules whose doc is written by hand, because this package configures them. The generator leaves them alone. */
-export const HAND_WRITTEN: ReadonlySet<string> = new Set(["high-cognitive-complexity", "code-duplication", "unused-export"])
+const HAND_WRITTEN: ReadonlySet<string> = new Set(["high-cognitive-complexity", "code-duplication", "unused-export"])
 
 const docsDir = fileURLToPath(new URL("../docs/rules/fallow/", import.meta.url))
 const registryFile = fileURLToPath(import.meta.resolve("fallow/issue-registry.json"))
 
 /** The fallow issue registry this package's fallow ships. */
-export const readRegistry = (): ReadonlyArray<RegistryEntry> =>
-  (JSON.parse(readFileSync(registryFile, "utf8")) as { readonly issue_types: ReadonlyArray<RegistryEntry> }).issue_types
+export const readRegistry = (): ReadonlyArray<RegistryEntry> => decodeRegistry(readFileSync(registryFile, "utf8")).issue_types
 
 const render = (entry: RegistryEntry): string =>
   [
@@ -51,11 +56,17 @@ export const generate = (registry: ReadonlyArray<RegistryEntry>): ReadonlyMap<st
   const byId = new Map(registry.map((entry) => [entry.id, entry]))
   const docs = new Map<string, string>()
   for (const rule of RULE_IDS) {
-    if (!rule.startsWith("fallow:")) continue
+    if (!rule.startsWith("fallow:")) {
+      continue
+    }
     const id = rule.slice("fallow:".length)
-    if (HAND_WRITTEN.has(id)) continue
+    if (HAND_WRITTEN.has(id)) {
+      continue
+    }
     const entry = byId.get(id)
-    if (entry === undefined) throw new Error(`fallow's issue registry has no ${id}`)
+    if (entry === undefined) {
+      throw new Error(`fallow's issue registry has no ${id}`)
+    }
     docs.set(`${id}.md`, render(entry))
   }
   return docs
@@ -64,5 +75,7 @@ export const generate = (registry: ReadonlyArray<RegistryEntry>): ReadonlyMap<st
 export const outputDir = docsDir
 
 if (import.meta.main) {
-  for (const [name, content] of generate(readRegistry())) writeFileSync(`${docsDir}${name}`, content)
+  for (const [name, content] of generate(readRegistry())) {
+    writeFileSync(`${docsDir}${name}`, content)
+  }
 }

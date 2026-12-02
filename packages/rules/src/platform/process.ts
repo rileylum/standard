@@ -25,6 +25,7 @@ const PackageJson = Schema.Struct({ name: Schema.String, bin: Schema.optionalKey
 const decodePackageJson = Schema.decodeUnknownEffect(PackageJson)
 
 const require = createRequire(import.meta.url)
+const isString = Schema.is(Schema.String)
 
 const resolveBin = Effect.fnUntraced(function*({ pkg, bin }: PackageBin) {
   const manifestPath = yield* Effect.try({
@@ -34,7 +35,7 @@ const resolveBin = Effect.fnUntraced(function*({ pkg, bin }: PackageBin) {
   const manifest = yield* decodePackageJson(require(manifestPath)).pipe(
     Effect.mapError((error) => new ProcessFailed({ command: bin, message: error.message }))
   )
-  const entry = typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.[bin]
+  const entry = isString(manifest.bin) ? manifest.bin : manifest.bin?.[bin]
   if (entry === undefined) {
     return yield* new ProcessFailed({ command: bin, message: `${pkg} has no bin named ${bin}` })
   }

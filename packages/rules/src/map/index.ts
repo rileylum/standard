@@ -15,13 +15,24 @@ const ModulePath = Schema.String.check(Schema.isPattern(/^(?!(?:.*\/)?\.\.?(?:\/
     description: "The module's folder (or entry file) relative to the project root, e.g. src/billing; no globs, no ./ or ../."
   })
 
-export const Module = Schema.Struct({
-  path: ModulePath,
-  mayUse: Schema.Array(ModuleName).annotate({ description: "The modules this module may import." })
-})
-export type Module = typeof Module.Type
+const EntryGlob = Schema.String.check(Schema.isPattern(/^(?!(?:.*\/)?\.\.?(?:\/|$))[A-Za-z0-9._@*?{},-]+(?:\/[A-Za-z0-9._@*?{},-]+)*$/u))
+  .annotate({
+    description: "A glob, relative to the project root and inside the module's folder, of files a tool loads by path, e.g. oxlint/plugins/*/index.js."
+  })
 
-export const StandardMap = Schema.Struct({
+const Module = Schema.Struct({
+  path: ModulePath,
+  mayUse: Schema.Array(ModuleName).annotate({ description: "The modules this module may import." }),
+  entries: Schema.optionalKey(
+    Schema.Array(EntryGlob).annotate({
+      description:
+        "Files a tool loads by path, so no import reaches them (plugins, scripts, a config): fallow treats them as entry points, and other modules may name them as they do the module's index.ts."
+    })
+  )
+})
+type Module = typeof Module.Type
+
+const StandardMap = Schema.Struct({
   $schema: Schema.optionalKey(Schema.String),
   modules: Schema.Record(ModuleName, Module)
 }).annotate({ title: "standard.json", description: "The context map: every module and what it may depend on." })
@@ -39,36 +50,53 @@ export const MAP_FILE = "standard.json"
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(StandardMap), { onExcessProperty: "error" })
 
 /** A module whose path is a source file (an entry point), not a folder. */
-export const isFileModule = (module: Module): boolean => /\.[cm]?[jt]sx?$/.test(module.path)
+const isFileModule = (module: Module): boolean => /\.[cm]?[jt]sx?$/.test(module.path)
 
 const sortedNames = (map: StandardMap): ReadonlyArray<string> => Object.keys(map.modules).sort()
 
 const inside = (child: string, parent: string): boolean => child.startsWith(`${parent}/`)
 
+const edgeProblems = (name: string, module: Module, declared: ReadonlySet<string>): ReadonlyArray<string> => {
+  const problems: Array<string> = []
+  const seen = new Set<string>()
+  for (const used of module.mayUse) {
+    if (used === name) {
+      problems.push(`${name} lists itself in mayUse`)
+    } else if (!declared.has(used)) {
+      problems.push(`${name}.mayUse names ${used}, which is not a declared module`)
+    }
+    if (seen.has(used)) {
+      problems.push(`${name}.mayUse lists ${used} twice`)
+    }
+    seen.add(used)
+  }
+  return problems
+}
+
+const placementProblems = (name: string, module: Module, other: string, otherModule: Module): ReadonlyArray<string> => [
+  ...(otherModule.path === module.path && name < other ? [`${name} and ${other} have the same path ${module.path}`] : []),
+  ...(inside(otherModule.path, module.path) ? [`${other} (${otherModule.path}) is inside ${name} (${module.path})`] : [])
+]
+
+const entryProblems = (name: string, module: Module): ReadonlyArray<string> =>
+  (module.entries ?? []).flatMap((entry) =>
+    !isFileModule(module) && inside(entry, module.path) ? [] : [`${name}.entries has ${entry}, which is not inside ${module.path}/`]
+  )
+
 const problemsOf = (map: StandardMap): ReadonlyArray<string> => {
   const names = sortedNames(map)
   const declared = new Set(names)
-  const problems: Array<string> = []
-  for (const name of names) {
+  return names.flatMap((name) => {
     const module = map.modules[name]
-    if (module === undefined) continue
-    const seen = new Set<string>()
-    for (const used of module.mayUse) {
-      if (used === name) problems.push(`${name} lists itself in mayUse`)
-      else if (!declared.has(used)) problems.push(`${name}.mayUse names ${used}, which is not a declared module`)
-      if (seen.has(used)) problems.push(`${name}.mayUse lists ${used} twice`)
-      seen.add(used)
+    if (module === undefined) {
+      return []
     }
-    for (const other of names) {
+    const placement = names.flatMap((other) => {
       const otherModule = map.modules[other]
-      if (other === name || otherModule === undefined) continue
-      if (otherModule.path === module.path && name < other) {
-        problems.push(`${name} and ${other} have the same path ${module.path}`)
-      }
-      if (inside(otherModule.path, module.path)) problems.push(`${other} (${otherModule.path}) is inside ${name} (${module.path})`)
-    }
-  }
-  return problems
+      return other === name || otherModule === undefined ? [] : placementProblems(name, module, other, otherModule)
+    })
+    return [...edgeProblems(name, module, declared), ...placement, ...entryProblems(name, module)]
+  })
 }
 
 /** Reads standard.json: its shape by Schema, then every mayUse names a declared module, no self-edges, no nesting. */
@@ -85,10 +113,14 @@ export const decode = (json: string): Effect.Effect<StandardMap, MapInvalid> =>
 export const missingModules = (map: StandardMap, files: ReadonlyArray<string>): ReadonlyArray<Finding> =>
   sortedNames(map).flatMap((name): ReadonlyArray<Finding> => {
     const module = map.modules[name]
-    if (module === undefined) return []
+    if (module === undefined) {
+      return []
+    }
     const file = isFileModule(module)
     const present = files.some((path) => file ? path === module.path : inside(path, module.path))
-    if (present) return []
+    if (present) {
+      return []
+    }
     const shown = file ? module.path : `${module.path}/`
     return [{
       engine: "standard",
@@ -101,10 +133,10 @@ export const missingModules = (map: StandardMap, files: ReadonlyArray<string>): 
   })
 
 /** The generated zone a module's tests live in, and the one its testing/ helpers live in. */
-export const TEST_SUFFIX = "~test"
-export const TESTING_SUFFIX = "~testing"
+const TEST_SUFFIX = "~test"
+const TESTING_SUFFIX = "~testing"
 
-export interface ZoneOwner {
+interface ZoneOwner {
   readonly module: string
   readonly part: "module" | "test" | "testing"
 }
@@ -117,20 +149,22 @@ export const zoneOwner = (zone: string): ZoneOwner =>
     ? { module: zone.slice(0, -TESTING_SUFFIX.length), part: "testing" }
     : { module: zone, part: "module" }
 
-export interface FallowZone {
+interface FallowZone {
   readonly name: string
   readonly patterns: ReadonlyArray<string>
   readonly publicFiles?: ReadonlyArray<string>
 }
 
-export interface FallowRule {
+interface FallowRule {
   readonly from: string
   readonly allow: ReadonlyArray<string>
 }
 
-export interface FallowConfig {
+interface FallowConfig {
   readonly extends: ReadonlyArray<string>
   readonly entry: ReadonlyArray<string>
+  /** Only `!` exceptions, for declared modules under a folder fallow skips by default. */
+  readonly ignorePatterns?: ReadonlyArray<string>
   readonly boundaries: {
     readonly zones: ReadonlyArray<FallowZone>
     readonly rules: ReadonlyArray<FallowRule>
@@ -139,22 +173,25 @@ export interface FallowConfig {
 }
 
 /** The package's fallow base config, as the generated config extends it. */
-export const BASE_CONFIG = "npm:@standard/rules/fallow/base.json"
+const BASE_CONFIG = "npm:@standard/rules/fallow/base.json"
 
 /** Where the shared test-support module lives: every module's tests may use it (P15). */
-export const TEST_SUPPORT_PATH = "test/support"
+const TEST_SUPPORT_PATH = "test/support"
 
 const testSupportModules = (map: StandardMap): ReadonlyArray<string> =>
   sortedNames(map).filter((name) => map.modules[name]?.path === TEST_SUPPORT_PATH)
 
-const moduleZones = (map: StandardMap, name: string, module: Module): {
-  readonly entry: string
+/** What one module adds to the generated config. */
+interface ModuleConfig {
+  readonly entry: ReadonlyArray<string>
   readonly zones: ReadonlyArray<FallowZone>
   readonly rules: ReadonlyArray<FallowRule>
-} => {
+}
+
+const moduleZones = (map: StandardMap, name: string, module: Module): ModuleConfig => {
   if (isFileModule(module)) {
     return {
-      entry: module.path,
+      entry: [module.path],
       zones: [{ name, patterns: [module.path] }],
       rules: [{ from: name, allow: [...module.mayUse] }]
     }
@@ -169,12 +206,14 @@ const moduleZones = (map: StandardMap, name: string, module: Module): {
   // Tests may also use the public entries of the modules this one may use, and the shared test-support module (P15).
   const support = testSupportModules(map).filter((other) => other !== name)
   return {
-    entry: `${module.path}/**/*.test.ts`,
+    // Tests are entries, and so are the files a tool loads by path, which nothing imports.
+    entry: [`${module.path}/**/*.test.ts`, ...(module.entries ?? [])],
     // Test zones come before the module's zone: fallow puts a file in the first zone that matches.
     zones: [
       { name: test, patterns: [`${module.path}/**/*.test.ts`] },
       { name: testing, patterns: [`${module.path}/testing/**`] },
-      { name, patterns: [`${module.path}/**`], publicFiles: [`${module.path}/index.ts`] }
+      // Files a tool loads by path are public too: other modules hand them to the tool (acl/oxlint passes the preset).
+      { name, patterns: [`${module.path}/**`], publicFiles: [`${module.path}/index.ts`, ...(module.entries ?? [])] }
     ],
     // Every zone gets a rule: a zone with none is allow-all in fallow.
     rules: [
@@ -186,11 +225,27 @@ const moduleZones = (map: StandardMap, name: string, module: Module): {
 }
 
 /**
+ * Folders fallow leaves out of analysis by default (its ignorePatterns defaults that are folders it can lift). A
+ * declared module under one would pass every check unseen, so the config brings it back with a `!` exception.
+ */
+const DEFAULT_IGNORED_FOLDERS: ReadonlySet<string> = new Set(["coverage", "dist", "build"])
+
+const liftedPatterns = (map: StandardMap): ReadonlyArray<string> =>
+  sortedNames(map).flatMap((name) => {
+    const module = map.modules[name]
+    if (module === undefined || !module.path.split("/").some((segment) => DEFAULT_IGNORED_FOLDERS.has(segment))) {
+      return []
+    }
+    return [isFileModule(module) ? `!${module.path}` : `!${module.path}/**`]
+  })
+
+/**
  * The fallow config for a map: one zone per module whose public file is its index.ts; per folder module, a test zone
  * (its own index.ts and testing/, the index.ts and testing/ of each module it may use, and the module at test/support)
  * and a testing/ zone (what the module may
- * use, plus their testing/); a rule for every zone; and requireAllFiles. Tests and file modules (such as src/main.ts)
- * are entry points.
+ * use, plus their testing/); a rule for every zone; and requireAllFiles. Tests, file modules (such as src/main.ts) and
+ * each module's entries are entry points. A module under a folder fallow skips by default (coverage/, dist/, build/)
+ * is brought back into the analysis.
  * Modules come in name order, so the output depends only on the map's content.
  */
 export const toFallowConfig = (map: StandardMap): FallowConfig => {
@@ -198,15 +253,17 @@ export const toFallowConfig = (map: StandardMap): FallowConfig => {
     const module = map.modules[name]
     return module === undefined ? [] : [moduleZones(map, name, module)]
   })
-  return {
+  const config: FallowConfig = {
     extends: [BASE_CONFIG],
-    entry: parts.map((part) => part.entry),
+    entry: parts.flatMap((part) => part.entry),
     boundaries: {
       zones: parts.flatMap((part) => part.zones),
       rules: parts.flatMap((part) => part.rules),
       coverage: { requireAllFiles: true }
     }
   }
+  const lifted = liftedPatterns(map)
+  return lifted.length === 0 ? config : { ...config, ignorePatterns: lifted }
 }
 
 /** The same zones with every allow list empty: each cross-zone import is then reported, so it shows a real edge. */
