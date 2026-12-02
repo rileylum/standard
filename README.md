@@ -42,7 +42,15 @@ The package isn't on a registry. Install a release tag as a git dependency, pinn
 
 - The `#v0.1.0` tag is the pin. `check` itself reports a git dependency with no tag or commit
   (`standard:unpinned-dependency`).
-- pnpm builds the package on install (its `prepare` script compiles `dist/`).
+- pnpm builds the package on install (its `prepare` script compiles `dist/`). pnpm 10 runs a git dependency's
+  build scripts only when you allow them, so add the package to `onlyBuiltDependencies` in your
+  `pnpm-workspace.yaml` (create the file if you don't have one) before `pnpm install`. Without it, the install stops
+  with `ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`.
+
+  ```yaml
+  onlyBuiltDependencies:
+    - "@standard/rules"
+  ```
 - The engines (oxlint, fallow, @effect/tsgo, oxlint-tsgolint) come with the package, at the exact versions its
   fixtures were tested with. You don't install or pick them.
 - TypeScript is the exception. effect-tsgo finds it in your project, so you declare `typescript` at exactly the version

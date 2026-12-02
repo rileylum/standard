@@ -28,5 +28,10 @@ would erase counts for files it didn't look at.
 
 ## Errors
 
-Outside a git work tree there is no merge-base, so `--affected` fails with `NotAGitRepo` (exit 2). Run
-plain `check` there instead.
+`check` needs a git repository in every mode: it lists the project's files through git. Outside a git work tree
+`--affected` fails with `NotAGitRepo` (exit 2), and plain `check` fails too (exit 2, `git ls-files` failed). Run
+`git init` and commit, or run `check` from inside the repository.
+
+`--affected` also needs the base branch's history: `git merge-base HEAD <base>` must find a common commit. In a
+shallow CI checkout, fetch the base branch with enough history (or `fetch-depth: 0`), or pass `--base <ref>` naming
+a ref the checkout has.
