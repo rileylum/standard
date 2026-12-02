@@ -1,6 +1,8 @@
 import { resolve } from "node:path"
 import { Console, Effect, Match, Option, Ref, Schema } from "effect"
 import { Command, Flag } from "effect/cli"
+import { BASELINE_FILE } from "../baseline/index.ts"
+import type { Baseline } from "../baseline/index.ts"
 import { exitCode, render } from "../findings/index.ts"
 import type { Files, Git, Process } from "../platform/index.ts"
 import { pipeline } from "./pipeline.ts"
@@ -55,6 +57,26 @@ export const describeFailure = (failure: Failure): string =>
       UsageError: (error) => error.message
     })
   )
+
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`
+
+/** What --save-baseline wrote, for stderr (stdout holds only the findings): one line per rule it now allows. */
+export const describeSave = (saved: Baseline, rule: Option.Option<string>): string => {
+  const allows = (id: string): string => {
+    const byFile = Object.values(saved.counts[id] ?? {})
+    return `${id}: ${plural(byFile.reduce((sum, count) => sum + count, 0), "finding")} in ${plural(byFile.length, "file")}`
+  }
+  if (Option.isSome(rule)) {
+    const kept = "the other rules' counts are unchanged"
+    return saved.counts[rule.value] === undefined
+      ? `Saved ${BASELINE_FILE}: ${rule.value} has no findings in this run, so it allows none; ${kept}.`
+      : `Saved ${BASELINE_FILE}: it allows ${allows(rule.value)}; ${kept}.`
+  }
+  const rules = Object.keys(saved.counts).sort()
+  return rules.length === 0
+    ? `Saved ${BASELINE_FILE}: this run has no findings that can be baselined, so it allows none.`
+    : [`Saved ${BASELINE_FILE}. It allows:`, ...rules.map((id) => `  ${allows(id)}`)].join("\n")
+}
 
 const flags = {
   root: Flag.String("root").pipe(
@@ -114,8 +136,14 @@ const toOptions = (parsed: Parsed, ci: boolean): Effect.Effect<Options, UsageErr
 const checkOnce = (parsed: Parsed, deps: RunDeps): Effect.Effect<ExitCode, never, Process | Files | Git> =>
   toOptions(parsed, deps.ci).pipe(
     Effect.flatMap((options) => pipeline(options, deps)),
-    Effect.flatMap(({ findings }) =>
-      Console.log(render(findings, parsed.format).trimEnd()).pipe(Effect.as<ExitCode>(exitCode(findings)))
+    Effect.flatMap(({ findings, saved }) =>
+      Console.log(render(findings, parsed.format).trimEnd()).pipe(
+        Effect.andThen(Option.match(saved, {
+          onNone: () => Effect.void,
+          onSome: (baseline) => Console.error(describeSave(baseline, parsed.rule))
+        })),
+        Effect.as<ExitCode>(exitCode(findings))
+      )
     ),
     Effect.catch((error: Failure) => Console.error(describeFailure(error)).pipe(Effect.as<ExitCode>(2)))
   )

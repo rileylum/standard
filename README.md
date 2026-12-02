@@ -135,8 +135,8 @@ pnpm exec check --affected         # lint and analyse only what this branch chan
 | `--format human\|json` | one block per finding, or `{ "findings": [...] }` (default `human`) |
 | `--affected` | oxlint gets only the files changed since the merge-base with `--base`, plus untracked files, and fallow gets `--changed-since` (the whole project when `standard.json` changed). tsc, effect-tsgo, unused edges, pins and suppressions always cover the whole project. |
 | `--base <ref>` | the branch `--affected` and the growth check measure from (default `main`) |
-| `--save-baseline` | write `.standard/baseline.json` from this run's baselinable findings. Refused with `--affected`. |
-| `--rule <id>` | with `--save-baseline`: replace only this rule's counts |
+| `--save-baseline` | write `.standard/baseline.json` from this run's baselinable findings, and say on stderr what it allows. Refused with `--affected`. Nothing is written when the run stops (exit 2). |
+| `--rule <id>` | with `--save-baseline`: replace only this rule's counts. Refused (exit 2) for an id no rule has, or a rule that can't be baselined. |
 | `--fail-on-baseline-growth`, `--no-fail-on-baseline-growth` | compare the baseline with the base ref's. On by default when `CI` is set. |
 
 Exit codes: `0` when no error is left after the baseline (warnings alone pass), `1` when at least one is, and `2` when

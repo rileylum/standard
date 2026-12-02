@@ -304,6 +304,30 @@ describe("check stops with exit 2 and says how to fix it", () => {
       expect(run.stderr).toContain("--no-fail-on-baseline-growth")
       expect(run.code).toBe(2)
     }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("CI --save-baseline in a shallow clone → exit 2, and no baseline is written", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("violations/oxlint-eslint-no-console")
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      const fs = yield* FileSystem.FileSystem
+      const shallow = `${yield* fs.makeTempDirectoryScoped()}/shallow`
+      yield* git(root, ["clone", "--quiet", "--depth", "1", "--branch", "feature", `file://${root}`, shallow])
+      yield* fs.symlink(`${root}/node_modules`, `${shallow}/node_modules`)
+
+      const run = yield* check(shallow, ["--save-baseline"], { ci: true })
+      expect(run.stderr).toContain("merge-base of HEAD and main")
+      expect(run.code).toBe(2)
+      expect(yield* fs.exists(`${shallow}/.standard/baseline.json`)).toBe(false)
+    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("--save-baseline --rule with an id no rule has → exit 2, and no baseline is written", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("violations/oxlint-eslint-no-console")
+      const run = yield* check(root, ["--save-baseline", "--rule", "oxlint:nosuch/rule"])
+      expect(run.stderr).toContain("no rule has that id")
+      expect(run.code).toBe(2)
+      expect(yield* FileSystem.FileSystem.use((fs) => fs.exists(`${root}/.standard/baseline.json`))).toBe(false)
+    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
 })
 
 describe("baselines", () => {
@@ -330,6 +354,7 @@ export const settle = (amount: number): Effect.Effect<number, Error> =>
       const saved = yield* check(root, ["--save-baseline", "--format", "json"])
       expect(findingsOf(saved)).toEqual([])
       expect(saved.code).toBe(0)
+      expect(saved.stderr).toContain("effect:globalErrorInEffectFailure: 2 findings in 1 file")
       expect(yield* read(`${root}/.standard/baseline.json`)).toBe(yield* read(`${fixturesDir}/baseline/.standard/baseline.json`))
     }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
 

@@ -1,6 +1,8 @@
 import { createRequire } from "node:module"
+import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 import type { Engine, EngineFailed, Finding } from "../../findings/index.ts"
+import { FileError, Files } from "../../platform/index.ts"
 import type { Process, ProcessResult } from "../../platform/index.ts"
 import { failure, relativeTo, wholeProject } from "../engine/index.ts"
 import type { ToolCommand } from "../engine/index.ts"
@@ -68,3 +70,42 @@ export const make: Effect.Effect<Engine, never, Process> = wholeProject(ENGINE, 
  */
 export const ruleSchemaFile = (): string =>
   `${createRequire(import.meta.url).resolve("@effect/tsgo/package.json").replace(/package\.json$/, "")}schema.json`
+
+/** This package's tsconfig/base.json, which every consumer extends; it sets the Effect plugin's severities. */
+const baseTsconfigFile = (): string => fileURLToPath(new URL("../../../tsconfig/base.json", import.meta.url))
+
+const RuleDefaults = Schema.Struct({
+  definitions: Schema.Struct({
+    effectLanguageServicePluginDiagnosticSeverityDefinition: Schema.Struct({
+      properties: Schema.Record(Schema.String, Schema.Struct({ default: Schema.String }))
+    })
+  })
+})
+const BaseTsconfig = Schema.Struct({
+  compilerOptions: Schema.Struct({
+    plugins: Schema.Array(Schema.Struct({ name: Schema.String, diagnosticSeverity: Schema.Record(Schema.String, Schema.String) }))
+  })
+})
+const decodeDefaults = Schema.decodeUnknownEffect(Schema.fromJsonString(RuleDefaults))
+const decodeBase = Schema.decodeUnknownEffect(Schema.fromJsonString(BaseTsconfig))
+
+/**
+ * Every Effect rule's severity under tsconfig/base.json, keyed effect:<rule>: @effect/tsgo's defaults from its
+ * schema.json, with the base's diagnosticSeverity overrides. standard:tsconfig-drift keeps a consumer's plugin entry
+ * equal to the base's, so these are the severities check reports.
+ */
+export const severities: Effect.Effect<ReadonlyMap<string, string>, FileError, Files> = Effect.gen(function*() {
+  const files = yield* Files
+  const unreadable = (file: string) => (error: { readonly message: string }) => new FileError({ path: file, message: error.message })
+  const defaults = yield* decodeDefaults(yield* files.read(ruleSchemaFile())).pipe(Effect.mapError(unreadable(ruleSchemaFile())))
+  const base = yield* decodeBase(yield* files.read(baseTsconfigFile())).pipe(Effect.mapError(unreadable(baseTsconfigFile())))
+  const plugin = base.compilerOptions.plugins.find((entry) => entry.name === "@effect/language-service")
+  const merged = {
+    ...Object.fromEntries(
+      Object.entries(defaults.definitions.effectLanguageServicePluginDiagnosticSeverityDefinition.properties)
+        .map(([rule, { default: severity }]) => [rule, severity])
+    ),
+    ...plugin?.diagnosticSeverity
+  }
+  return new Map(Object.entries(merged).map(([rule, severity]) => [`${ENGINE}:${rule}`, severity]))
+})

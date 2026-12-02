@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Config, Console, Effect, Layer, Option, Runtime, Schema } from "effect"
 import manifest from "../package.json" with { type: "json" }
-import { make as effectTsgo } from "./acl/effect-tsgo/index.ts"
+import { make as effectTsgo, severities as effectSeverities } from "./acl/effect-tsgo/index.ts"
 import { make as fallow } from "./acl/fallow/index.ts"
 import { make as oxlint } from "./acl/oxlint/index.ts"
 import { make as tsgo } from "./acl/tsgo/index.ts"
@@ -37,6 +37,7 @@ const run = Effect.gen(function*() {
     displayDir: "node_modules/@standard/rules/docs",
     version: manifest.version,
     typescript: manifest.dependencies.typescript,
+    effectSeverities,
     ci: yield* ci
   })
 })

@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url"
 import { Effect, Schema } from "effect"
 import { generate, outputDir, readRegistry } from "../../fallow/index.ts"
-import { ruleSchemaFile } from "../../src/acl/effect-tsgo/index.ts"
+import { severities } from "../../src/acl/effect-tsgo/index.ts"
 import { RULE_IDS } from "../../src/acl/fallow/index.ts"
 import { decodePrintConfig, enabledRules, inheritedDocs } from "../../src/acl/oxlint/index.ts"
 import { load } from "../../src/catalog/index.ts"
@@ -18,42 +18,13 @@ const packageDir = fileURLToPath(new URL("../../", import.meta.url))
 const docsDir = `${packageDir}docs`
 const oxlintDocs = `${docsDir}/rules/oxlint`
 
-const SeverityMap = Schema.Record(Schema.String, Schema.String)
-const RuleDefaults = Schema.Struct({
-  definitions: Schema.Struct({
-    effectLanguageServicePluginDiagnosticSeverityDefinition: Schema.Struct({
-      properties: Schema.Record(Schema.String, Schema.Struct({ default: Schema.String }))
-    })
-  })
-})
-const BaseTsconfig = Schema.Struct({
-  compilerOptions: Schema.Struct({
-    plugins: Schema.Array(Schema.Struct({ name: Schema.String, diagnosticSeverity: SeverityMap }))
-  })
-})
-
 /**
  * Every effect:<rule> that tsconfig/base.json reports (at error or warning), from @effect/tsgo's defaults in its
  * schema.json and the base tsconfig's overrides.
  */
-export const effectRuleIds = Effect.gen(function*() {
-  const files = yield* Files
-  const defaults = Schema.decodeUnknownSync(Schema.fromJsonString(RuleDefaults))(yield* files.read(ruleSchemaFile()))
-  const base = Schema.decodeUnknownSync(Schema.fromJsonString(BaseTsconfig))(
-    yield* files.read(`${packageDir}tsconfig/base.json`)
-  )
-  const plugin = base.compilerOptions.plugins.find((entry) => entry.name === "@effect/language-service")
-  const severities = {
-    ...Object.fromEntries(
-      Object.entries(defaults.definitions.effectLanguageServicePluginDiagnosticSeverityDefinition.properties)
-        .map(([rule, { default: severity }]) => [rule, severity])
-    ),
-    ...plugin?.diagnosticSeverity
-  }
-  return Object.entries(severities)
-    .filter(([, severity]) => severity === "error" || severity === "warning")
-    .map(([rule]) => `effect:${rule}`)
-})
+export const effectRuleIds = severities.pipe(
+  Effect.map((all) => [...all].filter(([, severity]) => severity === "error" || severity === "warning").map(([rule]) => rule))
+)
 
 /** Every oxlint:<plugin>/<rule> the preset enables, from `oxlint --print-config` output. */
 export const oxlintRuleIds = (printConfig: string) =>

@@ -3,6 +3,7 @@ import { changedFiles } from "../affected/index.ts"
 import type { NotAGitRepo } from "../affected/index.ts"
 import {
   apply,
+  baselinable,
   read as readBaseline,
   readAt,
   save,
@@ -11,7 +12,8 @@ import {
   growth as growthAgainst,
   isNewSince
 } from "../baseline/index.ts"
-import type { Baseline, BaselineInvalid, SaveRefused } from "../baseline/index.ts"
+import { SaveRefused } from "../baseline/index.ts"
+import type { Baseline, BaselineInvalid } from "../baseline/index.ts"
 import { load } from "../catalog/index.ts"
 import type { Catalog, CatalogInvalid, MissingCatalogEntry } from "../catalog/index.ts"
 import { check as checkEdges } from "../edges/index.ts"
@@ -50,6 +52,8 @@ export interface Deps {
   readonly version: string
   /** The TypeScript version this package pins, which the consumer must declare exactly. */
   readonly typescript: string
+  /** Each effect:<rule>'s severity under tsconfig/base.json; Effect rules at error can't be baselined. Read only for --rule. */
+  readonly effectSeverities: Effect.Effect<ReadonlyMap<string, string>, FileError, Files>
 }
 
 interface Outcome {
@@ -122,7 +126,10 @@ const collect = (options: Options, deps: Deps) =>
     return { findings: stages.flat(), baseRef: Option.map(scope, (affected) => affected.baseRef) }
   })
 
-/** The baseline the run applies: the saved one under --save-baseline, else the file in the tree. */
+/**
+ * The baseline the run applies: the one --save-baseline would write, else the file in the tree. Nothing is written
+ * here: the pipeline writes the saved baseline only once every later stage has run.
+ */
 const currentBaseline = (options: Options, findings: ReadonlyArray<Finding>) =>
   Effect.gen(function*() {
     const previous = yield* readBaseline(options.root)
@@ -134,8 +141,29 @@ const currentBaseline = (options: Options, findings: ReadonlyArray<Finding>) =>
       scoped: options.affected,
       ...Option.match(options.rule, { onNone: () => ({}), onSome: (rule) => ({ rule }) })
     })
-    yield* writeBaseline(options.root, saved)
     return { baseline: saved, saved: Option.some(saved) }
+  })
+
+/**
+ * --save-baseline --rule <id> is refused when the catalog has no such rule (a typo would quietly save nothing) or when
+ * the rule can't be baselined: ts:*, standard:* and Effect rules at error severity.
+ */
+const refuseRule = (rule: string, catalog: Catalog, deps: Deps) =>
+  Effect.gen(function*() {
+    if (!catalog.entries.has(rule)) {
+      return yield* new SaveRefused({
+        message: `--rule ${rule}: no rule has that id. Give the id as a finding prints it (e.g. oxlint:eslint/max-lines); ` +
+          "each rule's doc and CHANGELOG.md list the ids."
+      })
+    }
+    const engine = rule.slice(0, rule.indexOf(":"))
+    const severity = engine === "effect" && (yield* deps.effectSeverities).get(rule) === "error" ? "error" : "warning"
+    if (!baselinable({ engine, severity })) {
+      return yield* new SaveRefused({
+        message: `--rule ${rule}: this rule can't be baselined. TypeScript errors, Effect errors and the standard's own ` +
+          "rules (standard:*) have to be fixed; its doc says how."
+      })
+    }
   })
 
 interface GrowthInput {
@@ -160,7 +188,8 @@ const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
 
 /**
  * check, in §5's order: map, affected, the engines with edges, pins and suppressions, then the catalog, the baseline
- * (saved first under --save-baseline) and the growth check. Any stage that can't run fails the whole run.
+ * and the growth check. Under --save-baseline the new baseline is applied and checked for growth, and written only
+ * when every stage has run. Any stage that can't run fails the whole run, and writes no baseline.
  */
 export const pipeline = (
   options: Options,
@@ -171,13 +200,20 @@ export const pipeline = (
     if (options.saveBaseline && options.affected) {
       yield* save([], { scoped: true })
     }
-    const { baseRef, findings } = yield* collect(options, deps)
     const catalog = yield* load(deps.docsDir, { displayDir: deps.displayDir })
+    if (options.saveBaseline && Option.isSome(options.rule)) {
+      yield* refuseRule(options.rule.value, catalog, deps)
+    }
+    const { baseRef, findings } = yield* collect(options, deps)
     const enriched = yield* catalog.enrich(findings)
     const { baseline, saved } = yield* currentBaseline(options, enriched)
     const left = apply(enriched, baseline)
     const growth = options.failOnBaselineGrowth
       ? yield* catalog.enrich(yield* growthOf(options, deps, { catalog, baseline, knownBaseRef: baseRef }))
       : []
+    // Written last: a run that stops (no merge-base for the growth check, say) leaves the baseline as it was.
+    if (Option.isSome(saved)) {
+      yield* writeBaseline(options.root, saved.value)
+    }
     return { findings: sorted([...left, ...growth]), saved }
   })
