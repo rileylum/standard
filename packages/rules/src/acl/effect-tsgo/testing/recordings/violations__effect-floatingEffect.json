@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/effect-floatingEffect",
+  "code": 1,
+  "stdout": "{\n  \"diagnostics\": [\n    {\n      \"file\": \"/fixture/src/billing/a.ts\",\n      \"start\": 32,\n      \"length\": 17,\n      \"line\": 2,\n      \"column\": 1,\n      \"endLine\": 2,\n      \"endColumn\": 18,\n      \"severity\": \"error\",\n      \"code\": 377001,\n      \"name\": \"floatingEffect\",\n      \"message\": \"This Effect value is neither yielded nor used in an assignment.\"\n    }\n  ],\n  \"summary\": {\n    \"filesChecked\": 3,\n    \"filesWithoutPlugin\": 0,\n    \"totalFiles\": 3,\n    \"errors\": 1,\n    \"warnings\": 0,\n    \"messages\": 0\n  }\n}\n",
+  "stderr": ""
+}

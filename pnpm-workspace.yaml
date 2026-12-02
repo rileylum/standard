@@ -1,0 +1,8 @@
+packages:
+  - packages/*
+
+onlyBuiltDependencies:
+  - "@effect/tsgo"
+  - fallow
+  - oxlint
+  - oxlint-tsgolint

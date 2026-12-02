@@ -1,0 +1,5 @@
+node_modules/
+dist/
+*.tsbuildinfo
+# check's generated fallow config; .standard/baseline.json is committed
+.standard/fallow.json

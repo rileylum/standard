@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/ts-type-error",
+  "code": 1,
+  "stdout": "src/billing/a.ts(2,14): error TS2322: Type 'string' is not assignable to type 'number'.\n",
+  "stderr": ""
+}

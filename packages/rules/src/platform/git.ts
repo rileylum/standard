@@ -1,0 +1,57 @@
+import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Process } from "./process.ts"
+
+export class GitFailed extends Schema.TaggedError<GitFailed>()("GitFailed", {
+  args: Schema.Array(Schema.String),
+  message: Schema.String
+}) {}
+
+/** Read-only git queries. Every path in and out is relative to root. */
+export class Git extends Context.Service<Git, {
+  readonly mergeBase: (root: string, ref: string) => Effect.Effect<string, GitFailed>
+  /** Files that differ between `from` and the working tree; deletions are left out, a rename gives its new path. */
+  readonly changedFiles: (root: string, from: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
+  /** Untracked files that git does not ignore. */
+  readonly untracked: (root: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
+  readonly tracked: (root: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
+  /** The file's content at ref, or none when the file does not exist there. */
+  readonly show: (root: string, ref: string, path: string) => Effect.Effect<Option.Option<string>, GitFailed>
+}>()("@standard/rules/platform/Git") {
+  static readonly layer = Layer.effect(
+    Git,
+    Effect.gen(function*() {
+      const process = yield* Process
+      const exec = (root: string, args: ReadonlyArray<string>) =>
+        process.run("git", args, root).pipe(
+          Effect.mapError((error) => new GitFailed({ args, message: error.message }))
+        )
+      const git = (root: string, args: ReadonlyArray<string>) =>
+        exec(root, args).pipe(
+          Effect.flatMap((result) =>
+            result.code === 0
+              ? Effect.succeed(result.stdout)
+              : Effect.fail(new GitFailed({ args, message: result.stderr.trim() }))
+          )
+        )
+      const paths = (root: string, args: ReadonlyArray<string>) =>
+        git(root, args).pipe(Effect.map((out) => out.split("\0").filter((path) => path.length > 0)))
+
+      return Git.of({
+        mergeBase: (root, ref) => git(root, ["merge-base", "HEAD", ref]).pipe(Effect.map((out) => out.trim())),
+        changedFiles: (root, from) =>
+          paths(root, ["diff", "--name-only", "-z", "--relative", "--find-renames", "--diff-filter=d", from]),
+        untracked: (root) => paths(root, ["ls-files", "-z", "--others", "--exclude-standard"]),
+        tracked: (root) => paths(root, ["ls-files", "-z"]),
+        show: (root, ref, path) =>
+          git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).pipe(
+            Effect.andThen(exec(root, ["cat-file", "-e", `${ref}:./${path}`])),
+            Effect.flatMap((probe) =>
+              probe.code === 0
+                ? git(root, ["show", `${ref}:./${path}`]).pipe(Effect.map(Option.some))
+                : Effect.succeed(Option.none<string>())
+            )
+          )
+      })
+    })
+  )
+}

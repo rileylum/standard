@@ -1,0 +1,75 @@
+import { describe, expect, it } from "@effect/vitest"
+import { Effect, FileSystem, Option } from "effect"
+import { copyFixture, realLayer } from "../../test/support/index.ts"
+import { Files, Git, Process } from "./index.ts"
+
+describe("Process", () => {
+  it.effect("reports stdout, stderr and a non-zero exit code as a result", () =>
+    Effect.gen(function*() {
+      const process = yield* Process
+      const result = yield* process.run(
+        "node",
+        ["-e", "process.stdout.write('out'); process.stderr.write('err'); process.exit(3)"],
+        "/"
+      )
+      expect(result).toEqual({ stdout: "out", stderr: "err", code: 3 })
+    }).pipe(Effect.provide(realLayer)))
+
+  it.effect("runs a dependency's bin with the current node", () =>
+    Effect.gen(function*() {
+      const process = yield* Process
+      const result = yield* process.runBin({ pkg: "typescript", bin: "tsc" }, ["--version"], "/")
+      expect(result.code).toBe(0)
+      expect(result.stdout.trim()).toBe("Version 7.0.2")
+    }).pipe(Effect.provide(realLayer)))
+
+  it.effect("fails with ProcessFailed for a command that can't start or a bin that doesn't exist", () =>
+    Effect.gen(function*() {
+      const process = yield* Process
+      expect((yield* Effect.flip(process.run("no-such-command-xyz", [], "/")))._tag).toBe("ProcessFailed")
+      expect((yield* Effect.flip(process.runBin({ pkg: "typescript", bin: "nope" }, [], "/")))._tag).toBe(
+        "ProcessFailed"
+      )
+    }).pipe(Effect.provide(realLayer)))
+})
+
+describe("Files", () => {
+  it.effect("writes with parent folders, reads, checks and lists recursively", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const files = yield* Files
+      const dir = yield* fs.makeTempDirectoryScoped()
+      yield* files.write(`${dir}/b/c.txt`, "c")
+      yield* files.write(`${dir}/a.txt`, "a")
+      expect(yield* files.read(`${dir}/b/c.txt`)).toBe("c")
+      expect(yield* files.exists(`${dir}/b`)).toBe(true)
+      expect(yield* files.exists(`${dir}/nope`)).toBe(false)
+      expect(yield* files.list(dir)).toEqual(["a.txt", "b/c.txt"])
+      expect((yield* Effect.flip(files.read(`${dir}/nope`)))._tag).toBe("FileError")
+    }).pipe(Effect.provide(realLayer)))
+})
+
+describe("Git", () => {
+  it.effect("answers merge-base, changed, untracked, tracked and show on a fixture repo", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const git = yield* Git
+      const files = yield* Files
+      const process = yield* Process
+      const main = (yield* process.run("git", ["rev-parse", "HEAD"], root)).stdout.trim()
+
+      yield* process.run("git", ["switch", "--quiet", "-c", "work"], root)
+      yield* process.run("git", ["mv", "src/billing/index.ts", "src/billing/moved.ts"], root)
+      yield* process.run("git", ["rm", "--quiet", "tsconfig.json"], root)
+      yield* files.write(`${root}/standard.json`, "{}\n")
+      yield* files.write(`${root}/src/new.ts`, "export {}\n")
+
+      expect(yield* git.mergeBase(root, "main")).toBe(main)
+      expect([...(yield* git.changedFiles(root, main))].sort()).toEqual(["src/billing/moved.ts", "standard.json"])
+      expect(yield* git.untracked(root)).toEqual(["src/new.ts"])
+      expect(yield* git.tracked(root)).toContain("src/platform/index.ts")
+      expect(Option.getOrUndefined(yield* git.show(root, "main", "standard.json"))).toContain("billing")
+      expect(yield* git.show(root, "main", "nope.json")).toEqual(Option.none())
+      expect((yield* Effect.flip(git.show(root, "no-such-ref", "standard.json")))._tag).toBe("GitFailed")
+    }).pipe(Effect.provide(realLayer)))
+})

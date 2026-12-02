@@ -1,0 +1,14 @@
+{
+  "name": "standard",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.32.1",
+  "scripts": {
+    "test": "vitest run --project unit",
+    "test:real": "vitest run --project real",
+    "check": "node packages/rules/dist/main.js --root packages/rules"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}
