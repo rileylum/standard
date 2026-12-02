@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-eslint-no-restricted-imports",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"'node:child_process' import is restricted from being used.\",\"code\": \"eslint(no-restricted-imports)\",\"severity\": \"error\",\"url\": \"https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-restricted-imports.html\",\"help\": \"node:child_process spawns processes, which only platform/ may do; use its process service.\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 88,\"length\": 45,\"line\": 3,\"column\": 1}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.215829082\n            }\n            ",
+  "stderr": ""
+}

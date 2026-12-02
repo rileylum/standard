@@ -1,0 +1,6 @@
+{
+  "fixture": "clean",
+  "code": 0,
+  "stdout": "{ \"diagnostics\": [],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.189888768\n            }\n            ",
+  "stderr": ""
+}

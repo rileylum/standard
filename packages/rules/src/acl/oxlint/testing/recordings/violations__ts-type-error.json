@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/ts-type-error",
+  "code": 0,
+  "stdout": "{ \"diagnostics\": [],\n              \"number_of_files\": 3,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.188798856\n            }\n            ",
+  "stderr": ""
+}

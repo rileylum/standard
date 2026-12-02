@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-eslint-complexity",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"function has a complexity of 14. Maximum allowed is 12.\",\"code\": \"eslint(complexity)\",\"severity\": \"error\",\"url\": \"https://oxc.rs/docs/guide/usage/linter/rules/eslint/complexity.html\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 411,\"length\": 599,\"line\": 11,\"column\": 24}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.183768212\n            }\n            ",
+  "stderr": ""
+}

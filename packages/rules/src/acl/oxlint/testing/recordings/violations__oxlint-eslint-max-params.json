@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-eslint-max-params",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"Arrow function has too many parameters (5). Maximum allowed is 4.\",\"code\": \"eslint(max-params)\",\"severity\": \"error\",\"url\": \"https://oxc.rs/docs/guide/usage/linter/rules/eslint/max-params.html\",\"help\": \"This rule enforces a maximum number of parameters allowed in function definitions.\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 403,\"length\": 81,\"line\": 11,\"column\": 30}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.182094768\n            }\n            ",
+  "stderr": ""
+}

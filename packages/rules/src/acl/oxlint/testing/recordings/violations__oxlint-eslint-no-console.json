@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-eslint-no-console",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"Unexpected console statement.\",\"code\": \"eslint(no-console)\",\"severity\": \"error\",\"url\": \"https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-console.html\",\"help\": \"Delete this console statement.\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 447,\"length\": 11,\"line\": 12,\"column\": 3}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.196470784\n            }\n            ",
+  "stderr": ""
+}

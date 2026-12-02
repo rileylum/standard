@@ -1,0 +1,39 @@
+/**
+ * Writes docs/rules/oxlint/inherited/<plugin>/<rule>.md for every rule the preset enables that the package doesn't
+ * add or configure (design P14), from the recorded `oxlint --print-config` in src/acl/oxlint/testing/recordings.
+ * Refresh that recording with `RECORD=1 pnpm test:real`, then run `node oxlint/gen-inherited.ts` from packages/rules.
+ * A rule counts as added or configured when docs/rules/oxlint/ holds a hand-written doc with its id.
+ */
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join, relative } from "node:path"
+import { fileURLToPath } from "node:url"
+import { Effect } from "effect"
+import { decodePrintConfig, enabledRules, inheritedDocs } from "../src/acl/oxlint/index.ts"
+import { printConfigRecording } from "../src/acl/oxlint/testing/index.ts"
+
+const docsDir = fileURLToPath(new URL("../docs/rules/oxlint/", import.meta.url))
+const inheritedDir = join(docsDir, "inherited")
+
+const markdown = (dir: string): ReadonlyArray<string> =>
+  readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((path) => path.endsWith(".md")).map((path) => join(dir, path))
+
+const handWritten = new Set(
+  markdown(docsDir)
+    .filter((file) => relative(docsDir, file).split("/")[0] !== "inherited")
+    .map((file) => /^id:\s*(\S+)\s*$/mu.exec(readFileSync(file, "utf8"))?.[1])
+    .filter((id) => id !== undefined)
+)
+
+const docs = await Effect.runPromise(
+  decodePrintConfig(printConfigRecording.stdout).pipe(
+    Effect.flatMap((config) => inheritedDocs(enabledRules(config), handWritten))
+  )
+)
+
+rmSync(inheritedDir, { recursive: true, force: true })
+for (const doc of docs) {
+  const file = join(docsDir, doc.path)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, doc.content)
+}
+process.stdout.write(`wrote ${docs.length} inherited rule docs; ${handWritten.size} hand-written\n`)

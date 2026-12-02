@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-anti-slop-effect-no-manual-tagged-construction",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"Use the existing Schema tagged `.make`, tagged class/error constructor, or Data.taggedEnum variant constructor instead of writing a literal `_tag` object.\",\"code\": \"anti-slop-effect(no-manual-tagged-construction)\",\"severity\": \"error\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 379,\"length\": 15,\"line\": 11,\"column\": 26}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.183850823\n            }\n            ",
+  "stderr": ""
+}

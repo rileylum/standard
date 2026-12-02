@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-anti-slop-effect-no-service-constructor-imports",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"Do not import Effect service constructor \\\"makeLedger\\\" into runtime code. Import the owning Layer, yield the contextual service, and allow its requirements to propagate to the composition root.\",\"code\": \"anti-slop-effect(no-service-constructor-imports)\",\"severity\": \"error\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 97,\"length\": 10,\"line\": 3,\"column\": 10}}]}],\n              \"number_of_files\": 3,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.193263117\n            }\n            ",
+  "stderr": ""
+}

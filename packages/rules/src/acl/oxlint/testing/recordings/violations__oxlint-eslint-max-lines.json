@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-eslint-max-lines",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"File has too many lines (408).\",\"code\": \"eslint(max-lines)\",\"severity\": \"error\",\"url\": \"https://oxc.rs/docs/guide/usage/linter/rules/eslint/max-lines.html\",\"help\": \"Maximum allowed is 400.\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 9038,\"length\": 0,\"line\": 412,\"column\": 2}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.187702263\n            }\n            ",
+  "stderr": ""
+}

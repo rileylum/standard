@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-anti-slop-require-safety-comment-for-type-assertion",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"This type assertion has no `SAFETY:` justification. State the checked invariant immediately before the assertion or its containing statement.\",\"code\": \"anti-slop(require-safety-comment-for-type-assertion)\",\"severity\": \"error\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 377,\"length\": 27,\"line\": 11,\"column\": 27}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.212494424\n            }\n            ",
+  "stderr": ""
+}

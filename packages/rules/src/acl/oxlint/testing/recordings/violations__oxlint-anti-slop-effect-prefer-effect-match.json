@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-anti-slop-effect-prefer-effect-match",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"Use Match from Effect instead of a chained literal ternary.\",\"code\": \"anti-slop-effect(prefer-effect-match)\",\"severity\": \"error\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 391,\"length\": 52,\"line\": 11,\"column\": 50}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.194615725\n            }\n            ",
+  "stderr": ""
+}

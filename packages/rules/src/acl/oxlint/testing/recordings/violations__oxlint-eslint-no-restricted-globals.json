@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-eslint-no-restricted-globals",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"Unexpected use of 'fetch'. The global fetch is called outside platform/.\",\"code\": \"eslint(no-restricted-globals)\",\"severity\": \"error\",\"url\": \"https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-restricted-globals.html\",\"help\": \"Use a local variable or function parameter instead of the restricted global.\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 433,\"length\": 5,\"line\": 11,\"column\": 65}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.198997016\n            }\n            ",
+  "stderr": ""
+}

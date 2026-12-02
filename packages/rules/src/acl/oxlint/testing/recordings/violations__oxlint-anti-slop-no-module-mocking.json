@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-anti-slop-no-module-mocking",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"Replace module mocking with dependency injection through a real interface, service layer, or faithful test implementation.\",\"code\": \"anti-slop(no-module-mocking)\",\"severity\": \"error\",\"filename\": \"src/billing/billing.test.ts\",\"labels\": [{\"span\": {\"offset\": 33,\"length\": 21,\"line\": 3,\"column\": 1}}]}],\n              \"number_of_files\": 4,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.19872001\n            }\n            ",
+  "stderr": ""
+}
