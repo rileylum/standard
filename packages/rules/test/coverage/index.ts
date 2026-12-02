@@ -82,6 +82,36 @@ export const docsWithoutUpstreamLink = ruleDocs.pipe(
   )
 )
 
+const versionParts = (version: string): ReadonlyArray<number> => version.split(".").map(Number)
+
+/** Whether version a is later than b; both are MAJOR.MINOR.PATCH. */
+const isLater = (a: string, b: string): boolean => {
+  const [x, y] = [versionParts(a), versionParts(b)]
+  const at = x.findIndex((part, index) => part !== y[index])
+  return at !== -1 && (x[at] ?? 0) > (y[at] ?? 0)
+}
+
+/** This package's version, from its package.json. */
+export const packageVersion = Effect.gen(function*() {
+  const files = yield* Files
+  const text = yield* files.read(`${packageDir}package.json`)
+  return /"version":\s*"([^"]+)"/u.exec(text)?.[1] ?? ""
+})
+
+/**
+ * The rule docs whose `since` is later than this package's version. The growth check lets a rule's count grow in the
+ * change that upgrades past its since, so a since ahead of the release would let a pull request grow the baseline.
+ */
+export const docsSinceAfter = (version: string) =>
+  ruleDocs.pipe(
+    Effect.map((docs) =>
+      docs.flatMap(({ path, text }) => {
+        const since = /^since:\s*(\S+)\s*$/mu.exec(text)?.[1]
+        return since !== undefined && isLater(since, version) ? [`${path} (since ${since})`] : []
+      })
+    )
+  )
+
 /** The docs a generator would write differently or newly, and the generated docs on disk it wouldn't write. */
 interface Staleness {
   readonly changed: ReadonlyArray<string>

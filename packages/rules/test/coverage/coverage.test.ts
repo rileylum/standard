@@ -7,8 +7,10 @@ import { load } from "../../src/catalog/index.ts"
 import { layer as platformLayer } from "../../src/platform/index.ts"
 import { packageDir } from "../support/index.ts"
 import {
+  docsSinceAfter,
   docsWithoutUpstreamLink,
   effectRuleIds,
+  packageVersion,
   fallowRuleIds,
   handWrittenOxlintIds,
   oxlintRuleIds,
@@ -24,6 +26,20 @@ describe("the shipped catalog: every doc", () => {
   it.effect("links its upstream url in its body, since a finding's See: is the shipped doc", () =>
     Effect.gen(function*() {
       expect(yield* docsWithoutUpstreamLink).toEqual([])
+    }).pipe(Effect.provide(platformLayer)))
+
+  it.effect("has a since no later than the package's version, so raising since can't open a baseline to growth", () =>
+    Effect.gen(function*() {
+      const version = yield* packageVersion
+      expect(version).toMatch(/^\d+\.\d+\.\d+$/u)
+      expect(yield* docsSinceAfter(version)).toEqual([])
+    }).pipe(Effect.provide(platformLayer)))
+
+  it.effect("the since check catches a doc ahead of the version", () =>
+    Effect.gen(function*() {
+      expect((yield* docsSinceAfter("0.0.9")).length).toBeGreaterThan(0)
+      expect(yield* docsSinceAfter("0.1.0")).toEqual([])
+      expect(yield* docsSinceAfter("1.0.0")).toEqual([])
     }).pipe(Effect.provide(platformLayer)))
 })
 
