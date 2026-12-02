@@ -7,13 +7,13 @@ import { Effect } from "effect"
 import { Files, layer, Process } from "../../src/platform/index.ts"
 
 /**
- * scripts/release.ts (design P9), run on a temp clone of this repo. The clone's gates are stubbed in its root
+ * packages/rules/scripts/release.ts (design P9, R6), run on a temp clone of this repo. The clone's gates are stubbed in its root
  * package.json (the real ones would run this test again), and its version is 9.9.9, so the cases don't depend on
  * the real changelog or on any rule's since.
  */
 
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url))
-const script = join(repoRoot, "scripts/release.ts")
+const script = join(repoRoot, "packages/rules/scripts/release.ts")
 const VERSION = "9.9.9"
 const TIMEOUT = 60_000
 
@@ -87,7 +87,7 @@ const inClone = <A>(setup: Setup, body: (root: string) => Effect.Effect<A, unkno
     (root) => Effect.sync(() => rmSync(join(root, ".."), { recursive: true, force: true }))
   ).pipe(Effect.provide(layer), Effect.orDie)
 
-describe("scripts/release.ts", () => {
+describe("packages/rules/scripts/release.ts", () => {
   it.effect("ready: runs the gates in order and prints the tag command for HEAD, without tagging", () =>
     inClone({}, (root) =>
       Effect.gen(function*() {

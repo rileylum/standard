@@ -173,7 +173,7 @@ To release, bump `packages/rules/package.json`'s version and add a `## <version>
 every rule whose doc says `since: <version>`, each with its baseline command or fix steps. Then, on a clean tree:
 
 ```sh
-node scripts/release.ts <version>
+pnpm release <version>     # runs packages/rules/scripts/release.ts
 ```
 
 The script refuses on a dirty tree, an existing tag, a version mismatch or an incomplete changelog entry. Then it

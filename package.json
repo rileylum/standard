@@ -6,7 +6,8 @@
   "scripts": {
     "test": "vitest run --project unit",
     "test:real": "vitest run --project real",
-    "check": "node packages/rules/dist/main.js --root packages/rules"
+    "check": "node packages/rules/dist/main.js --root packages/rules",
+    "release": "node packages/rules/scripts/release.ts"
   },
   "devDependencies": {
     "@standard/rules": "workspace:*",
