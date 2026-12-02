@@ -1,6 +1,6 @@
 /** A score with deep, branching logic: cognitive complexity above 15. */
 export const score = (a: number, b: number, c: number): number => {
-  let total = 0
+  let total: number
   if (a > 0) {
     if (b > 0) {
       if (c > 0) {

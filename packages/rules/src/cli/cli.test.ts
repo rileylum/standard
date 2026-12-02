@@ -1,0 +1,248 @@
+import { NodeServices } from "@effect/platform-node"
+import { describe, expect, it } from "@effect/vitest"
+import { Effect, Layer, Option, Ref } from "effect"
+import { BASELINE_FILE, BaselineInvalid, encode } from "../baseline/index.ts"
+import type { Baseline } from "../baseline/index.ts"
+import { MissingCatalogEntry } from "../catalog/index.ts"
+import { EngineFailed } from "../findings/index.ts"
+import type { Engine, EngineContext, Finding } from "../findings/index.ts"
+import { MapInvalid } from "../map/index.ts"
+import { Files } from "../platform/index.ts"
+import { filesLayer, gitLayer, processLayer } from "../platform/testing/index.ts"
+import { describeFailure, pipeline, run } from "./index.ts"
+import type { Options, RunDeps } from "./index.ts"
+
+const ROOT = "/project"
+const DOCS = "/pkg/docs"
+
+const doc = (id: string) => `---\nid: ${id}\nfix: Fix ${id}.\nadr: testing\nsince: 0.1.0\n---\n# ${id}\n`
+
+const docs = {
+  [`${DOCS}/adr/testing.md`]: "# testing\n",
+  [`${DOCS}/rules/fake/error.md`]: doc("fake:error"),
+  [`${DOCS}/rules/fake/warning.md`]: doc("fake:warning"),
+  [`${DOCS}/rules/standard/missing-module.md`]: doc("standard:missing-module"),
+  [`${DOCS}/rules/standard/baseline-growth.md`]: doc("standard:baseline-growth")
+}
+
+const project = {
+  [`${ROOT}/standard.json`]: `{ "modules": { "app": { "path": "src/app", "mayUse": [] } } }\n`,
+  [`${ROOT}/package.json`]: `{ "devDependencies": { "typescript": "7.0.2" } }\n`,
+  [`${ROOT}/src/app/index.ts`]: "export const app = 1\n"
+}
+
+const finding = (rule: "error" | "warning", file: string, line: number): Finding => ({
+  engine: "fake",
+  rule,
+  file,
+  line,
+  severity: rule,
+  message: `a ${rule}`
+})
+
+/** An engine that returns findings and records every context it was run with. */
+const fakeEngine = (calls: Ref.Ref<ReadonlyArray<EngineContext>>, findings: ReadonlyArray<Finding>): Engine => ({
+  name: "fake",
+  run: (ctx) => Ref.update(calls, (all) => [...all, ctx]).pipe(Effect.as(findings))
+})
+
+const options = (overrides: Partial<Options> = {}): Options => ({
+  root: ROOT,
+  affected: false,
+  base: "main",
+  saveBaseline: false,
+  rule: Option.none(),
+  failOnBaselineGrowth: false,
+  ...overrides
+})
+
+const deps = (engine: Engine): RunDeps => ({
+  engines: () => Effect.succeed([engine]),
+  docsDir: DOCS,
+  displayDir: "node_modules/@standard/rules/docs",
+  version: "0.1.0",
+  typescript: "7.0.2",
+  ci: false
+})
+
+interface Setup {
+  readonly files?: Record<string, string>
+  /** Files at the base ref, by path relative to the root. */
+  readonly atBase?: Record<string, string>
+}
+
+/** The platform as the pipeline sees it: Files over project + docs, a scripted Git, and fallow's edges pass empty. */
+const platform = (setup: Setup = {}) =>
+  Layer.mergeAll(
+    filesLayer({ ...docs, ...project, ...setup.files }),
+    gitLayer({
+      tracked: () => Effect.succeed(Object.keys(project).map((path) => path.slice(ROOT.length + 1))),
+      untracked: () => Effect.succeed([]),
+      mergeBase: () => Effect.succeed("base-sha"),
+      changedFiles: () => Effect.succeed(["src/app/index.ts"]),
+      show: (_root, _ref, path) => Effect.succeed(Option.fromNullishOr(setup.atBase?.[path]))
+    }),
+    processLayer(() => ({ code: 0, stdout: `{"boundary_violations":[]}`, stderr: "" }))
+  )
+
+const withEngine = <A, E, R>(
+  findings: ReadonlyArray<Finding>,
+  body: (deps: RunDeps, calls: Ref.Ref<ReadonlyArray<EngineContext>>) => Effect.Effect<A, E, R>
+) =>
+  Effect.gen(function*() {
+    const calls = yield* Ref.make<ReadonlyArray<EngineContext>>([])
+    return yield* body(deps(fakeEngine(calls, findings)), calls)
+  })
+
+describe("pipeline: stages", () => {
+  it.effect("enriches every finding from the catalog and sorts by file, then line", () =>
+    withEngine([finding("error", "src/b.ts", 2), finding("warning", "src/a.ts", 9), finding("error", "src/b.ts", 1)], (d, calls) =>
+      Effect.gen(function*() {
+        const outcome = yield* pipeline(options(), d)
+        expect(outcome.findings.map((f) => `${f.file}:${f.line ?? 0} ${f.rule}`)).toEqual([
+          "src/a.ts:9 warning",
+          "src/b.ts:1 error",
+          "src/b.ts:2 error"
+        ])
+        expect(outcome.findings[0]).toMatchObject({
+          fix: "Fix fake:warning.",
+          doc: "node_modules/@standard/rules/docs/rules/fake/warning.md",
+          adr: "node_modules/@standard/rules/docs/adr/testing.md"
+        })
+        expect(yield* Ref.get(calls)).toEqual([{ root: ROOT }])
+        expect(Option.isNone(outcome.saved)).toBe(true)
+      })).pipe(Effect.provide(platform())))
+
+  it.effect("--affected narrows the engines to the changed files and the merge-base", () =>
+    withEngine([], (d, calls) =>
+      Effect.gen(function*() {
+        yield* pipeline(options({ affected: true }), d)
+        expect(yield* Ref.get(calls)).toEqual([{ root: ROOT, files: ["src/app/index.ts"], baseRef: "base-sha" }])
+      })).pipe(Effect.provide(platform())))
+
+  it.effect("a module with no folder → standard:missing-module", () =>
+    withEngine([], (d) =>
+      Effect.gen(function*() {
+        const outcome = yield* pipeline(options(), d)
+        expect(outcome.findings.map((f) => `${f.engine}:${f.rule}`)).toEqual(["standard:missing-module"])
+      })).pipe(
+        Effect.provide(platform({
+          files: {
+            [`${ROOT}/standard.json`]:
+              `{ "modules": { "app": { "path": "src/app", "mayUse": [] }, "gone": { "path": "src/gone", "mayUse": [] } } }\n`
+          }
+        }))
+      ))
+
+})
+
+describe("pipeline: catalog and baseline", () => {
+  it.effect("a rule with no doc fails with MissingCatalogEntry", () =>
+    withEngine([{ ...finding("error", "src/a.ts", 1), rule: "undocumented" }], (d) =>
+      Effect.gen(function*() {
+        const error = yield* Effect.flip(pipeline(options(), d))
+        expect(error._tag).toBe("MissingCatalogEntry")
+      })).pipe(Effect.provide(platform())))
+
+  it.effect("the baseline in the tree hides what it covers", () =>
+    withEngine([finding("warning", "src/a.ts", 1), finding("error", "src/b.ts", 1)], (d) =>
+      Effect.gen(function*() {
+        const outcome = yield* pipeline(options(), d)
+        expect(outcome.findings.map((f) => f.file)).toEqual(["src/b.ts"])
+      })).pipe(
+        Effect.provide(platform({
+          files: {
+            [`${ROOT}/${BASELINE_FILE}`]: encode({
+              version: 1,
+              counts: { "fake:warning": { "src/a.ts": 1 } }
+            })
+          }
+        }))
+      ))
+
+  it.effect("--save-baseline writes the baseline and applies it", () =>
+    withEngine([finding("error", "src/a.ts", 1), finding("error", "src/a.ts", 2)], (d) =>
+      Effect.gen(function*() {
+        const outcome = yield* pipeline(options({ saveBaseline: true }), d)
+        const expected: Baseline = { version: 1, counts: { "fake:error": { "src/a.ts": 2 } } }
+        expect(outcome.findings).toEqual([])
+        expect(outcome.saved).toEqual(Option.some(expected))
+        expect(yield* (yield* Files).read(`${ROOT}/${BASELINE_FILE}`)).toBe(encode(expected))
+      })).pipe(Effect.provide(platform())))
+
+  it.effect("--save-baseline with --affected is refused before any engine runs", () =>
+    withEngine([], (d, calls) =>
+      Effect.gen(function*() {
+        const error = yield* Effect.flip(pipeline(options({ saveBaseline: true, affected: true }), d))
+        expect(error._tag).toBe("SaveRefused")
+        expect(yield* Ref.get(calls)).toEqual([])
+      })).pipe(Effect.provide(platform())))
+
+  it.effect("growth: a count above the base ref's → one standard:baseline-growth, catalogued", () =>
+    withEngine([finding("warning", "src/a.ts", 1), finding("warning", "src/a.ts", 2)], (d) =>
+      Effect.gen(function*() {
+        const outcome = yield* pipeline(options({ saveBaseline: true, failOnBaselineGrowth: true }), d)
+        expect(outcome.findings).toEqual([expect.objectContaining({
+          engine: "standard",
+          rule: "baseline-growth",
+          file: BASELINE_FILE,
+          fix: "Fix standard:baseline-growth."
+        })])
+      })).pipe(
+        Effect.provide(platform({
+          atBase: {
+            "package.json": `{ "devDependencies": { "typescript": "7.0.2", "@standard/rules": "workspace:*" } }\n`,
+            [BASELINE_FILE]: encode({ version: 1, counts: { "fake:warning": { "src/a.ts": 1 } } })
+          }
+        }))
+      ))
+})
+
+/** run's exit code for argv, with one fake engine giving findings. */
+const exit = (argv: ReadonlyArray<string>, findings: ReadonlyArray<Finding>) =>
+  withEngine(findings, (d) => run(argv, d)).pipe(
+    Effect.provide(Layer.mergeAll(platform(), NodeServices.layer))
+  )
+
+describe("run", () => {
+  it.effect("no findings → 0; warnings only → 0; an error → 1", () =>
+    Effect.gen(function*() {
+      expect(yield* exit(["--root", ROOT], [])).toBe(0)
+      expect(yield* exit(["--root", ROOT], [finding("warning", "src/a.ts", 1)])).toBe(0)
+      expect(yield* exit(["--root", ROOT, "--format", "json"], [finding("error", "src/a.ts", 1)])).toBe(1)
+    }))
+
+  it.effect("a failure that stops check → 2", () =>
+    Effect.gen(function*() {
+      expect(yield* exit(["--root", ROOT], [{ ...finding("error", "src/a.ts", 1), rule: "undocumented" }])).toBe(2)
+      expect(yield* exit(["--root", ROOT, "--affected", "--save-baseline"], [])).toBe(2)
+    }))
+
+  it.effect("flag errors → 2: --rule without --save-baseline, an unknown format", () =>
+    Effect.gen(function*() {
+      expect(yield* exit(["--root", ROOT, "--rule", "fake:error"], [])).toBe(2)
+      expect(yield* exit(["--root", ROOT, "--format", "xml"], [])).toBe(2)
+    }))
+})
+
+describe("describeFailure", () => {
+  it("lists every problem of an invalid map", () => {
+    expect(describeFailure(new MapInvalid({ problems: ["a.mayUse names b, which is not a declared module"] }))).toBe(
+      "standard.json is invalid:\n  - a.mayUse names b, which is not a declared module"
+    )
+  })
+
+  it("names the rule a catalog entry is missing for", () => {
+    expect(describeFailure(new MissingCatalogEntry({ rule: "oxlint:eslint/new-rule" }))).toContain("oxlint:eslint/new-rule")
+  })
+
+  it("names the engine that failed", () => {
+    expect(describeFailure(new EngineFailed({ engine: "fallow", message: "exit 2" }))).toBe("fallow could not run: exit 2")
+  })
+
+  it("names the file an invalid input came from", () => {
+    expect(describeFailure(new BaselineInvalid({ file: ".standard/baseline.json", message: "bad count" }))).toBe(
+      "BaselineInvalid (.standard/baseline.json): bad count"
+    )
+  })
+})
