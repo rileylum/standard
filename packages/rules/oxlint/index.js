@@ -9,3 +9,9 @@ import { fileURLToPath } from "node:url";
 
 /** The standard's oxlint preset, as a file path for `oxlint -c`. */
 export const presetPath = fileURLToPath(new URL("./preset.js", import.meta.url));
+
+/**
+ * An ignore file with no patterns, for `oxlint --ignore-path`: oxlint then reads it instead of the project's
+ * .eslintignore, so only the preset's ignorePatterns leave files out.
+ */
+export const ignorePath = fileURLToPath(new URL("./ignore", import.meta.url));

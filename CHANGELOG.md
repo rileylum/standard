@@ -35,6 +35,9 @@ Known limits:
 - Solution-style TypeScript configs aren't supported. A root `tsconfig.json` with `references` and no files of its
   own would type-check nothing, so `check` stops on it (exit 2). Use one `tsconfig.json` that includes the project's
   sources.
+- oxlint and fallow skip files that `.gitignore` matches, even committed ones, and neither has a flag to stop it.
+  Don't ignore source files in `.gitignore`. A committed `.eslintignore` has no effect: `check` gives oxlint the
+  package's own, empty ignore file.
 
 Every rule below is new in 0.1.0 (`since: 0.1.0`).
 

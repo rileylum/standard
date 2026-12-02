@@ -133,6 +133,18 @@ describe("fix text", () => {
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
+describe("a committed ignore file can't take files out of the lint", () => {
+  it.effect(".eslintignore naming the violating folder → the violation is still reported", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("violations/oxlint-eslint-no-console")
+      yield* write(root, ".eslintignore", "src/billing\n")
+      yield* commitAll(root, "ignore billing")
+      const run = yield* check(root, ["--format", "json"])
+      expect(rulesOf(run)).toEqual(["oxlint:eslint/no-console"])
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
 describe("baselines", () => {
   /** A third global-Error failure in legacy.ts: one more effect:globalErrorInEffectFailure warning. */
   const thirdFailure = `

@@ -1,0 +1,2 @@
+# check runs oxlint with --ignore-path pointing here, in place of the project's .eslintignore, so a committed ignore
+# file can't take files out of the lint. Only the preset's ignorePatterns (node_modules) leave files out.

@@ -4,14 +4,14 @@ import { Effect, Schema } from "effect"
 import type { Engine, EngineFailed, Finding } from "../../findings/index.ts"
 import type { ProcessResult } from "../../platform/index.ts"
 import { Process } from "../../platform/index.ts"
-import { presetPath } from "../../../oxlint/index.js"
+import { ignorePath, presetPath } from "../../../oxlint/index.js"
 import { failure, relativeTo } from "../engine/index.ts"
 
 const ENGINE = "oxlint"
 
 const require = createRequire(import.meta.url)
 
-export { presetPath }
+export { ignorePath, presetPath }
 
 /**
  * How check runs oxlint: this package's oxlint, with OXLINT_TSGOLINT_PATH pointing at this package's
@@ -47,12 +47,16 @@ export const resolveCommand = (): Command => ({
 /**
  * The arguments after the oxlint binary for a lint run; files left out lints the whole project. The file list comes
  * after `--`, so a committed file named like a flag (`--ignore-pattern=**.ts`) is linted as a path, not obeyed.
+ * --ignore-path replaces the project's .eslintignore with the package's empty one, so a committed ignore file can't
+ * take files out of the lint.
  */
 export const lintArgs = (files?: ReadonlyArray<string>): ReadonlyArray<string> => [
   "-c",
   presetPath,
   "-f",
   "json",
+  "--ignore-path",
+  ignorePath,
   ...(files === undefined ? [] : ["--", ...files])
 ]
 

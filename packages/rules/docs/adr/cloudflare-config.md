@@ -11,7 +11,8 @@ rules (`no-floating-promises`, `switch-exhaustiveness-check`, `no-unsafe-*`), mo
 ## Decision
 
 - The preset (`oxlint/preset.js`) extends Cloudflare's config as it is, with `env` and `ignorePatterns` set explicitly
-  as its README asks. Rules it enables and the standard doesn't change are *inherited*: their catalog entries are
+  as its README asks. `check` runs oxlint with `--ignore-path` set to the package's empty `oxlint/ignore`, so a
+  project's `.eslintignore` can't take files out of the lint; only the preset's `ignorePatterns` (`node_modules`) do. Rules it enables and the standard doesn't change are *inherited*: their catalog entries are
   generated (`docs/rules/oxlint/inherited/`), their message is oxlint's own, and their doc is the rule's upstream page.
 - On top, the standard adds rules oxlint or Cloudflare don't have: the anti-slop rules Cloudflare lacks
   (`anti-slop/*`, vendored), and its own plugin, `oxlint/plugins/standard/`, for decision 2's bans on `export *` and
