@@ -18,7 +18,8 @@ const VERSION = "9.9.9"
 const TIMEOUT = 60_000
 
 interface Setup {
-  readonly changelog?: string
+  /** packages/rules/CHANGELOG.md's text; null leaves the clone without one. */
+  readonly changelog?: string | null
   readonly failingGate?: string
   readonly extraRuleDoc?: boolean
 }
@@ -64,7 +65,12 @@ const prepare = (setup: Setup = {}) =>
     const manifest = yield* files.read(manifestPath)
     yield* files.write(manifestPath, manifest.replace(/"version": "[^"]*"/, `"version": "${VERSION}"`))
     yield* files.write(join(root, "package.json"), rootPackageJson(setup.failingGate))
-    yield* files.write(join(root, "CHANGELOG.md"), setup.changelog ?? `# Changelog\n\n## ${VERSION} — test\n\nNothing.\n`)
+    const changelog = join(root, "packages/rules/CHANGELOG.md")
+    if (setup.changelog === null) {
+      yield* git(root, ["rm", "--quiet", "--ignore-unmatch", "packages/rules/CHANGELOG.md"])
+    } else {
+      yield* files.write(changelog, setup.changelog ?? `# Changelog\n\n## ${VERSION} — test\n\nNothing.\n`)
+    }
     if (setup.extraRuleDoc === true) {
       yield* files.write(join(root, "packages/rules/docs/rules/standard/release-test-rule.md"), ruleDoc)
     }
@@ -112,6 +118,9 @@ describe("packages/rules/scripts/release.ts", () => {
         expect(result.stdout).not.toContain("git tag")
       })), TIMEOUT)
 
+})
+
+describe("packages/rules/scripts/release.ts: the changelog", () => {
   it.effect("no changelog entry for the version: refuses", () =>
     inClone({ changelog: "# Changelog\n\n## 9.9.8\n\nOlder.\n" }, (root) =>
       Effect.gen(function*() {
@@ -119,6 +128,19 @@ describe("packages/rules/scripts/release.ts", () => {
         expect(result.code).toBe(1)
         expect(result.stderr).toContain(`CHANGELOG.md has no "## ${VERSION}" entry`)
         expect(result.stdout).not.toContain("git tag")
+      })), TIMEOUT)
+
+  it.effect("no changelog inside the package: refuses, though the repo root has one", () =>
+    inClone({ changelog: null }, (root) =>
+      Effect.gen(function*() {
+        const files = yield* Files
+        yield* files.write(join(root, "CHANGELOG.md"), `# Changelog\n\n## ${VERSION}\n\nAt the root.\n`)
+        yield* git(root, ["add", "-A"])
+        yield* git(root, ["commit", "--quiet", "-m", "a root changelog only"])
+        const result = yield* release(root)
+        expect(result.code).toBe(1)
+        expect(result.stderr).toContain("packages/rules/CHANGELOG.md is missing")
+        expect(result.stdout).not.toContain("gate:")
       })), TIMEOUT)
 
   it.effect("an entry that leaves out a rule new in the version: refuses and names the rule", () =>
@@ -140,6 +162,9 @@ describe("packages/rules/scripts/release.ts", () => {
         expect(result.code).toBe(0)
       })), TIMEOUT)
 
+})
+
+describe("packages/rules/scripts/release.ts: gates and usage", () => {
   it.effect("a failing gate: refuses and runs no later gate", () =>
     inClone({ failingGate: "test:real" }, (root) =>
       Effect.gen(function*() {

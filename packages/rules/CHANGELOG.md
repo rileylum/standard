@@ -1,0 +1,155 @@
+# Changelog
+
+Releases of `@standard/rules` are git tags (`v<version>`) on this repo; consumers install a tag as a git
+dependency (see the README). Versions follow this meaning:
+
+- **patch**: messages, docs, false-positive fixes.
+- **minor**: new or stricter rules, engine bumps.
+- **major**: changes to `standard.json` or the CLI.
+
+Every entry lists each rule it adds or makes stricter. A rule that can be baselined comes with the command that
+baselines it, so upgrading never breaks a build: run it once in the upgrading change, and commit
+`.standard/baseline.json` with the upgrade. A rule that can't be baselined (`ts:*`, Effect diagnostics at error
+severity, `standard:*`) comes with its fix steps instead: fix those findings before upgrading.
+
+The growth check accepts new baseline entries for a rule only in the change that upgrades past that rule's
+`since` version (`docs/rules/<engine>/<rule>.md`), so run the commands in that change, not later.
+
+## 0.1.0 — 2026-12-03
+
+First release: `check` and `check --affected` over four engines, one finding format, one baseline.
+
+Engines, pinned exactly in the package: typescript 7.0.2, @effect/tsgo 0.74.1, oxlint 1.95.0 (with
+oxlint-tsgolint 7.0.2009, @oxlint/plugins 1.95.0 and @cloudflare/oxlint-config 0.2.0), fallow 3.52.0.
+Consumers declare `typescript` 7.0.2 and an exact `effect` 4.x themselves (`standard:typescript-version`,
+`standard:effect-version`).
+
+Output: human output lists each error in full, then the warnings as one line per rule with a count and the fix;
+`--warnings` lists each warning in full. `--format json` always has every finding.
+
+Adopting on an existing project: write `standard.json`, run `pnpm exec check`, then either baseline every
+baselinable finding at once with `pnpm exec check --save-baseline` (this counts warnings too) or rule by rule with
+the commands below. Findings of the rules that can't be baselined must be fixed first.
+
+Known limits:
+
+- TSX and JSX aren't supported. `check` reports every `.tsx` and `.jsx` file as `standard:unsupported-file` (an
+  error) rather than check it halfway.
+- Solution-style TypeScript configs aren't supported. A root `tsconfig.json` with `references` and no files of its
+  own would type-check nothing, so `check` stops on it (exit 2). Use one `tsconfig.json` that includes the project's
+  sources.
+- oxlint and fallow skip files that `.gitignore` matches, even committed ones, and neither has a flag to stop it.
+  Don't ignore source files in `.gitignore`. A committed `.eslintignore` has no effect: `check` gives oxlint the
+  package's own, empty ignore file.
+
+Every rule below is new in 0.1.0 (`since: 0.1.0`).
+
+### Rules this package adds or configures
+
+Size limits (complexity 12, max-depth 4, max-params 4, max-lines-per-function 80, max-lines 400), the platform
+boundary (console, `process.env`, `Date.now`, global fetch and child processes only under `platform/`), the ban on
+pre-v4 `@effect/*` packages, the barrel bans, and the vendored anti-slop rules. Each can be baselined:
+
+- `oxlint:anti-slop-effect/no-manual-effect-error-tag`: `pnpm exec check --save-baseline --rule oxlint:anti-slop-effect/no-manual-effect-error-tag`
+- `oxlint:anti-slop-effect/no-manual-tag-comparison`: `pnpm exec check --save-baseline --rule oxlint:anti-slop-effect/no-manual-tag-comparison`
+- `oxlint:anti-slop-effect/no-manual-tagged-construction`: `pnpm exec check --save-baseline --rule oxlint:anti-slop-effect/no-manual-tagged-construction`
+- `oxlint:anti-slop-effect/no-service-constructor-imports`: `pnpm exec check --save-baseline --rule oxlint:anti-slop-effect/no-service-constructor-imports`
+- `oxlint:anti-slop-effect/prefer-effect-match`: `pnpm exec check --save-baseline --rule oxlint:anti-slop-effect/prefer-effect-match`
+- `oxlint:anti-slop/no-module-mocking`: `pnpm exec check --save-baseline --rule oxlint:anti-slop/no-module-mocking`
+- `oxlint:anti-slop/no-runtime-typeof`: `pnpm exec check --save-baseline --rule oxlint:anti-slop/no-runtime-typeof`
+- `oxlint:anti-slop/no-shape-in-symbol-names`: `pnpm exec check --save-baseline --rule oxlint:anti-slop/no-shape-in-symbol-names`
+- `oxlint:anti-slop/no-unknown-parameters`: `pnpm exec check --save-baseline --rule oxlint:anti-slop/no-unknown-parameters`
+- `oxlint:anti-slop/require-safety-comment-for-type-assertion`: `pnpm exec check --save-baseline --rule oxlint:anti-slop/require-safety-comment-for-type-assertion`
+- `oxlint:eslint/complexity`: `pnpm exec check --save-baseline --rule oxlint:eslint/complexity`
+- `oxlint:eslint/max-depth`: `pnpm exec check --save-baseline --rule oxlint:eslint/max-depth`
+- `oxlint:eslint/max-lines`: `pnpm exec check --save-baseline --rule oxlint:eslint/max-lines`
+- `oxlint:eslint/max-lines-per-function`: `pnpm exec check --save-baseline --rule oxlint:eslint/max-lines-per-function`
+- `oxlint:eslint/max-params`: `pnpm exec check --save-baseline --rule oxlint:eslint/max-params`
+- `oxlint:eslint/no-console`: `pnpm exec check --save-baseline --rule oxlint:eslint/no-console`
+- `oxlint:eslint/no-restricted-globals`: `pnpm exec check --save-baseline --rule oxlint:eslint/no-restricted-globals`
+- `oxlint:eslint/no-restricted-imports`: `pnpm exec check --save-baseline --rule oxlint:eslint/no-restricted-imports`
+- `oxlint:eslint/no-restricted-properties`: `pnpm exec check --save-baseline --rule oxlint:eslint/no-restricted-properties`
+- `oxlint:parse-error`: `pnpm exec check --save-baseline --rule oxlint:parse-error`
+- `oxlint:standard/no-export-all`: `pnpm exec check --save-baseline --rule oxlint:standard/no-export-all`
+- `oxlint:standard/no-root-reexport`: `pnpm exec check --save-baseline --rule oxlint:standard/no-root-reexport`
+
+### Effect diagnostics at warning severity
+
+Reported by `effect-tsgo diagnostics` at @effect/tsgo 0.74.1's default severities. Warnings don't fail `check`, but
+they count towards the baseline and its growth check. Each can be baselined:
+
+- `effect:duplicatePackage`: `pnpm exec check --save-baseline --rule effect:duplicatePackage`
+- `effect:effectFnIife`: `pnpm exec check --save-baseline --rule effect:effectFnIife`
+- `effect:effectGenUsesAdapter`: `pnpm exec check --save-baseline --rule effect:effectGenUsesAdapter`
+- `effect:effectInFailure`: `pnpm exec check --save-baseline --rule effect:effectInFailure`
+- `effect:effectInVoidSuccess`: `pnpm exec check --save-baseline --rule effect:effectInVoidSuccess`
+- `effect:experimentalApiUsage`: `pnpm exec check --save-baseline --rule effect:experimentalApiUsage`
+- `effect:genericEffectServices`: `pnpm exec check --save-baseline --rule effect:genericEffectServices`
+- `effect:globalErrorInEffectCatch`: `pnpm exec check --save-baseline --rule effect:globalErrorInEffectCatch`
+- `effect:globalErrorInEffectFailure`: `pnpm exec check --save-baseline --rule effect:globalErrorInEffectFailure`
+- `effect:layerMergeAllWithDependencies`: `pnpm exec check --save-baseline --rule effect:layerMergeAllWithDependencies`
+- `effect:lazyPromiseInEffectSync`: `pnpm exec check --save-baseline --rule effect:lazyPromiseInEffectSync`
+- `effect:multipleEffectProvide`: `pnpm exec check --save-baseline --rule effect:multipleEffectProvide`
+- `effect:obsoleteMatchImport`: `pnpm exec check --save-baseline --rule effect:obsoleteMatchImport`
+- `effect:obsoleteSchemaImport`: `pnpm exec check --save-baseline --rule effect:obsoleteSchemaImport`
+- `effect:outdatedApi`: `pnpm exec check --save-baseline --rule effect:outdatedApi`
+- `effect:promiseInEffectSuccess`: `pnpm exec check --save-baseline --rule effect:promiseInEffectSuccess`
+- `effect:schemaClassObjectLiteral`: `pnpm exec check --save-baseline --rule effect:schemaClassObjectLiteral`
+- `effect:scopeInLayerEffect`: `pnpm exec check --save-baseline --rule effect:scopeInLayerEffect`
+- `effect:unknownInEffectCatch`: `pnpm exec check --save-baseline --rule effect:unknownInEffectCatch`
+- `effect:unstableApiUsage`: `pnpm exec check --save-baseline --rule effect:unstableApiUsage`
+
+### Rules that can't be baselined: fix before upgrading
+
+TypeScript errors, Effect diagnostics at error severity, and the standard's own rules. The fix for each:
+
+- `effect:classSelfMismatch`: Make the class's Self type argument the class itself, e.g. class Foo extends Context.Service<Foo, ...>.
+- `effect:effectFnImplicitAny`: Annotate the parameter types of the Effect.fn callback.
+- `effect:floatingEffect`: Yield it with yield*, assign it, or pass it on: an Effect that is created and dropped never runs.
+- `effect:floatingEffectInVitest`: Use it.effect from @effect/vitest, or run the Effect, instead of returning it from a plain Vitest callback.
+- `effect:missingEffectContext`: Provide the missing services with a layer, or declare them in the Effect's requirements type.
+- `effect:missingEffectError`: Handle the missing error types, or declare them in the Effect's error type.
+- `effect:missingLayerContext`: Provide the layer's missing requirements, or declare them in the Layer's type.
+- `effect:missingReturnYieldStar`: Write return yield* for an Effect that never succeeds, so TypeScript knows the code after it is unreachable.
+- `effect:missingStarInYieldEffectGen`: Write yield* instead of yield inside Effect.gen and Effect.fn.
+- `effect:nonObjectEffectServiceType`: Make the service's type an object of methods and values, not a primitive.
+- `effect:overriddenSchemaConstructor`: Remove the constructor override from the Schema class; add a static factory instead.
+- `effect:schemaLiteralNonFinite`: Use a finite number in the Schema literal.
+- `effect:schemaOpaqueInstanceMember`: Move the member out of the Schema.Opaque class, into a module function.
+- `standard:baseline-growth`: Fix the new findings instead of baselining them, then save the baseline again so the count goes back down. Only the change that upgrades the standard past a rule's since may add that rule's counts.
+- `standard:effect-version`: Declare effect at an exact 4.x version (e.g. "4.1.7"), and move any Effect 3 code to the v4 APIs.
+- `standard:forbidden-dependency`: Depend on an allowed module instead; if the module really needs the other, add the edge to standard.json's mayUse, which is a reviewed change to the map.
+- `standard:inline-suppression`: Remove the comment and fix the finding it hides. If the rule is baselinable, baseline it instead (check --save-baseline --rule <id>) and record why in an ADR; if the rule is wrong for this code, change the rule in the standard.
+- `standard:missing-module`: Remove the module from standard.json, or restore its folder.
+- `standard:module-cycle`: Merge the modules, or move what they share into a third module both may use; use an event only to break a cycle.
+- `standard:typescript-version`: Declare typescript in the root package.json's devDependencies at exactly the version @standard/rules pins (its own package.json's typescript).
+- `standard:unmapped-file`: Move it into an existing module, or declare a new module for it in standard.json, which is a reviewed change to the map.
+- `standard:tsconfig-drift`: Extend @standard/rules/tsconfig/base.json and don't override its strict flags or the Effect plugin; record a real exception in an ADR and the standard.
+- `standard:unpinned-dependency`: Pin the dependency to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a v<semver> tag (#v1.2.3) or a full 40-character commit sha.
+- `standard:unsupported-file`: TSX/JSX isn't supported by this version of the standard; keep UI code out of checked modules or wait for a release that supports it.
+- `standard:unused-dependency`: Remove the module from the importer's mayUse in standard.json.
+- `ts:type-error`: Change the code until TypeScript accepts it; don't widen types to any, cast, or suppress the error.
+
+### Inherited oxlint rules (Cloudflare's config and the nkzw base)
+
+Enabled by `@cloudflare/oxlint-config` 0.2.0, which the preset extends; their docs link to each rule's upstream page.
+Each can be baselined with `pnpm exec check --save-baseline --rule <id>`, for these 230 ids:
+
+<details><summary>230 inherited oxlint rules</summary>
+
+`oxlint:@nkzw/no-instanceof`, `oxlint:@nkzw/require-use-effect-arguments`, `oxlint:eslint/array-callback-return`, `oxlint:eslint/constructor-super`, `oxlint:eslint/curly`, `oxlint:eslint/eqeqeq`, `oxlint:eslint/for-direction`, `oxlint:eslint/getter-return`, `oxlint:eslint/no-array-constructor`, `oxlint:eslint/no-async-promise-executor`, `oxlint:eslint/no-case-declarations`, `oxlint:eslint/no-class-assign`, `oxlint:eslint/no-compare-neg-zero`, `oxlint:eslint/no-cond-assign`, `oxlint:eslint/no-const-assign`, `oxlint:eslint/no-constant-binary-expression`, `oxlint:eslint/no-constant-condition`, `oxlint:eslint/no-control-regex`, `oxlint:eslint/no-debugger`, `oxlint:eslint/no-delete-var`, `oxlint:eslint/no-dupe-class-members`, `oxlint:eslint/no-dupe-else-if`, `oxlint:eslint/no-dupe-keys`, `oxlint:eslint/no-duplicate-case`, `oxlint:eslint/no-empty`, `oxlint:eslint/no-empty-character-class`, `oxlint:eslint/no-empty-pattern`, `oxlint:eslint/no-empty-static-block`, `oxlint:eslint/no-eval`, `oxlint:eslint/no-ex-assign`, `oxlint:eslint/no-extra-bind`, `oxlint:eslint/no-extra-boolean-cast`, `oxlint:eslint/no-fallthrough`, `oxlint:eslint/no-func-assign`, `oxlint:eslint/no-global-assign`, `oxlint:eslint/no-implied-eval`, `oxlint:eslint/no-import-assign`, `oxlint:eslint/no-invalid-regexp`, `oxlint:eslint/no-irregular-whitespace`, `oxlint:eslint/no-loss-of-precision`, `oxlint:eslint/no-misleading-character-class`, `oxlint:eslint/no-new-native-nonconstructor`, `oxlint:eslint/no-new-wrappers`, `oxlint:eslint/no-nonoctal-decimal-escape`, `oxlint:eslint/no-obj-calls`, `oxlint:eslint/no-promise-executor-return`, `oxlint:eslint/no-prototype-builtins`, `oxlint:eslint/no-redeclare`, `oxlint:eslint/no-regex-spaces`, `oxlint:eslint/no-self-assign`, `oxlint:eslint/no-self-compare`, `oxlint:eslint/no-setter-return`, `oxlint:eslint/no-shadow-restricted-names`, `oxlint:eslint/no-sparse-arrays`, `oxlint:eslint/no-this-before-super`, `oxlint:eslint/no-throw-literal`, `oxlint:eslint/no-undef`, `oxlint:eslint/no-unexpected-multiline`, `oxlint:eslint/no-unreachable`, `oxlint:eslint/no-unsafe-finally`, `oxlint:eslint/no-unsafe-negation`, `oxlint:eslint/no-unsafe-optional-chaining`, `oxlint:eslint/no-unused-expressions`, `oxlint:eslint/no-unused-labels`, `oxlint:eslint/no-unused-private-class-members`, `oxlint:eslint/no-unused-vars`, `oxlint:eslint/no-useless-assignment`, `oxlint:eslint/no-useless-backreference`, `oxlint:eslint/no-useless-catch`, `oxlint:eslint/no-useless-escape`, `oxlint:eslint/no-useless-rename`, `oxlint:eslint/no-var`, `oxlint:eslint/no-warning-comments`, `oxlint:eslint/no-with`, `oxlint:eslint/object-shorthand`, `oxlint:eslint/prefer-arrow-callback`, `oxlint:eslint/prefer-const`, `oxlint:eslint/prefer-object-has-own`, `oxlint:eslint/prefer-promise-reject-errors`, `oxlint:eslint/prefer-rest-params`, `oxlint:eslint/prefer-spread`, `oxlint:eslint/preserve-caught-error`, `oxlint:eslint/require-yield`, `oxlint:eslint/use-isnan`, `oxlint:eslint/valid-typeof`, `oxlint:import/consistent-type-specifier-style`, `oxlint:import/export`, `oxlint:import/no-namespace`, `oxlint:import/no-self-import`, `oxlint:jsx-a11y/alt-text`, `oxlint:no-only-tests/no-only-tests`, `oxlint:oxc/approx-constant`, `oxlint:oxc/bad-bitwise-operator`, `oxlint:oxc/bad-char-at-comparison`, `oxlint:oxc/bad-comparison-sequence`, `oxlint:oxc/bad-min-max-func`, `oxlint:oxc/bad-object-literal-comparison`, `oxlint:oxc/bad-replace-all-arg`, `oxlint:oxc/const-comparisons`, `oxlint:oxc/double-comparisons`, `oxlint:oxc/misrefactored-assign-op`, `oxlint:oxc/missing-throw`, `oxlint:oxc/no-accumulating-spread`, `oxlint:oxc/number-arg-out-of-range`, `oxlint:oxc/uninvoked-array-callback`, `oxlint:promise/no-multiple-resolved`, `oxlint:promise/no-return-in-finally`, `oxlint:quality/no-array-filter-map`, `oxlint:quality/no-chained-type-assertions`, `oxlint:quality/no-conditional-empty-object-spread`, `oxlint:quality/no-known-value-widening`, `oxlint:quality/no-reduce-accumulator-copy`, `oxlint:quality/no-reflect-apply`, `oxlint:quality/no-reflect-get`, `oxlint:quality/no-unknown-returns`, `oxlint:quality/no-unknown-type-aliases`, `oxlint:quality/no-unsafe-dictionary-type`, `oxlint:quality/no-widen-then-assert`, `oxlint:react/button-has-type`, `oxlint:react/checked-requires-onchange-or-readonly`, `oxlint:react/display-name`, `oxlint:react/error-boundaries`, `oxlint:react/exhaustive-deps`, `oxlint:react/globals`, `oxlint:react/immutability`, `oxlint:react/incompatible-library`, `oxlint:react/jsx-key`, `oxlint:react/jsx-no-comment-textnodes`, `oxlint:react/jsx-no-duplicate-props`, `oxlint:react/jsx-no-script-url`, `oxlint:react/jsx-no-target-blank`, `oxlint:react/jsx-no-undef`, `oxlint:react/jsx-props-no-spread-multi`, `oxlint:react/no-children-prop`, `oxlint:react/no-danger-with-children`, `oxlint:react/no-direct-mutation-state`, `oxlint:react/no-find-dom-node`, `oxlint:react/no-is-mounted`, `oxlint:react/no-render-return-value`, `oxlint:react/no-string-refs`, `oxlint:react/no-unescaped-entities`, `oxlint:react/no-unknown-property`, `oxlint:react/preserve-manual-memoization`, `oxlint:react/purity`, `oxlint:react/refs`, `oxlint:react/require-render-return`, `oxlint:react/rules-of-hooks`, `oxlint:react/set-state-in-effect`, `oxlint:react/set-state-in-render`, `oxlint:react/static-components`, `oxlint:react/unsupported-syntax`, `oxlint:react/use-memo`, `oxlint:react/void-dom-elements-no-children`, `oxlint:typescript/array-type`, `oxlint:typescript/await-thenable`, `oxlint:typescript/ban-ts-comment`, `oxlint:typescript/consistent-type-imports`, `oxlint:typescript/no-array-delete`, `oxlint:typescript/no-confusing-non-null-assertion`, `oxlint:typescript/no-duplicate-enum-values`, `oxlint:typescript/no-duplicate-type-constituents`, `oxlint:typescript/no-empty-object-type`, `oxlint:typescript/no-explicit-any`, `oxlint:typescript/no-extra-non-null-assertion`, `oxlint:typescript/no-floating-promises`, `oxlint:typescript/no-for-in-array`, `oxlint:typescript/no-import-type-side-effects`, `oxlint:typescript/no-misused-new`, `oxlint:typescript/no-misused-promises`, `oxlint:typescript/no-misused-spread`, `oxlint:typescript/no-non-null-asserted-nullish-coalescing`, `oxlint:typescript/no-non-null-asserted-optional-chain`, `oxlint:typescript/no-non-null-assertion`, `oxlint:typescript/no-require-imports`, `oxlint:typescript/no-unnecessary-parameter-property-assignment`, `oxlint:typescript/no-unnecessary-type-assertion`, `oxlint:typescript/no-unnecessary-type-constraint`, `oxlint:typescript/no-unsafe-argument`, `oxlint:typescript/no-unsafe-assignment`, `oxlint:typescript/no-unsafe-call`, `oxlint:typescript/no-unsafe-declaration-merging`, `oxlint:typescript/no-unsafe-function-type`, `oxlint:typescript/no-unsafe-member-access`, `oxlint:typescript/no-unsafe-return`, `oxlint:typescript/no-unsafe-type-assertion`, `oxlint:typescript/no-unsafe-unary-minus`, `oxlint:typescript/no-wrapper-object-types`, `oxlint:typescript/only-throw-error`, `oxlint:typescript/prefer-as-const`, `oxlint:typescript/prefer-namespace-keyword`, `oxlint:typescript/require-array-sort-compare`, `oxlint:typescript/return-await`, `oxlint:typescript/switch-exhaustiveness-check`, `oxlint:typescript/triple-slash-reference`, `oxlint:typescript/unbound-method`, `oxlint:typescript/use-unknown-in-catch-callback-variable`, `oxlint:unicorn/catch-error-name`, `oxlint:unicorn/consistent-empty-array-spread`, `oxlint:unicorn/consistent-function-scoping`, `oxlint:unicorn/no-abusive-eslint-disable`, `oxlint:unicorn/no-array-fill-with-reference-type`, `oxlint:unicorn/no-hex-escape`, `oxlint:unicorn/no-invalid-fetch-options`, `oxlint:unicorn/no-invalid-remove-event-listener`, `oxlint:unicorn/no-magic-array-flat-depth`, `oxlint:unicorn/no-typeof-undefined`, `oxlint:unicorn/no-unnecessary-slice-end`, `oxlint:unicorn/no-useless-promise-resolve-reject`, `oxlint:unicorn/no-useless-spread`, `oxlint:unicorn/numeric-separators-style`, `oxlint:unicorn/prefer-array-flat-map`, `oxlint:unicorn/prefer-array-index-of`, `oxlint:unicorn/prefer-array-some`, `oxlint:unicorn/prefer-at`, `oxlint:unicorn/prefer-dom-node-append`, `oxlint:unicorn/prefer-import-meta-properties`, `oxlint:unicorn/prefer-native-coercion-functions`, `oxlint:unicorn/prefer-node-protocol`, `oxlint:unicorn/prefer-number-properties`, `oxlint:unicorn/prefer-optional-catch-binding`, `oxlint:unicorn/prefer-set-has`, `oxlint:unicorn/prefer-set-size`, `oxlint:unicorn/prefer-single-call`, `oxlint:unicorn/prefer-string-raw`, `oxlint:unicorn/prefer-string-replace-all`, `oxlint:unicorn/prefer-string-slice`, `oxlint:unicorn/prefer-structured-clone`, `oxlint:unicorn/prefer-top-level-await`, `oxlint:unicorn/text-encoding-identifier-case`, `oxlint:vitest/require-awaited-expect-poll`
+
+</details>
+
+### fallow rules
+
+From fallow's own issue registry (`fallow/base.json` turns `complexity-crap`, `policy-violation` and
+`duplicate-exports` off). Boundary findings come out as `standard:forbidden-dependency` and
+`standard:unmapped-file` (above). Each can be baselined with `pnpm exec check --save-baseline --rule <id>`, for
+these 60 ids:
+
+<details><summary>60 fallow rules</summary>
+
+`fallow:absent-component-prop`, `fallow:boundary-call-violation`, `fallow:circular-dependency`, `fallow:code-duplication`, `fallow:constant-parameter`, `fallow:deprecated-export-in-use`, `fallow:dev-dependency-in-production`, `fallow:duplicate-export`, `fallow:duplicate-export-alias`, `fallow:duplicate-prop-shape`, `fallow:dynamic-segment-name-conflict`, `fallow:empty-catalog-group`, `fallow:high-cognitive-complexity`, `fallow:high-cyclomatic-complexity`, `fallow:invalid-client-export`, `fallow:long-file`, `fallow:misconfigured-dependency-override`, `fallow:misplaced-directive`, `fallow:mixed-client-server-barrel`, `fallow:namespace-escape`, `fallow:package-cycle`, `fallow:policy-violation`, `fallow:private-type-leak`, `fallow:prop-drilling`, `fallow:re-export-cycle`, `fallow:route-collision`, `fallow:stale-suppression`, `fallow:test-only-dependency`, `fallow:test-only-export`, `fallow:thin-wrapper`, `fallow:type-only-dependency`, `fallow:unlisted-binary`, `fallow:unlisted-dependency`, `fallow:unproduced-catch-tag`, `fallow:unprovided-inject`, `fallow:unrendered-component`, `fallow:unresolved-catalog-reference`, `fallow:unresolved-import`, `fallow:unused-catalog-entry`, `fallow:unused-class-member`, `fallow:unused-component-emit`, `fallow:unused-component-input`, `fallow:unused-component-output`, `fallow:unused-component-prop`, `fallow:unused-dependency`, `fallow:unused-dependency-override`, `fallow:unused-dev-dependency`, `fallow:unused-effect-layer`, `fallow:unused-enum-member`, `fallow:unused-export`, `fallow:unused-file`, `fallow:unused-load-data-key`, `fallow:unused-namespace-member`, `fallow:unused-optional-dependency`, `fallow:unused-protected-class-member`, `fallow:unused-server-action`, `fallow:unused-store-member`, `fallow:unused-svelte-event`, `fallow:unused-tagged-error`, `fallow:unused-type`
+
+</details>

@@ -7,6 +7,7 @@ import { load } from "../../src/catalog/index.ts"
 import { layer as platformLayer } from "../../src/platform/index.ts"
 import { packageDir } from "../support/index.ts"
 import {
+  changelogHeading,
   docsSinceAfter,
   docsWithoutUpstreamLink,
   docsWithWorkflowTerms,
@@ -39,6 +40,12 @@ describe("the shipped catalog: every doc", () => {
   it.effect("says what to change in the project's terms, never in the terms of the workflow that built the package", () =>
     Effect.gen(function*() {
       expect(yield* docsWithWorkflowTerms).toEqual([])
+    }).pipe(Effect.provide(platformLayer)))
+
+  it.effect("the package ships its CHANGELOG.md, with an entry for its version", () =>
+    Effect.gen(function*() {
+      const version = yield* packageVersion
+      expect(yield* changelogHeading(version)).toContain(`## ${version}`)
     }).pipe(Effect.provide(platformLayer)))
 
   it.effect("the since check catches a doc ahead of the version", () =>

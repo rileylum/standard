@@ -164,7 +164,8 @@ because it lists the project's files through git: in a new project, run `git ini
 `.standard/baseline.json` counts known findings per rule and file, so a project can adopt the standard, or a new rule,
 without fixing everything first. A run subtracts the counts. If a file has more findings for a rule than its count,
 all of them are reported. In CI the growth check fails if any count rises. A rule's count may grow only in the
-change that upgrades the standard past that rule's `since`. `CHANGELOG.md` gives the command for each new rule.
+change that upgrades the standard past that rule's `since`. The package's changelog
+(`node_modules/@standard/rules/CHANGELOG.md`) gives the command for each new rule.
 
 TypeScript errors, Effect errors and `standard:*` findings can't be baselined. Inline suppression comments
 (`oxlint-disable`, `@ts-expect-error`, `fallow-ignore`, `@effect-diagnostics` and the rest) are findings
@@ -192,7 +193,8 @@ pnpm check         # check on packages/rules itself
 
 `fixtures/clean` passes every rule. Each `fixtures/violations/<rule>/` gives exactly that one rule.
 
-To release, bump `packages/rules/package.json`'s version and add a `## <version>` entry to `CHANGELOG.md` that lists
+To release, bump `packages/rules/package.json`'s version and add a `## <version>` entry to
+`packages/rules/CHANGELOG.md` (it ships with the package) that lists
 every rule whose doc says `since: <version>`, each with its baseline command or fix steps. Then, on a clean tree:
 
 ```sh

@@ -4,7 +4,8 @@
  *   pnpm release <version>        e.g. pnpm release 0.1.0   (node packages/rules/scripts/release.ts <version>)
  *
  * It refuses (exit 1) when the tree is dirty, the tag already exists, packages/rules/package.json carries another
- * version, CHANGELOG.md has no "## <version>" section, or that section leaves out a rule whose doc says
+ * version, packages/rules/CHANGELOG.md (which ships with the package) is missing or has no "## <version>" section,
+ * or that section leaves out a rule whose doc says
  * `since: <version>`. Then it runs the gates (pnpm test, pnpm test:real, pnpm check) and, when all pass, prints the
  * git tag command. It never tags or pushes. A usage error exits 2. git and pnpm run through platform's Process.
  */
@@ -14,6 +15,8 @@ import { Files, layer, Process } from "../src/platform/index.ts"
 const GATES = ["test", "test:real", "check"] as const
 const VERSION = /^\d+\.\d+\.\d+$/u
 const RULE_DOCS = "packages/rules/docs/rules"
+/** The changelog, inside the package so that installing a release installs it too. */
+const CHANGELOG = "packages/rules/CHANGELOG.md"
 
 /** A reason not to release; the script prints it and exits 1. */
 class Refused extends Schema.TaggedError<Refused>()("Refused", { message: Schema.String }) {}
@@ -71,10 +74,17 @@ const requirePackageVersion = (root: string, version: string) =>
 /** The text of the "## <version>" section, up to the next "## " heading. */
 const changelogSection = (root: string, version: string) =>
   Effect.gen(function*() {
-    const lines = (yield* read(`${root}/CHANGELOG.md`)).split("\n")
+    const files = yield* Files
+    const present = yield* files.exists(`${root}/${CHANGELOG}`).pipe(Effect.orElseSucceed(() => false))
+    if (!present) {
+      return yield* refuse(
+        `${CHANGELOG} is missing. The changelog ships inside the package, so a consumer's install has it; add it there.`
+      )
+    }
+    const lines = (yield* read(`${root}/${CHANGELOG}`)).split("\n")
     const start = lines.findIndex((line) => line === `## ${version}` || line.startsWith(`## ${version} `))
     if (start === -1) {
-      return yield* refuse(`CHANGELOG.md has no "## ${version}" entry.`)
+      return yield* refuse(`${CHANGELOG} has no "## ${version}" entry.`)
     }
     const rest = lines.slice(start + 1)
     const end = rest.findIndex((line) => line.startsWith("## "))
@@ -107,7 +117,7 @@ const requireChangelogEntry = (root: string, version: string) =>
     const missing = (yield* rulesSince(root, version)).filter((id) => !section.includes(`\`${id}\``)).sort()
     if (missing.length > 0) {
       return yield* refuse(
-        `CHANGELOG.md's ${version} entry doesn't list these rules (since: ${version}), each with its baseline command or fix steps:\n` +
+        `${CHANGELOG}'s ${version} entry doesn't list these rules (since: ${version}), each with its baseline command or fix steps:\n` +
           missing.map((id) => `  ${id}`).join("\n")
       )
     }

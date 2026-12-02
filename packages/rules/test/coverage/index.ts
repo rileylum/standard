@@ -104,6 +104,17 @@ const isLater = (a: string, b: string): boolean => {
   return at !== -1 && (x[at] ?? 0) > (y[at] ?? 0)
 }
 
+/**
+ * The "## <version>" heading of the package's own CHANGELOG.md, which ships with it, or undefined when the file or
+ * the heading is missing.
+ */
+export const changelogHeading = (version: string) =>
+  Effect.gen(function*() {
+    const files = yield* Files
+    const text = yield* files.read(`${packageDir}CHANGELOG.md`)
+    return text.split("\n").find((line) => line === `## ${version}` || line.startsWith(`## ${version} `))
+  }).pipe(Effect.orElseSucceed(() => undefined))
+
 /** This package's version, from its package.json. */
 export const packageVersion = Effect.gen(function*() {
   const files = yield* Files

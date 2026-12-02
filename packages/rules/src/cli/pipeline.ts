@@ -191,7 +191,7 @@ const refuseRule = (rule: string, catalog: Catalog, deps: Deps) =>
     if (!catalog.entries.has(rule)) {
       return yield* new SaveRefused({
         message: `--rule ${rule}: no rule has that id. Give the id as a finding prints it (e.g. oxlint:eslint/max-lines); ` +
-          "each rule's doc and CHANGELOG.md list the ids."
+          "each rule's doc and the package's CHANGELOG.md list the ids."
       })
     }
     const engine = rule.slice(0, rule.indexOf(":"))
