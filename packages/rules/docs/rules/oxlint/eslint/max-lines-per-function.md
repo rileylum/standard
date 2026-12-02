@@ -7,7 +7,7 @@ since: 0.1.0
 
 # oxlint:eslint/max-lines-per-function
 
-oxlint's built-in `max-lines-per-function`, set to `max: 80` with `skipBlankLines` and `skipComments` (decision 17).
+oxlint's built-in `max-lines-per-function`, set to `max: 80` with `skipBlankLines` and `skipComments`.
 
 **What it catches:** a function longer than 80 lines, not counting blank lines and comments.
 

@@ -11,13 +11,13 @@ since: 0.1.0
 imports from that module.
 
 **What it catches:** an allowed edge left behind after the last import across it was deleted. An unused edge is a
-standing permission nobody needs; left in place, it lets the next change add the dependency back without the design
-deciding it.
+standing permission nobody needs; left in place, it lets the next change add the dependency back without anyone
+reviewing it.
 
 **Example:** `billing may use ledger but imports nothing from it.` The finding points at the `"ledger"` entry in
 billing's `mayUse` in `standard.json`.
 
-**Fix:** remove `ledger` from `billing.mayUse` in `standard.json`. Removing an edge only narrows the map, so any slice
+**Fix:** remove `ledger` from `billing.mayUse` in `standard.json`. Removing an edge only narrows the map, so any change
 may do it. If the edge is about to be used by planned work, that work adds the import in the same change.
 
 **How it's counted:** over the whole project's imports, even under `--affected`, since an unchanged file can keep an

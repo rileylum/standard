@@ -115,12 +115,12 @@ TypeScript errors, Effect diagnostics at error severity, and the standard's own 
 - `effect:schemaOpaqueInstanceMember`: Move the member out of the Schema.Opaque class, into a module function.
 - `standard:baseline-growth`: Fix the new findings instead of baselining them, then save the baseline again so the count goes back down. Only the change that upgrades the standard past a rule's since may add that rule's counts.
 - `standard:effect-version`: Declare effect at an exact 4.x version (e.g. "4.1.7"), and move any Effect 3 code to the v4 APIs.
-- `standard:forbidden-dependency`: Depend on an allowed module instead; if the module really needs the other, the design must add the edge in a map slice.
+- `standard:forbidden-dependency`: Depend on an allowed module instead; if the module really needs the other, add the edge to standard.json's mayUse, which is a reviewed change to the map.
 - `standard:inline-suppression`: Remove the comment and fix the finding it hides. If the rule is baselinable, baseline it instead (check --save-baseline --rule <id>) and record why in an ADR; if the rule is wrong for this code, change the rule in the standard.
 - `standard:missing-module`: Remove the module from standard.json, or restore its folder.
 - `standard:module-cycle`: Merge the modules, or move what they share into a third module both may use; use an event only to break a cycle.
 - `standard:typescript-version`: Declare typescript in the root package.json's devDependencies at exactly the version @standard/rules pins (its own package.json's typescript).
-- `standard:unmapped-file`: Move it into an existing module; a new module needs a map slice in the design.
+- `standard:unmapped-file`: Move it into an existing module, or declare a new module for it in standard.json, which is a reviewed change to the map.
 - `standard:tsconfig-drift`: Extend @standard/rules/tsconfig/base.json and don't override its strict flags or the Effect plugin; record a real exception in an ADR and the standard.
 - `standard:unpinned-dependency`: Pin the dependency to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a v<semver> tag (#v1.2.3) or a full 40-character commit sha.
 - `standard:unsupported-file`: TSX/JSX isn't supported by this version of the standard; keep UI code out of checked modules or wait for a release that supports it.

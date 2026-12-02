@@ -183,7 +183,7 @@ const describeBoundary = (violation: BoundaryViolation): Described => {
   return {
     message: `${source} imports ${to.module}, which standard.json does not allow.`,
     fix:
-      `Depend on an allowed module instead; if ${from.module} really needs ${to.module}, the design must add the edge in a map slice.`
+      `Depend on an allowed module instead; if ${from.module} really needs ${to.module}, add the edge to standard.json's mayUse, which is a reviewed change to the map.`
   }
 }
 
@@ -205,7 +205,7 @@ const coverageFinding = (violation: typeof CoverageViolation.Type): Finding => (
   file: violation.path,
   severity: severityOf(violation.effective_severity),
   message: `${folderOf(violation.path)} is in no module.`,
-  fix: "Move it into an existing module; a new module needs a map slice in the design."
+  fix: "Move it into an existing module, or declare a new module for it in standard.json, which is a reviewed change to the map."
 })
 
 // Every other check.* kind becomes fallow:<issue id>.

@@ -4,7 +4,7 @@ Status: accepted · Since: 0.1.0
 
 ## Context
 
-The standard's projects are written in Effect v4 (decision 9) on TypeScript 7. Effect's own diagnostics catch mistakes
+The standard's projects are written in Effect v4 on TypeScript 7. Effect's own diagnostics catch mistakes
 the compiler can't see: an Effect that is created and never run, missing services, untyped failures. On TypeScript 7
 those diagnostics come only from `@effect/tsgo`; `@effect/language-service` refuses TypeScript 7.
 

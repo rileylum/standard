@@ -82,6 +82,19 @@ export const docsWithoutUpstreamLink = ruleDocs.pipe(
   )
 )
 
+/** Words from the process that built this package, which mean nothing to a consumer reading its docs (R13). */
+const WORKFLOW_TERMS = /\b(?:a|any|each|map|the|this) slices?\b|\bthe design\b|\bdesign decision\b|\bGate [12]\b|\bimplementer\b|\bdecision \d+\b/iu
+
+/** Every doc the package ships under docs/ (rule docs, ADRs, guides) that uses a workflow term, as "path: line". */
+export const docsWithWorkflowTerms = Effect.gen(function*() {
+  const files = yield* Files
+  const paths = (yield* files.list(docsDir)).filter((path) => path.endsWith(".md"))
+  const texts = yield* Effect.forEach(paths, (path) => files.read(`${docsDir}/${path}`).pipe(Effect.map((text) => ({ path, text }))))
+  return texts.flatMap(({ path, text }) =>
+    text.split("\n").filter((line) => WORKFLOW_TERMS.test(line)).map((line) => `${path}: ${line.trim()}`)
+  )
+})
+
 const versionParts = (version: string): ReadonlyArray<number> => version.split(".").map(Number)
 
 /** Whether version a is later than b; both are MAJOR.MINOR.PATCH. */

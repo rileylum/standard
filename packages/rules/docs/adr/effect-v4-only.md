@@ -4,8 +4,8 @@ Status: accepted · Since: 0.1.0
 
 ## Context
 
-Effect 4 folded the v3 satellite packages into `effect` itself (`effect/unstable/*`), and renamed much of the v3 API
-(decision 9). An agent trained on v3 code reaches for the old packages and for hand-rolled versions of what Effect
+Effect 4 folded the v3 satellite packages into `effect` itself (`effect/unstable/*`), and renamed much of the v3 API.
+An agent trained on v3 code reaches for the old packages and for hand-rolled versions of what Effect
 provides: `_tag` comparisons instead of `Match` or `catchTag`, literal `_tag` objects instead of constructors, service
 constructors imported instead of layers provided.
 

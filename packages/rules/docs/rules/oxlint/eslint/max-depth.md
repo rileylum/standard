@@ -7,7 +7,7 @@ since: 0.1.0
 
 # oxlint:eslint/max-depth
 
-oxlint's built-in `max-depth`, set to `max: 4` (decision 17).
+oxlint's built-in `max-depth`, set to `max: 4`.
 
 **What it catches:** blocks nested more than 4 deep.
 

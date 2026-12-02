@@ -5,8 +5,7 @@ Status: accepted · Since: 0.1.0
 ## Context
 
 A range lets the same commit install different code on different days, so a green `check` stops meaning the same
-thing (decision 20: dependencies exactly pinned). The standard pins its own engines exactly for the same reason
-(decision 17 pins fallow, decision 9 pins Effect "exact version"). Two packages cross from the standard into the
+thing. The standard pins its own engines exactly for the same reason, fallow and Effect included. Two packages cross from the standard into the
 project: `effect`, which the project's code is written in, and `typescript`, which `effect-tsgo diagnostics` finds
 in the project's own `node_modules` rather than in the standard's install.
 

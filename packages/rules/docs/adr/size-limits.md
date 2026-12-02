@@ -5,7 +5,7 @@ Status: accepted · Since: 0.1.0
 ## Context
 
 Long functions, deep nesting and long parameter lists are where agents and people both lose track of a change.
-Decision 17 sets fixed limits rather than leaving size to review.
+The standard sets fixed limits rather than leaving size to review.
 
 ## Decision
 

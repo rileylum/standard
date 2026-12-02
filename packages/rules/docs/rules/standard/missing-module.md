@@ -15,7 +15,7 @@ would keep allowing edges to a module that no longer exists.
 **Example:** `billing is declared but src/billing/ does not exist.`
 
 **Fix:** remove the module from `standard.json` (and from every `mayUse` that names it), or restore the folder.
-Removing a module only narrows the map, so any slice may do it.
+Removing a module only narrows the map, so any change may do it.
 
 **Baselinable:** No. The map must match the tree.
 

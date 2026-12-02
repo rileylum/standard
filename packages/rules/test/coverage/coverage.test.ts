@@ -9,6 +9,7 @@ import { packageDir } from "../support/index.ts"
 import {
   docsSinceAfter,
   docsWithoutUpstreamLink,
+  docsWithWorkflowTerms,
   effectRuleIds,
   packageVersion,
   fallowRuleIds,
@@ -33,6 +34,11 @@ describe("the shipped catalog: every doc", () => {
       const version = yield* packageVersion
       expect(version).toMatch(/^\d+\.\d+\.\d+$/u)
       expect(yield* docsSinceAfter(version)).toEqual([])
+    }).pipe(Effect.provide(platformLayer)))
+
+  it.effect("says what to change in the project's terms, never in the terms of the workflow that built the package", () =>
+    Effect.gen(function*() {
+      expect(yield* docsWithWorkflowTerms).toEqual([])
     }).pipe(Effect.provide(platformLayer)))
 
   it.effect("the since check catches a doc ahead of the version", () =>

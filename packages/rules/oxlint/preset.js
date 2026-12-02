@@ -11,7 +11,7 @@ import { defineConfig } from "oxlint";
  */
 const plugin = (name, path) => ({ name, specifier: new URL(path, import.meta.url).href });
 
-/** Effect v3-era packages that v4 folded into effect itself (decision 9). */
+/** Effect v3-era packages that v4 folded into effect itself. */
 const oldEffectPackages = ["@effect/platform", "@effect/rpc", "@effect/cluster", "@effect/sql"].map((name) => ({
 	name,
 	message: `${name} is an Effect v3 package; Effect 4 ships it inside effect (effect/unstable/*).`,
@@ -57,7 +57,7 @@ const platformAllowed = {
 };
 
 /**
- * Decision 17's size limits.
+ * The size limits (docs/adr/size-limits.md).
  * @type {Rules}
  */
 const size = {
@@ -86,7 +86,7 @@ const antiSlop = {
 };
 
 /**
- * The standard's oxlint preset: Cloudflare's config, decision 17's size limits, the platform boundary,
+ * The standard's oxlint preset: Cloudflare's config, the size limits, the platform boundary,
  * the Effect v4 and barrel bans, and the vendored anti-slop rules. check runs it with `oxlint -c`.
  */
 export default defineConfig({
@@ -104,7 +104,7 @@ export default defineConfig({
 		...antiSlop,
 		"standard/no-export-all": "error",
 		"standard/no-root-reexport": "error",
-		// Off until its run on Effect code is judged (design P6; UPSTREAM.md records the run).
+		// Off until its run on Effect code is judged (UPSTREAM.md records the run).
 		"quality/no-object-parameters": "off",
 	},
 	overrides: [

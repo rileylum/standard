@@ -124,7 +124,8 @@ every run. Every way the map and the tree can disagree is a finding:
 | an import the map doesn't allow | `standard:forbidden-dependency` |
 | modules that may use each other, directly or through others | `standard:module-cycle` |
 
-Removing a module or an edge only makes the map stricter, and any change may do it. Adding one is a design decision.
+Removing a module or an edge only makes the map stricter, and any change may do it. Adding one widens the map:
+make it a change of its own, so it gets reviewed as one.
 `docs/adr/context-map.md` in the package has the reasoning.
 
 ## Run check

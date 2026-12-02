@@ -10,7 +10,7 @@ since: 0.1.0
 Reported on `standard.json`, once per group of modules that may use each other.
 
 **What it catches:** a cycle in the `mayUse` graph: `billing` may use `platform` and `platform` may use `billing`,
-directly or through other modules. Architecture decision 1 allows no module cycles. fallow's own
+directly or through other modules. The standard allows no module cycles. fallow's own
 `circular-dependency` only sees cycles between files, so two modules can depend on each other through different
 files without it noticing; this rule reads the map itself.
 

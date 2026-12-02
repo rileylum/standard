@@ -66,7 +66,7 @@ describe("acl/fallow decode on recordings", () => {
         file: "src/reports/summary.ts",
         severity: "error",
         message: "src/reports/ is in no module.",
-        fix: "Move it into an existing module; a new module needs a map slice in the design."
+        fix: "Move it into an existing module, or declare a new module for it in standard.json, which is a reviewed change to the map."
       }])
     }))
 
@@ -81,7 +81,7 @@ describe("acl/fallow decode on recordings", () => {
         severity: "error",
         message: "billing imports ledger, which standard.json does not allow.",
         fix:
-          "Depend on an allowed module instead; if billing really needs ledger, the design must add the edge in a map slice."
+          "Depend on an allowed module instead; if billing really needs ledger, add the edge to standard.json's mayUse, which is a reviewed change to the map."
       }])
     }))
 

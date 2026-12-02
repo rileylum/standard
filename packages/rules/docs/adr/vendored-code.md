@@ -10,7 +10,7 @@ package's check reports 40 findings in that folder, mostly `eslint/curly` and `a
 rules' own AST checks.
 
 Fixing them would make the copy drift from upstream, so every re-sync would turn into a merge. Excluding the folder
-from check (an ignore pattern) would hide it from every rule, including new ones, which decision 19 treats as
+from check (an ignore pattern) would hide it from every rule, including new ones, which the no-suppressions ADR treats as
 weakening.
 
 ## Decision

@@ -7,7 +7,7 @@ since: 0.1.0
 
 # oxlint:anti-slop-effect/no-manual-effect-error-tag
 
-Vendored from anti-slop's Effect plugin, registered here for the first time (decision 17).
+Vendored from anti-slop's Effect plugin, which this package registers.
 
 **What it catches:** a comparison or `switch` on `_tag` inside `Effect.catch`.
 

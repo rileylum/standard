@@ -7,7 +7,7 @@ since: 0.1.0
 
 # oxlint:eslint/max-lines
 
-oxlint's built-in `max-lines`, set to `max: 400` with `skipBlankLines` and `skipComments` (decision 17).
+oxlint's built-in `max-lines`, set to `max: 400` with `skipBlankLines` and `skipComments`.
 
 **What it catches:** a file longer than 400 lines, not counting blank lines and comments.
 

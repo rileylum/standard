@@ -1,7 +1,7 @@
 // @ts-check
 import { defineRule, eslintCompatPlugin } from "@oxlint/plugins";
 
-/** Decision 2: every export names what it exports, so a module's surface is readable from its index.ts. */
+/** Every export names what it exports, so a module's surface is readable from its index.ts. */
 export const noExportAllRule = defineRule({
 	meta: {
 		type: "problem",
@@ -35,7 +35,7 @@ function isRootFile(filename, cwd) {
 }
 
 /**
- * Decision 2: no root barrels. A module's own index.ts may re-export its internals; only the project's root
+ * No root barrels. A module's own index.ts may re-export its internals; only the project's root
  * file (index.ts or src/index.ts) may not. The rule decides this itself: the preset's override globs resolve
  * from the preset's folder, not the project's.
  */

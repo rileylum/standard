@@ -7,7 +7,7 @@ since: 0.1.0
 
 # oxlint:eslint/complexity
 
-oxlint's built-in `complexity`, set to `max: 12` by the preset (decision 17).
+oxlint's built-in `complexity`, set to `max: 12` by the preset.
 
 **What it catches:** a function whose cyclomatic complexity is above 12.
 

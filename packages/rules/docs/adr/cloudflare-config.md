@@ -4,7 +4,7 @@ Status: accepted · Since: 0.1.0
 
 ## Context
 
-Decision 17 names `@cloudflare/oxlint-config` as the lint base. It extends the nkzw base, which brings type-aware
+The standard uses `@cloudflare/oxlint-config` as its lint base. It extends the nkzw base, which brings type-aware
 rules (`no-floating-promises`, `switch-exhaustiveness-check`, `no-unsafe-*`), most of anti-slop's generic rules (as
 `quality/*`), and react, jsx-a11y and vitest rules that stay inert without JSX or tests.
 
@@ -15,7 +15,7 @@ rules (`no-floating-promises`, `switch-exhaustiveness-check`, `no-unsafe-*`), mo
   project's `.eslintignore` can't take files out of the lint; only the preset's `ignorePatterns` (`node_modules`) do. Rules it enables and the standard doesn't change are *inherited*: their catalog entries are
   generated (`docs/rules/oxlint/inherited/`), their message is oxlint's own, and their doc links the rule's upstream page.
 - On top, the standard adds rules oxlint or Cloudflare don't have: the anti-slop rules Cloudflare lacks
-  (`anti-slop/*`, vendored), and its own plugin, `oxlint/plugins/standard/`, for decision 2's bans on `export *` and
+  (`anti-slop/*`, vendored), and its own plugin, `oxlint/plugins/standard/`, for the bans on `export *` and
   root barrels (`standard/no-export-all`, `standard/no-root-reexport`).
 - `quality/no-object-parameters` is off until it has been judged on Effect code (`plugins/anti-slop/UPSTREAM.md`).
 - Each rule the standard adds or configures has a hand-written doc and a violation fixture.

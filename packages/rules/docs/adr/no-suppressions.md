@@ -4,7 +4,7 @@ Status: accepted · Since: 0.1.0
 
 ## Context
 
-Decision 19 says "no inline suppressions". Each engine `check` runs has its own comment that switches a rule off for
+The standard allows no inline suppressions. Each engine `check` runs has its own comment that switches a rule off for
 a line or a file, so the standard's rules can be weakened one comment at a time, out of sight of review. fallow's own
 `added-suppression` check only runs in `fallow audit` on a diff and defaults to a warning, and edit hooks only see an
 agent's edits in a session: a suppression from a human, a merge or a script would still pass CI.

@@ -4,7 +4,7 @@ Status: accepted · Since: 0.1.0
 
 ## Context
 
-Every new rule ships with a baseline (decision 22): a release that adds or tightens a rule must not break a consumer's
+Every new rule ships with a baseline: a release that adds or tightens a rule must not break a consumer's
 build on violations that already exist. Of the engines `check` runs, only fallow has a baseline of its own; oxlint,
 tsc and effect-tsgo have none. A baseline is also the easiest place to hide new problems, so it must only ever shrink,
 except when the standard itself brings in a rule.

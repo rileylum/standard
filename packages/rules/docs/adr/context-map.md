@@ -4,7 +4,7 @@ Status: accepted · Since: 0.1.0
 
 ## Context
 
-Decision 1 asks for one place that declares the module graph. Decision 17 picks fallow to enforce boundaries, unused
+The standard asks for one place that declares the module graph, and uses fallow to enforce boundaries, unused
 code, duplication and complexity, with per-module test zones generated rather than hand-written, and keeps
 dependency-cruiser as the swap-back. fallow's boundary rules can't carry custom messages, files outside every zone are
 unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-all.
@@ -24,18 +24,19 @@ unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-al
   (or `index.js`, for a JavaScript module such as the package's `oxlint/`). Adding an entry widens the map, so it is
   reviewed like a new edge; a glob could otherwise keep files alive that nobody listed, and an entry that matches
   nothing would quietly keep nothing alive.
-- The `mayUse` graph has no cycles (decision 1): a cycle, direct or through other modules, is
+- The `mayUse` graph has no cycles: a cycle, direct or through other modules, is
   `standard:module-cycle`, whatever the files import.
 - Map drift is a failing finding: `standard:missing-module`, `standard:unmapped-file`,
   `standard:forbidden-dependency`, and (from the edges pass) `standard:unused-dependency`. None can be baselined.
-- Widening the map (a new module or edge) belongs to the design, in a map slice. Narrowing is allowed in any slice.
+- Widening the map (a new module, edge or entry) is a change to `standard.json` of its own, reviewed as such. Narrowing
+  is allowed in any change.
 - `fallow/base.json` keeps unused code and duplication on, cognitive complexity at 15, and turns off the CRAP score
   (no coverage data in a static check) and the policy detector (no rule packs). Every other fallow finding is
   `fallow:<issue>`.
 - `fallow/base.json` also turns off `duplicate-exports` (fallow:duplicate-export). Every module is reached only
   through its own `index.ts`, so modules are namespaces: the same name in two entries (each acl adapter's `make`
   and `decode`, `baseline.read` and `pins.read`) is the shared shape the standard asks for, and importers alias it. The ambiguity the rule guards
-  against comes from `export *` and root barrels, which decision 2 already bans (`standard/no-export-all`,
+  against comes from `export *` and root barrels, which the standard already bans (`standard/no-export-all`,
   `standard/no-root-reexport`).
 - Inline suppressions are not allowed; `standard:inline-suppression` reports them.
 - TSX and JSX are out of scope for this version: every `.tsx` or `.jsx` file is `standard:unsupported-file`, so UI
@@ -43,7 +44,8 @@ unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-al
 
 ## Consequences
 
-- An agent that meets a forbidden import can't widen the map to get past it; it stops and the design is revisited.
+- Whoever meets a forbidden import can't quietly widen the map to get past it: the edge is a reviewed change to
+  `standard.json`, or the code changes.
 - `check` runs fallow twice: once with the real allow lists, and once, unscoped, with every allow list empty, which
   reports each real import edge for `standard:unused-dependency`.
 - Upgrading fallow can add issue kinds. Each needs a catalog entry (`fallow/gen-docs.ts` writes them) before the
