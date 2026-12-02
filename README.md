@@ -101,6 +101,11 @@ each one may import:
   module that needs something from one imports it through that module's index. Adding or widening an entries glob
   widens the map, like adding an edge.
 
+**Entry points.** fallow decides what code is live by walking imports from the entry points: your `package.json`'s
+`main`, `bin` and `exports`, plus every test file, every single-file module (`src/main.ts`) and each module's
+`entries`. A project with none of `main`, `bin` or `exports` has no entry point but its tests, so `check` reports its
+live code as `fallow:unused-file`. Declare where your code starts in `package.json`, or as `entries`.
+
 Each module's `testing/` folder holds its test layers and fakes. `check` regenerates fallow's config from this map on
 every run. Every way the map and the tree can disagree is a finding:
 

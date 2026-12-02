@@ -241,6 +241,12 @@ const locationOf = (item: CheckItem): Pick<Finding, "file" | "line" | "col"> => 
 
 const withFix = (fix: string | undefined): Pick<Finding, "fix"> => fix === undefined ? {} : { fix }
 
+/**
+ * Rules whose catalog fix replaces fallow's action. fallow says "Delete this file" for an unused file, but a file a
+ * tool loads by path is live code: the catalog's fix names both ways out (R7).
+ */
+const CATALOG_FIX_ONLY: ReadonlySet<string> = new Set(["unused-file"])
+
 const checkFindings = (key: CheckKey, items: ReadonlyArray<CheckItem>): ReadonlyArray<Finding> => {
   const kind = CHECK_KINDS[key]
   return items.map((item) => {
@@ -251,7 +257,7 @@ const checkFindings = (key: CheckKey, items: ReadonlyArray<CheckItem>): Readonly
       ...locationOf(item),
       severity: severityOf(item.effective_severity),
       message: detail === undefined ? `${kind.description}.` : `${kind.description}: ${detail}.`,
-      ...withFix(fixOf(item.actions))
+      ...withFix(CATALOG_FIX_ONLY.has(kind.id) ? undefined : fixOf(item.actions))
     }
   })
 }

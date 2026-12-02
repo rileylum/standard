@@ -20,7 +20,12 @@ type RegistryEntry = typeof RegistryEntry.Type
 const decodeRegistry = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ issue_types: Schema.Array(RegistryEntry) })))
 
 /** Rules whose doc is written by hand, because this package configures them. The generator leaves them alone. */
-const HAND_WRITTEN: ReadonlySet<string> = new Set(["high-cognitive-complexity", "code-duplication", "unused-export"])
+const HAND_WRITTEN: ReadonlySet<string> = new Set([
+  "high-cognitive-complexity",
+  "code-duplication",
+  "unused-export",
+  "unused-file"
+])
 
 const docsDir = fileURLToPath(new URL("../docs/rules/fallow/", import.meta.url))
 const registryFile = fileURLToPath(import.meta.resolve("fallow/issue-registry.json"))

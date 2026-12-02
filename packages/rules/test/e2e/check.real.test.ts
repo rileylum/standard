@@ -186,6 +186,24 @@ describe("check on fixture copies", () => {
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
+describe("fix text", () => {
+  it.effect("no main, bin or exports → unused-file on live code, with the catalog's fix naming entry points", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const manifest = yield* read(`${root}/package.json`)
+      yield* write(root, "package.json", manifest.replace(/\n\s*"main": "[^"]*",/u, ""))
+      const run = yield* check(root, ["--format", "json"])
+      const parsed: { readonly findings: ReadonlyArray<Finding & { readonly fix?: string }> } = JSON.parse(run.stdout)
+      const unused = parsed.findings.filter((finding) => finding.rule === "unused-file")
+      expect(unused.map((finding) => finding.file)).toContain("src/billing/index.ts")
+      for (const finding of unused) {
+        expect(finding.fix).toBe(
+          "Delete this file if nothing loads it; otherwise declare it as an entry point (package.json main/bin/exports, or entries in standard.json)"
+        )
+      }
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
 describe("check stops with exit 2 when it can't give a verdict", () => {
   it.effect("a removed rule doc → exit 2 naming the rule", () =>
     Effect.gen(function*() {
