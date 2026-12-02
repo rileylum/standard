@@ -110,7 +110,7 @@ TypeScript errors, Effect diagnostics at error severity, and the standard's own 
 - `standard:module-cycle`: Merge the modules, or move what they share into a third module both may use; use an event only to break a cycle.
 - `standard:typescript-version`: Declare typescript in the root package.json's devDependencies at exactly the version @standard/rules pins (its own package.json's typescript).
 - `standard:unmapped-file`: Move it into an existing module; a new module needs a map slice in the design.
-- `standard:unpinned-dependency`: Pin the dependency to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a tag or commit (#v1.2.3).
+- `standard:unpinned-dependency`: Pin the dependency to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a v<semver> tag (#v1.2.3) or a full 40-character commit sha.
 - `standard:unused-dependency`: Remove the module from the importer's mayUse in standard.json.
 - `ts:type-error`: Change the code until TypeScript accepts it; don't widen types to any, cast, or suppress the error.
 

@@ -61,17 +61,30 @@ export const read = (
 const EXACT = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
 const GIT = /^(?:git\+[a-z]+:|git:|github:|gitlab:|bitbucket:|[\w.-]+\/[\w.-]+(?:#|$))/
 
-/** A git spec is pinned when its fragment names a ref (tag or sha), with or without &path:…; #semver:… is a range. */
-const gitPinned = (spec: string): boolean => {
+/** A full commit sha: a short one can grow ambiguous, and a branch name moves. */
+const COMMIT_SHA = /^[0-9a-f]{40}$/u
+/** A release tag, v<semver>: #v1.2.3. */
+const VERSION_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u
+
+/** The ref a git spec's fragment names (#<ref>&path:…), if any: the one fragment part that isn't key:value. */
+const gitRef = (spec: string): string | undefined => {
   const hash = spec.indexOf("#")
-  if (hash === -1) {
-    return false
-  }
-  const parts = spec.slice(hash + 1).split("&")
-  return parts.some((part) => part.length > 0 && !part.includes(":")) && !parts.some((part) => part.startsWith("semver:"))
+  return hash === -1 ? undefined : spec.slice(hash + 1).split("&").find((part) => part.length > 0 && !part.includes(":"))
 }
 
-/** Exact versions, workspace:* (or an exact workspace: version), local paths, npm aliases at an exact version, and git refs. */
+/**
+ * A git spec is pinned only when its ref is a 40-character commit sha or a v<semver> tag (R4): a branch, a short sha,
+ * any other tag, #semver:… or no ref at all can move.
+ */
+const gitPinned = (spec: string): boolean => {
+  const ref = gitRef(spec)
+  return ref !== undefined && (COMMIT_SHA.test(ref) || VERSION_TAG.test(ref))
+}
+
+/** The standard itself, which the growth check reads its version from. */
+const STANDARD = "@standard/rules"
+
+/** Exact versions, workspace:* (or an exact workspace: version), local paths, npm aliases at an exact version, and git commits or v<semver> tags. */
 export const isPinned = (spec: string): boolean => {
   if (spec.startsWith("workspace:")) {
     return spec === "workspace:*" || EXACT.test(spec.slice("workspace:".length))
@@ -122,8 +135,22 @@ const unpinned = (pkg: PackageJson, dep: Dependency): Finding =>
     dep,
     rule: "unpinned-dependency",
     message: `${dep.name} is declared as "${dep.spec}" in ${dep.section}, which is not an exact version.`,
-    fix: `Pin ${dep.name} to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a tag or commit (#v1.2.3).`
+    fix: `Pin ${dep.name} to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a v<semver> tag (#v1.2.3) or a full 40-character commit sha.`
   })
+
+/** @standard/rules as a git dependency must name a release tag: the growth check reads the standard's version from it. */
+const standardUntagged = (pkg: PackageJson, dep: Dependency): Finding =>
+  finding({
+    pkg,
+    dep,
+    rule: "unpinned-dependency",
+    message: `${STANDARD} is declared as "${dep.spec}" in ${dep.section}; the standard must be pinned to a release tag, ` +
+      "because the baseline growth check reads the standard's version from it.",
+    fix: `Pin ${STANDARD} to a release tag, e.g. "…/standard.git#v0.1.0&path:packages/rules", not a commit or branch.`
+  })
+
+const isUntaggedStandard = (dep: Dependency): boolean =>
+  dep.name === STANDARD && GIT.test(dep.spec) && gitPinned(dep.spec) && !VERSION_TAG.test(gitRef(dep.spec) ?? "")
 
 const EFFECT_4 = /^4\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
@@ -163,6 +190,7 @@ const rootTypescript = (root: PackageJson | undefined, typescript: string): Read
 const perPackage = (pkg: PackageJson): ReadonlyArray<Finding> =>
   dependencies(pkg).flatMap((dep) => [
     ...(isPinned(dep.spec) ? [] : [unpinned(pkg, dep)]),
+    ...(isUntaggedStandard(dep) ? [standardUntagged(pkg, dep)] : []),
     ...(dep.name === "effect" && !EFFECT_4.test(dep.spec) ? [effectVersion(pkg, dep)] : [])
   ])
 

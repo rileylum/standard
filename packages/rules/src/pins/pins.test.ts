@@ -36,7 +36,7 @@ describe("pins.check: unpinned-dependency", () => {
     })
   }
 
-  it("a git dependency is pinned with #<tag or sha>, with or without &path:", () => {
+  it("a git dependency is pinned only with a 40-character sha or a v<semver> tag, with or without &path:", () => {
     const pinned = [
       "git+ssh://git@example.com/org/standard.git#v0.1.0&path:packages/rules",
       "git+ssh://git@example.com/org/standard.git#v0.1.0",
@@ -46,10 +46,28 @@ describe("pins.check: unpinned-dependency", () => {
     const unpinned = [
       "git+ssh://git@example.com/org/standard.git",
       "git+ssh://git@example.com/org/standard.git#path:packages/rules",
-      "git+ssh://git@example.com/org/standard.git#semver:^1.0.0"
+      "git+ssh://git@example.com/org/standard.git#semver:^1.0.0",
+      "github:org/repo#main",
+      "git+ssh://git@h/o/r.git#main&path:packages/rules",
+      "git+https://example.com/org/repo.git#0123abc",
+      "github:org/repo#release-1"
     ]
     expect(pinned.filter((spec) => !isPinned(spec))).toEqual([])
     expect(unpinned.filter(isPinned)).toEqual([])
+  })
+
+  it("@standard/rules pinned to a commit, not a v<semver> tag → unpinned-dependency saying the growth check needs the tag", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567"
+    const spec = (ref: string) => `git+ssh://git@example.com/org/standard.git#${ref}&path:packages/rules`
+    const findings = (ref: string) =>
+      check([pkg("package.json", { devDependencies: { "@standard/rules": spec(ref), typescript: "7.0.2" } })], {
+        typescript: "7.0.2"
+      })
+    const [onSha] = findings(sha)
+    expect(onSha?.rule).toBe("unpinned-dependency")
+    expect(onSha?.message).toContain("release tag")
+    expect(findings("v0.1.0")).toEqual([])
+    expect(findings("main").map((finding) => finding.rule)).toEqual(["unpinned-dependency"])
   })
 
   it("covers dependencies, devDependencies and optionalDependencies of every package.json", () => {

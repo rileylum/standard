@@ -1,6 +1,6 @@
 ---
 id: standard:unpinned-dependency
-fix: Pin the dependency to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a tag or commit (#v1.2.3).
+fix: Pin the dependency to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a v<semver> tag (#v1.2.3) or a full 40-character commit sha.
 adr: dependencies
 since: 0.1.0
 ---
@@ -11,10 +11,14 @@ Reported on a `package.json`, at the dependency's line.
 
 **What it catches:** a dependency, devDependency or optionalDependency, in any `package.json` git sees under the
 root, whose spec can resolve to more than one version: `^1.2.0`, `~1`, `>=2`, `*`, `latest` or any other tag or
-range, a git URL with no `#<tag or sha>`, or `#semver:…`.
+range; a git URL with no ref, `#semver:…`, a branch (`#main`), a short sha, or a tag that isn't `v<semver>`. A
+branch or a loose tag can move, so the same `package.json` would install different code.
 
 **Allowed:** an exact version (`1.2.3`, prereleases included), `workspace:*`, `npm:<name>@<exact>`, `file:` and
-`link:` paths, and a git dependency pinned to a ref: `git+ssh://…/standard.git#v0.1.0&path:packages/rules`.
+`link:` paths, and a git dependency pinned to a full 40-character commit sha or a `v<semver>` tag:
+`git+ssh://…/standard.git#v0.1.0&path:packages/rules`. `@standard/rules` itself, as a git dependency, must be pinned
+to a `v<semver>` tag: the baseline growth check reads the standard's version from that tag, so a commit pin is
+reported too.
 `peerDependencies` are not checked: a peer range states what a package works with, not what gets installed.
 
 **Fix:** replace the spec with the exact version in your lockfile, and keep it exact when you upgrade.
