@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "counts": {
+    "effect:globalErrorInEffectFailure": {
+      "src/billing/legacy.ts": 2
+    }
+  }
+}
