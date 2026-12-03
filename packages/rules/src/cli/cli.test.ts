@@ -4,7 +4,7 @@ import { Effect, Layer, Option, Ref } from "effect"
 import { BASELINE_FILE, BaselineInvalid, encode } from "../baseline/index.ts"
 import type { Baseline } from "../baseline/index.ts"
 import { MissingCatalogEntry } from "../catalog/index.ts"
-import { EngineFailed } from "../findings/index.ts"
+import { EngineFailed, TsconfigInvalid, TsconfigMissing } from "../findings/index.ts"
 import type { Engine, EngineContext, Finding, TsconfigReport } from "../findings/index.ts"
 import { MapInvalid, MapMissing } from "../map/index.ts"
 import { NotAGitRepo } from "../affected/index.ts"
@@ -371,6 +371,15 @@ describe("describeFailure", () => {
     const message = describeFailure(new MapMissing({ root: "/work/app" }))
     expect(message).toContain("No standard.json in /work/app")
     expect(message).toContain("--root")
+  })
+
+  it("a missing tsconfig.json says to create one that extends the base; an invalid one passes on tsc's lines", () => {
+    expect(describeFailure(new TsconfigMissing({ root: "/work/app" }))).toContain(
+      `{ "extends": "@standard/rules/tsconfig/base.json", "include": ["src"] }`
+    )
+    const invalid = describeFailure(new TsconfigInvalid({ errors: ["tsconfig.json(3,24): error TS5023: Unknown compiler option 'bogusOpt'."] }))
+    expect(invalid).toContain("  tsconfig.json(3,24): error TS5023: Unknown compiler option 'bogusOpt'.")
+    expect(invalid).not.toContain("bug in @standard/rules")
   })
 
   it("points a missing standard.json at files the package ships, not the repo's README", () => {

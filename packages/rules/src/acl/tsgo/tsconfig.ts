@@ -1,6 +1,6 @@
-import { dirname, resolve } from "node:path"
+import { dirname, isAbsolute, resolve } from "node:path"
 import { Effect, Option, Schema } from "effect"
-import { Unsupported } from "../../findings/index.ts"
+import { TsconfigInvalid, TsconfigMissing, Unsupported } from "../../findings/index.ts"
 import type { EngineFailed, Finding, TsconfigReport } from "../../findings/index.ts"
 import { Files, Process } from "../../platform/index.ts"
 import type { PackageBin } from "../../platform/index.ts"
@@ -19,6 +19,13 @@ const TSC: PackageBin = { pkg: "typescript", bin: "tsc" }
 
 /** The arguments that print the project's config as tsc resolves it. */
 export const showConfigArgs: ReadonlyArray<string> = ["-p", CONFIG, "--showConfig"]
+
+/**
+ * The arguments that make tsc report what's wrong with the config without type-checking: --showConfig prints a config
+ * with an unknown option or a syntax error and exits 0, but --listFilesOnly reports them and exits 1. It still builds
+ * the program, so a generateTrace in the config is turned off, as for the type check.
+ */
+const configErrorArgs: ReadonlyArray<string> = ["-p", CONFIG, "--listFilesOnly", "--pretty", "false", "--generateTrace", "null"]
 
 /** R11's message: one tsconfig.json must hold the project's sources. */
 export const SOLUTION_REFUSED = "check needs one tsconfig.json that includes the project's sources; solution-style " +
@@ -319,19 +326,42 @@ export const decodeShown = (stdout: string): Effect.Effect<Shown, EngineFailed> 
 export const rootFiles = (shown: Shown): ReadonlyArray<string> =>
   (shown.files ?? []).map((file) => file.replace(/^\.\//u, ""))
 
+/** What tsc says is wrong with the config: its output without the list of files it would check. */
+const configErrors = (stdout: string, stderr: string): ReadonlyArray<string> =>
+  `${stdout}\n${stderr}`.split("\n").map((line) => line.trimEnd()).filter((line) => line.trim() !== "" && !isAbsolute(line.trim()))
+
+/** A config check can't type-check the project through: none at the root, or one tsc reports errors in. */
+const unusable = (root: string, listed: { readonly code: number; readonly stdout: string; readonly stderr: string }) =>
+  Effect.gen(function*() {
+    const files = yield* Files
+    if (!(yield* files.exists(`${root}/${CONFIG}`).pipe(Effect.mapError((error) => failed(error.message))))) {
+      return yield* new TsconfigMissing({ root })
+    }
+    if (listed.code !== 0) {
+      return yield* new TsconfigInvalid({ errors: configErrors(listed.stdout, listed.stderr) })
+    }
+  })
+
+type ConfigFailure = EngineFailed | Unsupported | TsconfigMissing | TsconfigInvalid
+
 /**
  * Checks the project's tsconfig.json against the package's base: standard:tsconfig-drift findings, the files tsc
- * takes as the project's own, and the configs in its extends chain; or Unsupported for a solution-style config. When
- * tsc can't show the config (no tsconfig.json, say), there's nothing to compare: the tsc engine reports that error.
+ * takes as the project's own, and the configs in its extends chain. It refuses a solution-style config (Unsupported),
+ * a missing one (TsconfigMissing) and one tsc reports errors in (TsconfigInvalid), since check can't type-check the
+ * project through any of them.
  */
-export const checkTsconfig = (root: string): Effect.Effect<TsconfigReport, EngineFailed | Unsupported, Process | Files> =>
+export const checkTsconfig = (root: string): Effect.Effect<TsconfigReport, ConfigFailure, Process | Files> =>
   Effect.gen(function*() {
     const process = yield* Process
-    const result = yield* process.runBin(TSC, showConfigArgs, root).pipe(Effect.mapError((error) => failed(error.message)))
+    const [result, listed] = yield* Effect.all([
+      process.runBin(TSC, showConfigArgs, root),
+      process.runBin(TSC, configErrorArgs, root)
+    ], { concurrency: 2 }).pipe(Effect.mapError((error) => failed(error.message)))
     const shown = result.code === 0 ? Option.some(yield* decodeShown(result.stdout)) : Option.none<Shown>()
     if (Option.isSome(shown) && isSolution(shown.value)) {
       return yield* new Unsupported({ message: SOLUTION_REFUSED })
     }
+    yield* unusable(root, listed)
     const { path, base } = yield* readBase
     const walked = yield* chainOf(root, path)
     return {

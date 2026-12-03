@@ -160,7 +160,7 @@ pnpm exec check --affected         # lint and analyse only what this branch chan
 
 Exit codes: `0` when no error is left after the baseline (warnings alone pass), `1` when at least one is, and `2` when
 `check` couldn't give a verdict: a rule with no catalog entry, an engine that failed, a missing or invalid
-`standard.json` or `package.json`, or not being in a git repository. `check` needs a git repository in every mode,
+`standard.json`, `package.json` or `tsconfig.json` (with tsc's own error), or not being in a git repository. `check` needs a git repository in every mode,
 because it lists the project's files through git: in a new project, run `git init` and commit the files first.
 
 ### Baselines

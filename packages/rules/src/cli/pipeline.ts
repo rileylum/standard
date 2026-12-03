@@ -18,7 +18,16 @@ import { load } from "../catalog/index.ts"
 import type { Catalog, CatalogInvalid, MissingCatalogEntry } from "../catalog/index.ts"
 import { check as checkEdges } from "../edges/index.ts"
 import { ruleId } from "../findings/index.ts"
-import type { Engine, EngineContext, EngineFailed, Finding, TsconfigReport, Unsupported } from "../findings/index.ts"
+import type {
+  Engine,
+  EngineContext,
+  EngineFailed,
+  Finding,
+  TsconfigInvalid,
+  TsconfigMissing,
+  TsconfigReport,
+  Unsupported
+} from "../findings/index.ts"
 import {
   decode as decodeMap,
   MAP_FILE,
@@ -55,10 +64,12 @@ export interface Deps {
   readonly engines: (map: StandardMap) => Effect.Effect<ReadonlyArray<Engine>, never, Process | Files>
   /**
    * The project's tsconfig.json against the package's base: standard:tsconfig-drift findings, the files tsc takes as
-   * the project's own and the configs it extends; or Unsupported (exit 2) for a config check can't type-check, such as
-   * a solution-style one. It runs before the engines.
+   * the project's own and the configs it extends; or a failure (exit 2) for a config check can't type-check the
+   * project through: a solution-style one, none, or one tsc reports errors in. It runs before the engines.
    */
-  readonly tsconfig: (root: string) => Effect.Effect<TsconfigReport, EngineFailed | Unsupported, Process | Files>
+  readonly tsconfig: (
+    root: string
+  ) => Effect.Effect<TsconfigReport, EngineFailed | Unsupported | TsconfigMissing | TsconfigInvalid, Process | Files>
   /** This package's docs folder, which the catalog reads. */
   readonly docsDir: string
   /** How doc and ADR paths are shown to the consumer. */
@@ -107,6 +118,8 @@ export type PipelineFailure =
   | GrowthBaseMissing
   | AffectedBaseMissing
   | Unsupported
+  | TsconfigMissing
+  | TsconfigInvalid
 
 const compare = (a: Finding, b: Finding): number =>
   a.file.localeCompare(b.file) ||

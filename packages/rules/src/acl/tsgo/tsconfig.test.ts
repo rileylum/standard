@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer, Option, Schema } from "effect"
+import { TsconfigInvalid, TsconfigMissing } from "../../findings/index.ts"
 import { filesLayer, processLayer } from "../../platform/testing/index.ts"
 import { baseTsconfigFile } from "../engine/index.ts"
 import { checkTsconfig, decodeShown, drift, isSolution, rootFiles, Shown, SOLUTION_REFUSED, toJson } from "./index.ts"
@@ -90,13 +91,19 @@ const BASE_TEXT = readFileSync(baseTsconfigFile(), "utf8")
 const INSTALLED = `${ROOT}/node_modules/@standard/rules`
 const PACKAGE = baseTsconfigFile().replace(/\/tsconfig\/base\.json$/u, "")
 
+/** How tsc --listFilesOnly answers: the code and output it gives on its own, else the same as --showConfig. */
+interface Listed {
+  readonly code: number
+  readonly stdout: string
+}
+
 /**
- * The fake platform for checkTsconfig: tsc --showConfig answers stdout (exit code), the files are given, and
- * node_modules/@standard/rules links to this package.
+ * The fake platform for checkTsconfig: tsc --showConfig answers stdout (exit code), and so does --listFilesOnly unless
+ * listed is given; the files are given, and node_modules/@standard/rules links to this package.
  */
-const platform = (stdout: string, files: Record<string, string>, code = 0) =>
+const platform = (stdout: string, files: Record<string, string>, code = 0, listed?: Listed) =>
   Layer.mergeAll(
-    processLayer(() => ({ code, stdout, stderr: "" })),
+    processLayer((call) => ({ ...(call.args.includes("--listFilesOnly") && listed !== undefined ? listed : { code, stdout }), stderr: "" })),
     filesLayer({ [baseTsconfigFile()]: BASE_TEXT, ...files }, { [INSTALLED]: PACKAGE })
   )
 
@@ -146,12 +153,31 @@ describe("acl/tsgo checkTsconfig", () => {
       expect(error.message).toBe(SOLUTION_REFUSED)
     }).pipe(Effect.provide(platform(JSON.stringify({ compilerOptions: {}, references: [{ path: "./app" }] }), {}))))
 
-  it.effect("when tsc can't show the config → no findings and no file list here (the tsc engine reports the error)", () =>
+  it.effect("when tsc can't show the config → TsconfigInvalid with tsc's error, so check stops instead of guessing", () =>
     Effect.gen(function*() {
-      expect(yield* checkTsconfig(ROOT)).toEqual({ findings: [], files: Option.none(), configs: ["tsconfig.json"] })
+      const error = yield* Effect.flip(checkTsconfig(ROOT))
+      expect(error).toBeInstanceOf(TsconfigInvalid)
+      expect(error).toHaveProperty("errors", ["error TS5024: Compiler option 'strict' requires a value of type boolean."])
     }).pipe(Effect.provide(platform("error TS5024: Compiler option 'strict' requires a value of type boolean.", {
       [`${ROOT}/tsconfig.json`]: `{ "compilerOptions": { "strict": "yes" } }`
     }, 1))))
+
+  it.effect("an error only --listFilesOnly reports, such as an unknown option → TsconfigInvalid, without the file list", () =>
+    Effect.gen(function*() {
+      const error = yield* Effect.flip(checkTsconfig(ROOT))
+      expect(error).toBeInstanceOf(TsconfigInvalid)
+      expect(error).toHaveProperty("errors", ["tsconfig.json(3,24): error TS5023: Unknown compiler option 'bogusOpt'."])
+    }).pipe(Effect.provide(platform(showConfig, {
+      [`${ROOT}/tsconfig.json`]: `{ "extends": "@standard/rules/tsconfig/base.json", "compilerOptions": { "bogusOpt": true } }`,
+      [`${INSTALLED}/tsconfig/base.json`]: BASE_TEXT
+    }, 0, { code: 1, stdout: `tsconfig.json(3,24): error TS5023: Unknown compiler option 'bogusOpt'.\n${ROOT}/src/a.ts\n` }))))
+
+  it.effect("no tsconfig.json → TsconfigMissing, before anything else runs on it", () =>
+    Effect.gen(function*() {
+      const error = yield* Effect.flip(checkTsconfig(ROOT))
+      expect(error).toBeInstanceOf(TsconfigMissing)
+      expect(error).toHaveProperty("root", ROOT)
+    }).pipe(Effect.provide(platform(`error TS5058: The specified path does not exist: '${ROOT}/tsconfig.json'.`, {}, 1))))
 
   it.effect("configs lists the project's own chain, not the package's base under node_modules", () =>
     Effect.gen(function*() {

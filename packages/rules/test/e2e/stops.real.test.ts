@@ -137,6 +137,34 @@ describe("check stops with exit 2 and says how to fix it: the project's files", 
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
+describe("check stops with exit 2 and says how to fix it: tsconfig.json", () => {
+  it.effect("no tsconfig.json → exit 2, saying to create one that extends the standard's base", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* git(root, ["rm", "--quiet", "tsconfig.json"])
+      const run = yield* check(root)
+      expect(run.stderr).toContain("No tsconfig.json in")
+      expect(run.stderr).toContain("@standard/rules/tsconfig/base.json")
+      expect(run.code).toBe(2)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("an unknown option or a syntax error in tsconfig.json → exit 2 with tsc's error, not a bug report", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const config = yield* read(`${root}/tsconfig.json`)
+      yield* write(root, "tsconfig.json", config.replace(`"noEmit": true,`, `"noEmit": true, "bogusOpt": true,`))
+      const unknown = yield* check(root)
+      expect(unknown.stderr).toContain("error TS5023: Unknown compiler option 'bogusOpt'.")
+      expect(unknown.stderr).not.toContain("bug in @standard/rules")
+      expect(unknown.code).toBe(2)
+
+      yield* write(root, "tsconfig.json", config.replace(`"noEmit": true,`, `"noEmit": true`))
+      const syntax = yield* check(root)
+      expect(syntax.stderr).toMatch(/tsconfig\.json\(\d+,\d+\): error TS1005/u)
+      expect(syntax.code).toBe(2)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
 describe("check stops with exit 2 and says how to fix it: standard.json", () => {
   it.effect("no standard.json → exit 2, saying to create it or pass --root", () =>
     Effect.gen(function*() {

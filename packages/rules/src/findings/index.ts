@@ -48,7 +48,7 @@ export interface TsconfigReport {
   readonly findings: ReadonlyArray<Finding>
   /**
    * The files tsc takes as the project's own (--showConfig's files), relative to the root; none when tsc can't show
-   * the config, and then the tsc engine reports why.
+   * the config.
    */
   readonly files: Option.Option<ReadonlyArray<string>>
   /** tsconfig.json and every config it extends that lies under the root outside node_modules, relative to the root. */
@@ -63,6 +63,20 @@ export class EngineFailed extends Schema.TaggedError<EngineFailed>()("EngineFail
 /** The project uses something this version of check doesn't support; check stops (exit 2) with this message. */
 export class Unsupported extends Schema.TaggedError<Unsupported>()("Unsupported", {
   message: Schema.String
+}) {}
+
+/** The project has no tsconfig.json, which check type-checks it through; check stops (exit 2). */
+export class TsconfigMissing extends Schema.TaggedError<TsconfigMissing>()("TsconfigMissing", {
+  root: Schema.String
+}) {}
+
+/**
+ * TypeScript reports errors in the project's config (an unknown option, a syntax error, an include that matches
+ * nothing, a types entry it can't find), so check can't type-check the project as configured; it stops (exit 2) with
+ * tsc's own lines.
+ */
+export class TsconfigInvalid extends Schema.TaggedError<TsconfigInvalid>()("TsconfigInvalid", {
+  errors: Schema.Array(Schema.String)
 }) {}
 
 /** A tool check runs. An engine that can narrow must honour files and baseRef. */

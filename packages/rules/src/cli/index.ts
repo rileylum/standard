@@ -90,6 +90,18 @@ export const describeFailure = (failure: Failure): string =>
           "check the whole project instead: run check without --affected (in CI, the growth check needs the merge-base too)"
         ),
       Unsupported: (error) => error.message,
+      TsconfigMissing: (error) =>
+        [
+          `No tsconfig.json in ${error.root}. check type-checks the project through it (tsc and the Effect diagnostics): ` +
+          "create one there that extends the standard's base config, e.g.",
+          `  { "extends": "@standard/rules/tsconfig/base.json", "include": ["src"] }`
+        ].join("\n"),
+      TsconfigInvalid: (error) =>
+        [
+          "TypeScript reports errors in the project's tsconfig.json, so check can't type-check the project as it is configured:",
+          ...error.errors.map((line) => `  ${line}`),
+          "Fix them in tsconfig.json (or in the config or package tsc names), then run check again."
+        ].join("\n"),
       UsageError: (error) => error.message
     })
   )
