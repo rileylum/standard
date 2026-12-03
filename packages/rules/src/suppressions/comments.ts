@@ -21,9 +21,15 @@ const KEYWORDS_BEFORE_REGEX = new Set([
   "await"
 ])
 
+/** Keywords whose parenthesised condition is followed by a statement, so a `/` after its `)` starts a regex. */
+const CONDITION_KEYWORDS = new Set(["if", "while", "for", "with"])
+
+/** What last holds after the `)` that closes an if/while/for/with condition: a statement, so a regex, may follow. */
+const AFTER_CONDITION = "(condition)"
+
 /** Whether a `/` after this last significant token starts a regex literal rather than a division. */
 const regexAllowed = (last: string): boolean => {
-  if (last === "") {
+  if (last === "" || last === AFTER_CONDITION) {
     return true
   }
   if (/[\w$]$/.test(last)) {
@@ -78,6 +84,8 @@ interface State {
   last: string
   /** One entry per open template literal: the brace depth of the code inside its current ${. */
   readonly templates: Array<number>
+  /** One entry per open parenthesis: whether it opens an if/while/for/with condition. */
+  readonly parens: Array<boolean>
   readonly comments: Array<Comment>
 }
 
@@ -131,11 +139,29 @@ const readBrace = (state: State, char: string): void => {
   }
 }
 
+/**
+ * Reads a word. `for await (` is a for condition, so await right after for leaves last at for; a condition keyword
+ * after `.` is a property (`items.with(0, x)`), not a keyword, so it's kept with its dot.
+ */
 const readWord = (state: State): void => {
   const match = /^[\w$]+/.exec(state.source.slice(state.i, state.i + 256))
   const word = match?.[0] ?? state.source[state.i] ?? ""
   state.i += word.length
-  state.last = word
+  if (word === "await" && state.last === "for") {
+    return
+  }
+  state.last = state.last === "." && CONDITION_KEYWORDS.has(word) ? `.${word}` : word
+}
+
+/** Tracks parentheses, so the `)` that closes an if/while/for/with condition lets a regex follow. */
+const readParen = (state: State, char: string): void => {
+  state.i += 1
+  if (char === "(") {
+    state.parens.push(CONDITION_KEYWORDS.has(state.last))
+    state.last = char
+  } else {
+    state.last = state.parens.pop() === true ? AFTER_CONDITION : char
+  }
 }
 
 /** Reads a string, template, regex or comment starting at state.i; false when none starts there. */
@@ -165,6 +191,8 @@ const step = (state: State): void => {
   }
   if (char === "{" || char === "}") {
     readBrace(state, char)
+  } else if (char === "(" || char === ")") {
+    readParen(state, char)
   } else if (/\s/.test(char)) {
     state.i += 1
   } else if (/[\w$]/.test(char)) {
@@ -177,7 +205,7 @@ const step = (state: State): void => {
 
 /** Every comment in JS/TS source, skipping strings, template text and regex literals. */
 export const comments = (source: string): ReadonlyArray<Comment> => {
-  const state: State = { source, i: 0, last: "", templates: [], comments: [] }
+  const state: State = { source, i: 0, last: "", templates: [], parens: [], comments: [] }
   while (state.i < source.length) {
     step(state)
   }

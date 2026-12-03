@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { readFileSync } from "node:fs"
 import { Effect, Layer } from "effect"
 import { filesLayer, gitLayer } from "../platform/testing/index.ts"
+import { comments } from "./comments.ts"
 import { scan, scanText, unsupportedFiles } from "./index.ts"
 
 // Marker text is built by concatenation, so the repo's own scan never finds a marker in this file.
@@ -98,6 +99,21 @@ describe("suppressions.scanText", () => {
 
   it("a marker glued into a longer word is not a marker", () => {
     expect(scanText("src/a.ts", `// see ${TS_IGNORE}d and x${ESLINT}\n`)).toEqual([])
+  })
+
+  it("a regex right after an if/while/for/with condition is a regex, not a comment (R19)", () => {
+    expect(comments(`if (true) /[//] ${OXLINT}/.test("x")`)).toEqual([])
+    for (const head of ["if (f(a, (b)))", "while (x)", "for (const a of b)", "for await (const a of b)", "with (o)"]) {
+      expect(comments(`${head} /\\/\\/ ${OXLINT}/.test(a)`)).toEqual([])
+    }
+    expect(scanText("src/a.ts", `if (a) {\n  b()\n} else if (c) /x\\/\\/ ${OXLINT}/.exec(d)\n`)).toEqual([])
+  })
+
+  it("after any other ), and after a method named like a keyword, / is still a division", () => {
+    expect(comments("const a = f(b) / 2 // note\n").map((comment) => comment.text)).toEqual(["// note"])
+    expect(comments("const a = items.with(0, 1)[0] / 2 // note\n").map((comment) => comment.text)).toEqual(["// note"])
+    expect(comments("const a = (b) / 2 // note\n").map((comment) => comment.text)).toEqual(["// note"])
+    expect(comments("if (a) b = (c) / 2 // note\n").map((comment) => comment.text)).toEqual(["// note"])
   })
 
   it("one finding per comment, even with two markers in it", () => {
