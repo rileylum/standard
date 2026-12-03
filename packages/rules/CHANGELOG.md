@@ -33,8 +33,19 @@ because the standard gains something new: a project template.
   that points agents at the rules, Effect's guide and the example. The project pins `@standard/rules` at the tag
   it was created from, and `copier update` moves the template and the pin together. See the README's "Create a
   project".
-- `pnpm test:real` in this repo now renders the template from a tagged clone, installs it for real and runs it
-  (`check`, `test`, `build`, an RPC call and two boundary faults), so it needs uv and network access.
+- The generated server is safe by default: it listens on `HOST` (default `127.0.0.1`, this machine only) and
+  `PORT`, reads request bodies up to 1 MiB (413 above), and on `/rpc` answers 415 to a content type other than
+  `application/json` and 403 to an `Origin` from another site. All of it lives in `apps/server/src/platform/`.
+- The generated UI: Vite's `/rpc` proxy follows the server's `HOST` and `PORT`. `hello` asks for a name instead of
+  calling the server with a blank one, and shows only the latest outcome. A call no server answers fails with
+  "Can't reach the server.".
+- `AGENTS.md` and the project's README say to commit `pnpm-lock.yaml` after the first install; `AGENTS.md` says
+  what `platform/` holds (config, network clients and servers) and that `main.ts` and `ui/shell` wire the runtime,
+  and that map changes are reviewed in the diff. The README says to copy from a release tag only.
+- `pnpm test:real` in this repo now renders the template from a tagged clone, installs it for real and runs it, so
+  it needs uv and network access: `check`, `test` and `build` (each run once), an RPC call, the server's request
+  policy, and three boundary faults (a relative import that breaks `mayUse`, an import of the other app, and an
+  import by package name that breaks `mayUse`).
 
 ## 0.1.1 — 2026-12-03
 

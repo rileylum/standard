@@ -40,6 +40,7 @@ and an `AGENTS.md` for coding agents. It needs [uv](https://docs.astral.sh/uv/),
 ```sh
 uvx --from copier==9.19.1 copier copy git+ssh://git@github.com/rileylum/standard.git my-app
 cd my-app && git init && pnpm install
+git add -A && git commit -m "copier copy"   # pnpm-lock.yaml included: commit it now and whenever it changes
 pnpm check        # 0 errors (warnings: effect:unstableApiUsage only)
 pnpm test
 pnpm dev          # server on :3000, UI on Vite; the page shows the server's hello
@@ -50,6 +51,10 @@ Copier asks for `project_name` (a lowercase slug, which names the `@<name>/*` pa
 `@standard/rules` is installed from; the default is this repo). The project pins `@standard/rules` at the release tag
 it was made from, so the template and the rules share one version. To move a project to a newer release, run
 `uvx --from copier==9.19.1 copier update` in it, then `pnpm install` and `pnpm check`.
+
+Copy from a release tag only: the default (the latest tag) or `-r v<version>`. From any other ref (`-r HEAD`, or a
+source with commits past its last tag) Copier renders the pin as a `git describe` string such as
+`#v0.2.0-1-g958bfc9`, which pnpm can't resolve.
 
 ## Install
 

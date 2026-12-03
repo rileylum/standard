@@ -8,7 +8,13 @@ Read Effect's own guide, `node_modules/effect/AGENTS.md`, in full, from top to b
 any code. Don't search it for the API you need: read all of it first, then come back to it for detail. It's
 inside `protocol/` or either app (`effect` is each package's dependency, so the project root has no copy). It is
 the guide for the exact `effect` version this project pins, so prefer it to anything you remember or find online.
-The `ai-docs/` folder beside it has worked examples, including RPC and the UI (`effect/ui`).
+The `ai-docs/` folder beside it has worked examples, including the UI (`effect/ui`).
+
+## The lockfile
+
+After the first `pnpm install`, commit `pnpm-lock.yaml`, and commit it again whenever it changes. It pins the exact
+`@standard/rules` commit and every package this project installs, so a moved tag or a new package release can't
+change what runs here.
 
 ## Before you finish
 
@@ -20,13 +26,15 @@ explains the rule. Then run `pnpm test`. Don't add inline suppressions (`oxlint-
 
 - The module map is `standard.json`. Every source file belongs to one module, and a module imports only the modules
   in its `mayUse`, through their `index.ts`. A new folder needs a module; a new import across modules needs an edge.
-  Adding a module or an edge widens the map, so it gets reviewed on its own: commit the `standard.json` change
-  first, by itself, then the feature that uses it in a following commit. Never put both in one commit.
+  Adding a module or an edge widens the map: make the change in `standard.json` with the feature that needs it, and
+  call it out, because map changes are reviewed in the diff.
 - The rule docs, and the ADRs behind them, are in `node_modules/@standard/rules/docs/`. Every error `check` prints
   names its doc.
 - The two apps share nothing but `protocol/`: the server never imports the UI, and the UI never imports the server.
-- `platform/` in each app is the only module that reaches the outside world (the network, Node, `process.env`,
-  the clock). Features get those through services that `platform/` provides.
+- `platform/` in each app holds the app's adapters to the outside world: its config (`process.env`), and its network
+  clients and servers. Features get those through services that `platform/` provides, never directly.
+  `apps/server/src/main.ts` and `apps/ui/src/shell/` are the composition roots: they wire the runtime (Node, the
+  page's `document`) and the layers together, and hold no feature logic.
 
 ## The example module: hello
 
@@ -39,8 +47,7 @@ explains the rule. Then run `pnpm test`. Don't add inline suppressions (`oxlint-
 - `apps/server/src/main.ts` and `apps/ui/src/shell/main.ts` wire it in.
 
 A new feature `<name>` gets the folders `apps/server/src/<name>/` and `apps/ui/src/<name>/`, the modules
-`server/<name>` and `ui/<name>` in `standard.json` (with the edges they need; commit that first, on its own), and
-one line in each `main.ts`.
+`server/<name>` and `ui/<name>` in `standard.json` (with the edges they need), and one line in each `main.ts`.
 
 ## Deleting hello
 
