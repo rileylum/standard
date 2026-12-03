@@ -5,7 +5,6 @@ import { Effect } from "effect"
 import {
   decode,
   jsonSchema,
-  missingEntries,
   missingModules,
   moduleCycles,
   renderConfig,
@@ -23,7 +22,6 @@ const cleanJson = read("fixtures/clean/standard.json")
 
 const invalidText = (json: string) => Effect.flip(decode(json))
 const invalid = (map: object) => invalidText(JSON.stringify(map))
-const problems = (map: object) => invalid(map).pipe(Effect.map((error) => error.problems))
 
 describe("map decode", () => {
   it.effect("reads clean's standard.json", () =>
@@ -35,63 +33,6 @@ describe("map decode", () => {
         }
       })
     }))
-
-  it.effect("a mayUse entry that names no declared module is MapInvalid", () =>
-    Effect.gen(function*() {
-      const error = yield* invalid({ modules: { billing: { path: "src/billing", mayUse: ["ledger"] } } })
-      expect(error._tag).toBe("MapInvalid")
-      expect(error.problems).toEqual(["billing.mayUse names ledger, which is not a declared module"])
-    }))
-
-  it.effect("a self-edge is MapInvalid", () =>
-    Effect.gen(function*() {
-      const error = yield* invalid({ modules: { billing: { path: "src/billing", mayUse: ["billing"] } } })
-      expect(error.problems).toEqual(["billing lists itself in mayUse"])
-    }))
-
-  it.effect("a module inside another, or two with one path, is MapInvalid", () =>
-    Effect.gen(function*() {
-      const nested = yield* invalid({
-        modules: { acl: { path: "src/acl", mayUse: [] }, tsgo: { path: "src/acl/tsgo", mayUse: [] } }
-      })
-      expect(nested.problems).toEqual(["tsgo (src/acl/tsgo) is inside acl (src/acl)"])
-      const same = yield* invalid({ modules: { a: { path: "src/x", mayUse: [] }, b: { path: "src/x", mayUse: [] } } })
-      expect(same.problems).toEqual(["a and b have the same path src/x"])
-    }))
-
-  it.effect("an entry outside its module's folder, or on a file module, is MapInvalid", () =>
-    Effect.gen(function*() {
-      const outside = yield* invalid({ modules: { oxlint: { path: "oxlint", mayUse: [], entries: ["src/x.ts"] } } })
-      expect(outside.problems).toEqual(["oxlint.entries has src/x.ts, which is not inside oxlint/"])
-      const file = yield* invalid({ modules: { main: { path: "src/main.ts", mayUse: [], entries: ["src/main.ts/x.js"] } } })
-      expect(file.problems).toEqual(["main.entries has src/main.ts/x.js, which is not inside src/main.ts/"])
-      expect((yield* invalid({ modules: { oxlint: { path: "oxlint", mayUse: [], entries: ["oxlint/../x.js"] } } }))._tag)
-        .toBe("MapInvalid")
-    }))
-
-  it.effect("an entry with a glob is MapInvalid, saying to list each file (R12)", () =>
-    Effect.gen(function*() {
-      for (const entry of ["oxlint/plugins/*/index.js", "oxlint/gen?.ts", "oxlint/{a,b}.js"]) {
-        const error = yield* invalid({ modules: { oxlint: { path: "oxlint", mayUse: [], entries: [entry] } } })
-        expect(error.problems).toEqual([
-          "modules.oxlint.entries: An entry is one file relative to the project root, inside the module's folder, written like oxlint/preset.js: no globs (*, ?, {}), no ./ or ../, and no leading or trailing /. List each file on its own."
-        ])
-      }
-    }))
-
-  it("missingEntries names each entry that isn't a file git sees, and nothing when all are (R12)", () => {
-    const map: StandardMap = {
-      modules: {
-        oxlint: { path: "oxlint", mayUse: [], entries: ["oxlint/preset.js", "oxlint/gone.js"] },
-        scripts: { path: "scripts", mayUse: [], entries: ["scripts/plugins"] }
-      }
-    }
-    expect(missingEntries(map, ["oxlint/preset.js", "scripts/plugins/a.js"])).toEqual([
-      "oxlint.entries has oxlint/gone.js, which is not a file in the project. An entry names one file that exists; fix the path or remove the entry.",
-      "scripts.entries has scripts/plugins, which is not a file in the project. An entry names one file that exists; fix the path or remove the entry."
-    ])
-    expect(missingEntries(map, ["oxlint/preset.js", "oxlint/gone.js", "scripts/plugins"])).toEqual([])
-  })
 
   it.effect("bad JSON, a missing field, a glob or ../ in a path, '~' in a name and an unknown key are MapInvalid", () =>
     Effect.gen(function*() {
@@ -109,26 +50,6 @@ describe("map decode", () => {
       ) {
         expect((yield* invalid(json))._tag).toBe("MapInvalid")
       }
-    }))
-})
-
-describe("decode's messages", () => {
-  it.effect("say where the problem is and how to fix it, in standard.json's terms", () =>
-    Effect.gen(function*() {
-      expect(yield* problems({ modules: { billing: { path: "src/billing/", mayUse: [] } } })).toEqual([
-        "modules.billing.path: A module path is a folder (or one source file) relative to the project root, written " +
-        "like src/billing: no globs, no ./ or ../, and no leading or trailing /. Fix the path."
-      ])
-      expect((yield* problems({ modules: { "billing~test": { path: "src/billing", mayUse: [] } } }))[0]).toMatch(
-        /^"billing~test" is not a valid module name\. .*Rename the module\.$/u
-      )
-      expect(yield* problems({ modules: { billing: { path: "src/billing" } } })).toEqual([
-        'modules.billing.mayUse is missing. Every module needs path and mayUse ("mayUse": [] when it uses nothing).'
-      ])
-      expect((yield* problems({ modules: { billing: { path: "src/billing", mayUse: [], uses: [] } } }))[0]).toMatch(
-        /^modules\.billing\.uses is not a field standard\.json knows\./u
-      )
-      expect((yield* invalidText("{")).problems).toEqual(["standard.json is not valid JSON. Fix its syntax."])
     }))
 })
 

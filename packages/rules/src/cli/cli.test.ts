@@ -190,7 +190,7 @@ describe("pipeline: what stops it before any engine runs", () => {
         expect(error).toBeInstanceOf(MapInvalid)
         expect(error).toMatchObject({
           problems: [
-            "app.entries has src/app/gen.ts, which is not a file in the project. An entry names one file that exists; fix the path or remove the entry."
+            "modules.app.entries has src/app/gen.ts, which is not a file in the project. An entry names one file that exists; fix the path or remove the entry."
           ]
         })
         expect(yield* Ref.get(calls)).toEqual([])

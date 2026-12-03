@@ -187,6 +187,25 @@ describe("check stops with exit 2 and says how to fix it: standard.json", () => 
       expect(run.code).toBe(2)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("four mistakes in standard.json → exit 2 listing all four, each with its fix", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* write(root, "standard.json", JSON.stringify({
+        modules: {
+          billing: { path: "src/billing/", mayUse: ["platform", 3], uses: [] },
+          platform: { mayUse: [] }
+        }
+      }))
+      const run = yield* check(root)
+      const bullets = run.stderr.split("\n").filter((line) => line.startsWith("  - "))
+      expect(bullets).toHaveLength(4)
+      expect(run.stderr).toContain("modules.billing.uses is not a field standard.json knows")
+      expect(run.stderr).toContain("modules.billing.path: A module path is a folder")
+      expect(run.stderr).toContain("modules.billing.mayUse[1] has the wrong type (expected string)")
+      expect(run.stderr).toContain("modules.platform.path is missing")
+      expect(run.code).toBe(2)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("an entry that is a glob, or names no file → exit 2, saying to list each existing file (R12)", () =>
     Effect.gen(function*() {
       const root = yield* copyFixture("clean")
@@ -196,12 +215,12 @@ describe("check stops with exit 2 and says how to fix it: standard.json", () => 
 
       yield* write(root, "standard.json", withEntry("src/billing/*.ts"))
       const glob = yield* check(root)
-      expect(glob.stderr).toContain("modules.billing.entries: An entry is one file")
+      expect(glob.stderr).toContain("modules.billing.entries[0]: An entry is one file")
       expect(glob.code).toBe(2)
 
       yield* write(root, "standard.json", withEntry("src/billing/gen.ts"))
       const absent = yield* check(root)
-      expect(absent.stderr).toContain("billing.entries has src/billing/gen.ts, which is not a file in the project")
+      expect(absent.stderr).toContain("modules.billing.entries has src/billing/gen.ts, which is not a file in the project")
       expect(absent.stdout).toBe("")
       expect(absent.code).toBe(2)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
