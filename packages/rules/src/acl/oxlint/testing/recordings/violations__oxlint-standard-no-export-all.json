@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-standard-no-export-all",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"`export *` re-exports everything ../platform/index.ts exports, so this module's surface changes whenever that file does.\",\"code\": \"standard(no-export-all)\",\"severity\": \"error\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 303,\"length\": 36,\"line\": 10,\"column\": 1}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.196262129\n            }\n            ",
+  "stderr": ""
+}

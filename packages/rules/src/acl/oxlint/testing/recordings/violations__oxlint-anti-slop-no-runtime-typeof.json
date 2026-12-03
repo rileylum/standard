@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-anti-slop-no-runtime-typeof",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"A `typeof` check narrows a representation without establishing its contract. Parse input at its I/O boundary, then branch on the domain value.\",\"code\": \"anti-slop(no-runtime-typeof)\",\"severity\": \"error\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 414,\"length\": 12,\"line\": 11,\"column\": 60}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.211523284\n            }\n            ",
+  "stderr": ""
+}

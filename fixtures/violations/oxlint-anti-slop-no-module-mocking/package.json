@@ -1,0 +1,15 @@
+{
+  "name": "clean-fixture",
+  "private": true,
+  "type": "module",
+  "main": "src/billing/index.ts",
+  "dependencies": {
+    "effect": "4.1.7"
+  },
+  "devDependencies": {
+    "@standard/rules": "workspace:*",
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

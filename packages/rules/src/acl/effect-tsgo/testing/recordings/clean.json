@@ -1,0 +1,6 @@
+{
+  "fixture": "clean",
+  "code": 0,
+  "stdout": "{\n  \"diagnostics\": [],\n  \"summary\": {\n    \"filesChecked\": 2,\n    \"filesWithoutPlugin\": 0,\n    \"totalFiles\": 2,\n    \"errors\": 0,\n    \"warnings\": 0,\n    \"messages\": 0\n  }\n}\n",
+  "stderr": ""
+}

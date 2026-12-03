@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-anti-slop-no-unknown-parameters",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"Parameter `input` leaves input unparsed. Accept a named domain type; run the expected schema or parser at the I/O boundary before calling this function.\",\"code\": \"anti-slop(no-unknown-parameters)\",\"severity\": \"error\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 368,\"length\": 7,\"line\": 11,\"column\": 38}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.188106672\n            }\n            ",
+  "stderr": ""
+}

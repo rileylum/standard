@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "modules": {
+      "type": "object",
+      "patternProperties": {
+        "^[A-Za-z0-9][A-Za-z0-9._/-]*$": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^(?!(?:.*\\/)?\\.\\.?(?:\\/|$))[A-Za-z0-9._@-]+(?:\\/[A-Za-z0-9._@-]+)*$",
+              "description": "The module's folder (or entry file) relative to the project root, e.g. src/billing; no globs, no ./ or ../."
+            },
+            "mayUse": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$",
+                "description": "A module name: letters, digits, '.', '_', '-' and '/'. '~' is reserved for generated test zones."
+              },
+              "description": "The modules this module may import."
+            },
+            "vendored": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?!(?:.*\\/)?\\.\\.?(?:\\/|$))[A-Za-z0-9._@-]+(?:\\/[A-Za-z0-9._@-]+)*$",
+                "description": "A folder of upstream code inside the module's folder, relative to the project root, e.g. oxlint/plugins/anti-slop."
+              },
+              "description": "Folders inside the module that hold code copied from upstream as it is (docs/adr/vendored-code.md). TypeScript may leave them out (standard:untyped-file skips them); every other rule still applies. Marking a folder vendored narrows the check, so it is a reviewed change."
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?!(?:.*\\/)?\\.\\.?(?:\\/|$))[A-Za-z0-9._@-]+(?:\\/[A-Za-z0-9._@-]+)*$",
+                "description": "One file a tool loads by path, relative to the project root and inside the module's folder, e.g. oxlint/preset.js; no globs."
+              },
+              "description": "Files a tool loads by path, so no import reaches them (plugins, scripts, a config): fallow treats them as entry points. Each is one file that exists, not a glob. They are not public: other modules still reach the module only through its index.ts. Adding an entry widens the map."
+            }
+          },
+          "required": [
+            "path",
+            "mayUse"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "modules"
+  ],
+  "additionalProperties": false,
+  "title": "standard.json",
+  "description": "The context map: every module and what it may depend on.",
+  "$defs": {}
+}

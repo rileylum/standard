@@ -1,0 +1,7 @@
+{
+  "modules": {
+    "billing": { "path": "src/billing", "mayUse": ["platform"] },
+    "ledger": { "path": "src/ledger", "mayUse": [] },
+    "platform": { "path": "src/platform", "mayUse": [] }
+  }
+}

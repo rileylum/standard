@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-eslint-max-depth",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"Blocks are nested too deeply (5). Maximum allowed is 4.\",\"code\": \"eslint(max-depth)\",\"severity\": \"error\",\"url\": \"https://oxc.rs/docs/guide/usage/linter/rules/eslint/max-depth.html\",\"help\": \"Consider refactoring your code.\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 587,\"length\": 56,\"line\": 17,\"column\": 11}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.211596465\n            }\n            ",
+  "stderr": ""
+}

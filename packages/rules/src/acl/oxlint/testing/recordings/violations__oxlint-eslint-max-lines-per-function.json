@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-eslint-max-lines-per-function",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"The function has too many lines (82). Maximum allowed is 80.\",\"code\": \"eslint(max-lines-per-function)\",\"severity\": \"error\",\"url\": \"https://oxc.rs/docs/guide/usage/linter/rules/eslint/max-lines-per-function.html\",\"help\": \"Consider splitting it into smaller functions.\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 401,\"length\": 1661,\"line\": 11,\"column\": 29}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.205613602\n            }\n            ",
+  "stderr": ""
+}

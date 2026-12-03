@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/tsconfig-drift",
+  "code": 0,
+  "stdout": "{\n    \"compilerOptions\": {\n        \"exactOptionalPropertyTypes\": true,\n        \"isolatedModules\": true,\n        \"lib\": [\n            \"es2023\"\n        ],\n        \"module\": \"nodenext\",\n        \"moduleResolution\": \"nodenext\",\n        \"noEmit\": true,\n        \"noFallthroughCasesInSwitch\": true,\n        \"noImplicitReturns\": true,\n        \"noUncheckedIndexedAccess\": false,\n        \"noImplicitOverride\": true,\n        \"rewriteRelativeImportExtensions\": true,\n        \"skipLibCheck\": true,\n        \"strict\": true,\n        \"target\": \"es2023\",\n        \"types\": [\n            \"node\"\n        ],\n        \"verbatimModuleSyntax\": true,\n        \"moduleDetection\": \"force\",\n        \"preserveConstEnums\": true,\n        \"allowImportingTsExtensions\": true\n    },\n    \"files\": [\n        \"./src/billing/index.ts\",\n        \"./src/platform/index.ts\"\n    ],\n    \"include\": [\n        \"src\"\n    ]\n}",
+  "stderr": ""
+}

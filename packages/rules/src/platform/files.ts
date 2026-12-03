@@ -1,0 +1,81 @@
+import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect"
+import type { Scope } from "effect"
+
+export class FileError extends Schema.TaggedError<FileError>()("FileError", {
+  path: Schema.String,
+  message: Schema.String
+}) {}
+
+const fail = (target: string) => (error: { readonly message: string }) => new FileError({ path: target, message: error.message })
+
+/** The file system as check uses it: whole-file text reads and writes, and recursive listings. */
+export class Files extends Context.Service<Files, {
+  readonly read: (path: string) => Effect.Effect<string, FileError>
+  /** Writes the file, creating its parent directories; refuses (FileError) when the file or its folder is a symbolic link. */
+  readonly write: (path: string, content: string) => Effect.Effect<void, FileError>
+  readonly exists: (path: string) => Effect.Effect<boolean, FileError>
+  /** Every file under dir, recursively, as sorted '/'-separated paths relative to dir. */
+  readonly list: (dir: string) => Effect.Effect<ReadonlyArray<string>, FileError>
+  /** The path with every symbolic link resolved. */
+  readonly realPath: (path: string) => Effect.Effect<string, FileError>
+  /** A new empty folder outside the project, removed when the scope closes: for files a tool insists on writing. */
+  readonly tempDirectory: Effect.Effect<string, FileError, Scope.Scope>
+}>()("@standard/rules/platform/Files") {
+  static readonly layer = Layer.effect(
+    Files,
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const read = (target: string) => fs.readFileString(target).pipe(Effect.mapError(fail(target)))
+      const isLink = (target: string) =>
+        fs.lstat(target).pipe(
+          Effect.map((info) => info.type === "SymbolicLink"),
+          // Absent (or unreadable) is not a link; the write itself reports any real problem.
+          Effect.catch(() => Effect.succeed(false))
+        )
+      // check writes only files it generates; through a link it would overwrite whatever the link points at.
+      const refuseLinks = (target: string) =>
+        Effect.forEach([path.dirname(target), target], (candidate) =>
+          isLink(candidate).pipe(
+            Effect.flatMap((link) =>
+              link
+                ? Effect.fail(
+                  new FileError({
+                    path: target,
+                    message: `refusing to write through the symbolic link ${candidate}. check generates this file; ` +
+                      "delete the link (and keep generated files out of git), then run check again."
+                  })
+                )
+                : Effect.void
+            )
+          ), { discard: true })
+      const write = (target: string, content: string) =>
+        refuseLinks(target).pipe(
+          Effect.andThen(
+            fs.makeDirectory(path.dirname(target), { recursive: true }).pipe(
+              Effect.andThen(fs.writeFileString(target, content)),
+              Effect.mapError(fail(target))
+            )
+          )
+        )
+      const exists = (target: string) => fs.exists(target).pipe(Effect.mapError(fail(target)))
+      const list = (dir: string) =>
+        Effect.gen(function*() {
+          const names = yield* fs.readDirectory(dir, { recursive: true })
+          const files: Array<string> = []
+          for (const name of names) {
+            const info = yield* fs.stat(path.join(dir, name))
+            if (info.type === "File") {
+              files.push(name.split(path.sep).join("/"))
+            }
+          }
+          return files.sort()
+        }).pipe(Effect.mapError(fail(dir)))
+
+      const realPath = (target: string) => fs.realPath(target).pipe(Effect.mapError(fail(target)))
+      const tempDirectory = fs.makeTempDirectoryScoped({ prefix: "standard-check-" }).pipe(Effect.mapError(fail("temp directory")))
+
+      return Files.of({ read, write, exists, list, realPath, tempDirectory })
+    })
+  )
+}

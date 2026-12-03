@@ -1,0 +1,7 @@
+{
+  "modules": {
+    "billing": { "path": "src/billing", "mayUse": ["platform"] },
+    "platform": { "path": "src/platform", "mayUse": [] },
+    "tools": { "path": "src/tools.ts", "mayUse": ["platform"] }
+  }
+}

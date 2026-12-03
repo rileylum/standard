@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/effect-floatingEffect",
+  "code": 0,
+  "stdout": "{ \"diagnostics\": [],\n              \"number_of_files\": 3,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.185856946\n            }\n            ",
+  "stderr": ""
+}

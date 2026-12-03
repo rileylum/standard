@@ -1,0 +1,289 @@
+import { Effect, Option, Schema } from "effect"
+import { ruleId } from "../findings/index.ts"
+import type { Finding, Slack } from "../findings/index.ts"
+import { Files, Git } from "../platform/index.ts"
+import type { FileError, GitFailed } from "../platform/index.ts"
+import { effectiveOverrides, installedSpec, parse as parseSpec, workspaceOverrides } from "../spec/index.ts"
+
+/** Where a consumer's baseline lives, relative to its root. */
+export const BASELINE_FILE = ".standard/baseline.json"
+
+const Count = Schema.Int.check(Schema.isGreaterThan(0))
+
+/** rule id → file (relative to the root) → how many findings of that rule the file may keep. */
+const Counts = Schema.Record(Schema.String, Schema.Record(Schema.String, Count))
+type Counts = typeof Counts.Type
+
+/** The baseline file: `{ version: 1, counts }`. */
+const Baseline = Schema.Struct({
+  version: Schema.Literal(1),
+  counts: Counts
+})
+export type Baseline = typeof Baseline.Type
+
+export const empty: Baseline = { version: 1, counts: {} }
+
+export class BaselineInvalid extends Schema.TaggedError<BaselineInvalid>()("BaselineInvalid", {
+  file: Schema.String,
+  message: Schema.String
+}) {}
+
+/** A save under --affected: scoped findings would erase the counts of every file that wasn't checked. */
+export class SaveRefused extends Schema.TaggedError<SaveRefused>()("SaveRefused", {
+  message: Schema.String
+}) {}
+
+/**
+ * Whether a finding may be baselined. TypeScript errors, Effect errors and the standard's own rules never are:
+ * they have to be fixed.
+ */
+export const baselinable = (finding: Pick<Finding, "engine" | "severity">): boolean =>
+  finding.engine !== "ts" && finding.engine !== "standard" && !(finding.engine === "effect" && finding.severity === "error")
+
+const countOf = (counts: Counts, rule: string, file: string): number => counts[rule]?.[file] ?? 0
+
+const pairKey = (finding: Finding): string => JSON.stringify([ruleId(finding), finding.file])
+
+/**
+ * The findings the baseline doesn't cover. Counted per (rule, file): a pair at or below its baselined count is
+ * dropped whole; a pair above it is reported whole, since a count can't tell which finding is the new one.
+ * Findings that can't be baselined are always reported.
+ */
+export const apply = (findings: ReadonlyArray<Finding>, baseline: Baseline): ReadonlyArray<Finding> => {
+  const perPair = new Map<string, number>()
+  for (const finding of findings) {
+    if (baselinable(finding)) {
+      perPair.set(pairKey(finding), (perPair.get(pairKey(finding)) ?? 0) + 1)
+    }
+  }
+  return findings.filter((finding) =>
+    !baselinable(finding) ||
+    (perPair.get(pairKey(finding)) ?? 0) > countOf(baseline.counts, ruleId(finding), finding.file)
+  )
+}
+
+const sorted = <A>(record: Readonly<Record<string, A>>): Record<string, A> =>
+  Object.fromEntries(Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+
+const tally = (findings: ReadonlyArray<Finding>): Counts => {
+  const counts: Record<string, Record<string, number>> = {}
+  for (const finding of findings) {
+    if (!baselinable(finding)) {
+      continue
+    }
+    const byFile = (counts[ruleId(finding)] ??= {})
+    byFile[finding.file] = (byFile[finding.file] ?? 0) + 1
+  }
+  return counts
+}
+
+/**
+ * The pairs the baseline allows more of than the findings have (R21), by file then rule: each could be tightened by
+ * saving the baseline again. Only a run over the whole project can tell: a scoped run finds nothing in the files it
+ * skips.
+ */
+export const slack = (findings: ReadonlyArray<Finding>, baseline: Baseline): ReadonlyArray<Slack> => {
+  const found = tally(findings)
+  return Object.entries(baseline.counts)
+    .flatMap(([rule, byFile]) =>
+      Object.entries(byFile).flatMap(([file, allowed]) => {
+        const count = countOf(found, rule, file)
+        return count < allowed ? [{ rule, file, allowed, found: count }] : []
+      })
+    )
+    .sort((a, b) => a.file.localeCompare(b.file) || a.rule.localeCompare(b.rule))
+}
+
+const normalise = (counts: Counts): Counts =>
+  sorted(
+    Object.fromEntries(
+      Object.entries(counts)
+        .map(([rule, byFile]) => [rule, sorted(Object.fromEntries(Object.entries(byFile).filter(([, n]) => n > 0)))] as const)
+        .filter(([, byFile]) => Object.keys(byFile).length > 0)
+    )
+  )
+
+interface SaveOptions {
+  /** Replace only this rule's counts and keep the others from previous. */
+  readonly rule?: string
+  /** The baseline being replaced; needed with rule. */
+  readonly previous?: Baseline
+  /** True under --affected: the save is refused. */
+  readonly scoped?: boolean
+}
+
+/**
+ * The baseline that covers exactly these findings. Zero counts are dropped, so a fixed finding leaves the
+ * baseline when it's next saved. Findings that can't be baselined are never saved.
+ */
+export const save = (
+  findings: ReadonlyArray<Finding>,
+  options: SaveOptions = {}
+): Effect.Effect<Baseline, SaveRefused> => {
+  if (options.scoped === true) {
+    return Effect.fail(
+      new SaveRefused({
+        message: "--save-baseline can't run with --affected: it would drop the counts of every unchecked file. Run it without --affected."
+      })
+    )
+  }
+  const current = tally(findings)
+  if (options.rule === undefined) {
+    return Effect.succeed({ version: 1, counts: normalise(current) })
+  }
+  const { [options.rule]: _replaced, ...kept } = options.previous?.counts ?? {}
+  const counts = current[options.rule] === undefined ? kept : { ...kept, [options.rule]: current[options.rule] ?? {} }
+  return Effect.succeed({ version: 1, counts: normalise(counts) })
+}
+
+/**
+ * standard:baseline-growth findings, one per (rule, file) whose count is higher now than at the base ref
+ * (a pair or rule the base doesn't have counts as 0). A rule for which isNew is true may grow freely:
+ * the change upgrades the standard past that rule's since.
+ */
+export const growth = (
+  current: Baseline,
+  atBase: Baseline,
+  isNew: (rule: string) => boolean
+): ReadonlyArray<Finding> =>
+  Object.entries(normalise(current.counts)).flatMap(([rule, byFile]) =>
+    isNew(rule) ? [] : Object.entries(byFile).flatMap(([file, now]): ReadonlyArray<Finding> => {
+      const before = countOf(atBase.counts, rule, file)
+      if (now <= before) {
+        return []
+      }
+      return [{
+        engine: "standard",
+        rule: "baseline-growth",
+        file: BASELINE_FILE,
+        severity: "error",
+        message: `${BASELINE_FILE} allows ${now} ${rule} in ${file}, up from ${before} at the base ref.`
+      }]
+    })
+  )
+
+const VERSION = /^(\d+)\.(\d+)\.(\d+)$/
+
+const compareVersions = (a: string, b: string): number => {
+  const pa = VERSION.exec(a)?.slice(1).map(Number) ?? []
+  const pb = VERSION.exec(b)?.slice(1).map(Number) ?? []
+  for (let i = 0; i < 3; i++) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0)
+    if (diff !== 0) {
+      return diff
+    }
+  }
+  return 0
+}
+
+/**
+ * isNew for growth: a rule is new when its since is newer than the standard installed at the base ref.
+ * Against no standard at all, every rule is new. A rule the catalog doesn't know is never new.
+ */
+export const isNewSince = (
+  since: ReadonlyMap<string, { readonly since: string }>,
+  baseVersion: Option.Option<string>
+) =>
+(rule: string): boolean => {
+  if (Option.isNone(baseVersion)) {
+    return true
+  }
+  const entry = since.get(rule)
+  return entry !== undefined && compareVersions(entry.since, baseVersion.value) > 0
+}
+
+const PACKAGE = "@standard/rules"
+const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const
+
+const PackageJson = Schema.fromJsonString(Schema.Struct({
+  name: Schema.optionalKey(Schema.String),
+  version: Schema.optionalKey(Schema.String),
+  dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  devDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  optionalDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  peerDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  pnpm: Schema.optionalKey(Schema.Struct({ overrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) })),
+  resolutions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
+}))
+
+/**
+ * The standard version the consumer root used at ref, from its package.json there: a spec that names a version (an
+ * exact "X.Y.Z", an npm alias at one, or a git `vX.Y.Z` tag anywhere in its fragment) gives that version, read by
+ * the parser the pin check uses; @standard/rules itself (the repo checking its own package) gives its version at
+ * ref; any other spec, such as workspace:*, gives installed, so no rule counts as new; no dependency, or no
+ * package.json, gives none. When an override that pnpm applies replaces the spec (package.json's pnpm.overrides or
+ * resolutions, else pnpm-workspace.yaml's overrides), the version is read from the override instead (R18).
+ */
+export const standardVersionAt = Effect.fnUntraced(function*(
+  root: string,
+  ref: string,
+  installed: string
+): Effect.fn.Return<Option.Option<string>, GitFailed | BaselineInvalid, Git> {
+  const git = yield* Git
+  const text = yield* git.show(root, ref, "package.json")
+  if (Option.isNone(text)) {
+    return Option.none()
+  }
+  const manifest = yield* Schema.decodeUnknownEffect(PackageJson)(text.value).pipe(
+    Effect.mapError((error) => new BaselineInvalid({ file: `${ref}:package.json`, message: error.message }))
+  )
+  if (manifest.name === PACKAGE) {
+    return Option.fromNullishOr(manifest.version)
+  }
+  const declared = DEPENDENCY_FIELDS.map((field) => manifest[field]?.[PACKAGE]).find((found) => found !== undefined)
+  if (declared === undefined) {
+    return Option.none()
+  }
+  const workspace = yield* git.show(root, ref, "pnpm-workspace.yaml")
+  const fromWorkspace = Option.match(workspace, { onNone: () => [], onSome: (text) => workspaceOverrides(text).overrides })
+  const spec = installedSpec(effectiveOverrides(manifest, fromWorkspace), PACKAGE, declared)
+  if (spec === undefined) {
+    return Option.none()
+  }
+  // The release itself, without a prerelease or build suffix, as compareVersions reads it.
+  const named = /^\d+\.\d+\.\d+/u.exec(parseSpec(spec).version ?? "")?.[0]
+  return Option.some(named ?? installed)
+})
+
+const decodeBaseline = (file: string, text: string) =>
+  Schema.decodeUnknownEffect(Schema.fromJsonString(Baseline))(text).pipe(
+    Effect.mapError((error) => new BaselineInvalid({ file, message: error.message }))
+  )
+
+const join = (root: string, path: string) => `${root.replace(/\/+$/, "")}/${path}`
+
+/** The consumer's baseline in the working tree; no file is the empty baseline. */
+export const read = Effect.fnUntraced(function*(
+  root: string
+): Effect.fn.Return<Baseline, BaselineInvalid | FileError, Files> {
+  const files = yield* Files
+  const path = join(root, BASELINE_FILE)
+  if (!(yield* files.exists(path))) {
+    return empty
+  }
+  return yield* decodeBaseline(BASELINE_FILE, yield* files.read(path))
+})
+
+/** The consumer's baseline at ref, through git; no file there is the empty baseline. */
+export const readAt = Effect.fnUntraced(function*(
+  root: string,
+  ref: string
+): Effect.fn.Return<Baseline, BaselineInvalid | GitFailed, Git> {
+  const git = yield* Git
+  const text = yield* git.show(root, ref, BASELINE_FILE)
+  if (Option.isNone(text)) {
+    return empty
+  }
+  return yield* decodeBaseline(`${ref}:${BASELINE_FILE}`, text.value)
+})
+
+/** The file's text: sorted keys, two-space indent, trailing newline, so saves diff cleanly. */
+export const encode = (baseline: Baseline): string =>
+  `${JSON.stringify({ version: baseline.version, counts: normalise(baseline.counts) }, null, 2)}\n`
+
+/** Writes the baseline to `<root>/.standard/baseline.json`. */
+export const write = (root: string, baseline: Baseline): Effect.Effect<void, FileError, Files> =>
+  Effect.gen(function*() {
+    const files = yield* Files
+    yield* files.write(join(root, BASELINE_FILE), encode(baseline))
+  })

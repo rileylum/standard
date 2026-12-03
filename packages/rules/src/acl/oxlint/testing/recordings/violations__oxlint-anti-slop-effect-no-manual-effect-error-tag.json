@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-anti-slop-effect-no-manual-effect-error-tag",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"Use Effect.catchTag or Effect.catchTags instead of manually discriminating a tagged error in a broad Effect catch handler.\",\"code\": \"anti-slop-effect(no-manual-effect-error-tag)\",\"severity\": \"error\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 692,\"length\": 24,\"line\": 16,\"column\": 30}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.200108118\n            }\n            ",
+  "stderr": ""
+}

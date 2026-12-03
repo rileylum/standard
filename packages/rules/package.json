@@ -1,0 +1,29 @@
+{
+  "name": "@standard/rules",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "check": "dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "pnpm run build"
+  },
+  "dependencies": {
+    "@cloudflare/oxlint-config": "0.2.0",
+    "@effect/platform-node": "4.1.7",
+    "@effect/tsgo": "0.74.1",
+    "@oxlint/plugins": "1.95.0",
+    "effect": "4.1.7",
+    "fallow": "3.52.0",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "7.0.2"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.1.7",
+    "@types/node": "24.19.4",
+    "vitest": "5.1.2"
+  }
+}

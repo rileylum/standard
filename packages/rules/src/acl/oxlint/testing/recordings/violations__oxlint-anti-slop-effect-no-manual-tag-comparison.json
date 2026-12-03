@@ -1,0 +1,6 @@
+{
+  "fixture": "violations/oxlint-anti-slop-effect-no-manual-tag-comparison",
+  "code": 1,
+  "stdout": "{ \"diagnostics\": [{\"message\": \"Use Match.tag/Match.tags for tagged-value branching, or Predicate.isTagged for a simple reusable predicate.\",\"code\": \"anti-slop-effect(no-manual-tag-comparison)\",\"severity\": \"error\",\"filename\": \"src/billing/index.ts\",\"labels\": [{\"span\": {\"offset\": 442,\"length\": 22,\"line\": 11,\"column\": 98}}]}],\n              \"number_of_files\": 2,\n              \"number_of_rules\": 251,\n              \"threads_count\": 12,\n              \"start_time\": 0.183402394\n            }\n            ",
+  "stderr": ""
+}

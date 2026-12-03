@@ -1,0 +1,222 @@
+# standard
+
+The architecture standard as a versioned package. `@standard/rules` (in `packages/rules/`) gives a project one
+command, `check`. It runs four engines, prints every finding in one format, and applies one baseline:
+
+| Engine | What it checks |
+| --- | --- |
+| `tsc` (TypeScript 7) | type errors, as `ts:type-error` |
+| `effect-tsgo diagnostics` | Effect's diagnostics, as `effect:<rule>` |
+| `oxlint` with this package's preset | size limits, the platform boundary, banned imports, anti-slop, Cloudflare's rules: `oxlint:<plugin>/<rule>` |
+| `fallow` with config generated from `standard.json` | module boundaries, unused code, duplication, complexity: `fallow:<rule>` and `standard:*` |
+
+`check` itself adds the map checks, dependency pins and the ban on inline suppressions (`standard:<rule>`).
+
+TSX and JSX aren't supported yet: `check` reports each `.tsx` or `.jsx` file as `standard:unsupported-file`.
+
+Every error says what's wrong, how to fix it, and where the rule's doc and ADR are. The docs ship inside the
+package, so they can be read offline. Warnings come after the errors, one line per rule with its count and fix;
+`--warnings` lists each one in full, and `--format json` always has every finding:
+
+```
+src/billing/index.ts:11:76  error  oxlint:eslint/no-restricted-properties
+  'process.env' is restricted from being used.
+  Fix: Read it through a platform/ service and inject it: process.env through the Config service (platform/config), Date.now through the Clock.
+  See: node_modules/@standard/rules/docs/rules/oxlint/eslint/no-restricted-properties.md (ADR: node_modules/@standard/rules/docs/adr/platform-boundary.md)
+
+Warnings, by rule (--warnings lists each one):
+  1 warning  fallow:duplicate-export-alias  Fix: Keep one name for the binding and remove the other export names, after moving their importers to the kept name.
+
+1 error, 1 warning
+```
+
+## Install
+
+The package isn't on a registry. Install a release tag as a git dependency, pinned to the tag, with pnpm:
+
+```json
+{
+  "devDependencies": {
+    "@standard/rules": "git+ssh://git@<host>/<owner>/standard.git#v0.1.0&path:packages/rules",
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2"
+  },
+  "dependencies": {
+    "effect": "4.1.7"
+  }
+}
+```
+
+- The `#v0.1.0` tag is the pin. Pin `@standard/rules` to a release tag, not a commit: the baseline growth check
+  reads the standard's version from the tag. `check` reports any git dependency whose ref isn't a `v<semver>` tag or
+  a full 40-character commit sha, and a commit pin or a `file:`/`link:` path for `@standard/rules`
+  (`standard:unpinned-dependency`). pnpm overrides (`pnpm.overrides`, `resolutions`, and `overrides` in
+  `pnpm-workspace.yaml`) are held to the same rules, and the growth check reads the standard's version from an
+  override that replaces it.
+- pnpm builds the package on install (its `prepare` script compiles `dist/`). pnpm 10 runs a git dependency's
+  build scripts only when you allow them, so add the package to `onlyBuiltDependencies` in your
+  `pnpm-workspace.yaml` (create the file if you don't have one) before `pnpm install`. Without it, the install stops
+  with `ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED`.
+
+  ```yaml
+  onlyBuiltDependencies:
+    - "@standard/rules"
+  ```
+- The engines (oxlint, fallow, @effect/tsgo, oxlint-tsgolint) come with the package, at the exact versions its
+  fixtures were tested with. You don't install or pick them.
+- TypeScript is the exception. effect-tsgo finds it in your project, so you declare `typescript` at exactly the version
+  the package pins, 7.0.2 for v0.1.0 (`standard:typescript-version`). `effect` is your own dependency, at an exact
+  4.x version (`standard:effect-version`).
+
+Extend the package's TypeScript config, which turns on strict mode and the Effect diagnostics. `check` type-checks
+with your `tsconfig.json`, so it also checks that config (`standard:tsconfig-drift`): it must extend the base,
+directly or through another config, keep the base's strict flags and its `@effect/language-service` plugin entry,
+and not set `noCheck` or `generateTrace`. Use one `tsconfig.json` that includes your sources, tests included: a
+module file it leaves out is `standard:untyped-file`, and a solution-style config (`references` and no files of its
+own) isn't supported yet, so `check` stops on it.
+
+```json
+{
+  "extends": "@standard/rules/tsconfig/base.json",
+  "compilerOptions": { "noEmit": true, "types": ["node"] },
+  "include": ["src"]
+}
+```
+
+`"types": ["node"]` needs `@types/node` in your devDependencies, as in the install example above; without it tsc
+stops with TS2688. Drop both if your code doesn't use Node's APIs.
+
+Add `check`'s generated files to `.gitignore` by name, not the whole `.standard/` folder: commit
+`.standard/baseline.json`, and a committed file that an ignore rule matches is `standard:ignored-file`.
+
+```
+.standard/fallow.json
+.standard/fallow-edges.json
+```
+
+## Write standard.json
+
+`standard.json`, at the project root beside `package.json`, is the context map. It lists every module and the modules
+each one may import:
+
+```json
+{
+  "$schema": "./node_modules/@standard/rules/schema/standard.schema.json",
+  "modules": {
+    "billing": { "path": "src/billing", "mayUse": ["ledger", "platform"] },
+    "ledger": { "path": "src/ledger", "mayUse": ["platform"] },
+    "platform": { "path": "src/platform", "mayUse": [] }
+  }
+}
+```
+
+- **path** is a folder relative to the root, with no globs, `./` or trailing `/`, or a single file
+  (`src/main.ts`) for a module that is one file. Paths can't nest.
+- **mayUse** lists the modules this one may import. Other modules reach a folder module only through its `index.ts`,
+  and its tests may use its own `testing/` folder, plus the `index.ts` and `testing/` of each module in `mayUse`.
+- **mayUse** reaches a module only through its `index.ts` (or `index.js`, for a JavaScript module).
+- **entries** (optional) lists the files that a tool loads by path, such as a lint plugin, inside the module's
+  folder: one existing file each, with no globs (`check` stops with exit 2 on a glob or a missing file). They count
+  as entry points, so they aren't reported as unused, but they are not public: another module that needs something
+  from one imports it through that module's index. Adding an entry widens the map, like adding an edge.
+- **vendored** (optional) lists folders inside the module that hold code copied from upstream as it is. TypeScript
+  may leave them out (`standard:untyped-file` skips them); every other rule still applies, and their findings are
+  baselined. Marking a folder vendored narrows the check, so record why in an ADR, as
+  `docs/adr/vendored-code.md` does for the package's own copy of anti-slop.
+
+**Entry points.** fallow decides what code is live by walking imports from the entry points: your `package.json`'s
+`main`, `bin` and `exports`, plus every test file (`*.test.*` or `*.spec.*`, Vitest's default names), every
+single-file module (`src/main.ts`) and each module's `entries`. A project with none of `main`, `bin` or `exports` has no entry point but its tests, so `check` reports its
+live code as `fallow:unused-file`. Declare where your code starts in `package.json`, or as `entries`.
+
+Each module's `testing/` folder holds its test layers and fakes. `check` regenerates fallow's config from this map on
+every run. Every way the map and the tree can disagree is a finding:
+
+| Drift | Rule |
+| --- | --- |
+| a file in no module (a tool config at the root, such as `vitest.config.ts`, is exempt) | `standard:unmapped-file` |
+| a module whose folder is gone | `standard:missing-module` |
+| an allowed edge no import uses | `standard:unused-dependency` |
+| an import the map doesn't allow | `standard:forbidden-dependency` |
+| modules that may use each other, directly or through others | `standard:module-cycle` |
+
+Removing a module or an edge only makes the map stricter, and any change may do it. Adding one widens the map:
+make it a change of its own, so it gets reviewed as one.
+`docs/adr/context-map.md` in the package has the reasoning.
+
+## Run check
+
+```sh
+pnpm exec check                    # the whole project
+pnpm exec check --affected         # lint and analyse only what this branch changed (types stay whole-project)
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--root <dir>` | the project to check (default `.`) |
+| `--format human\|json` | `human`: one block per error, then the warnings as one line per rule with its count and fix; `json`: `{ "findings": [...], "slack": [...] }` with every finding and the baseline's slack (default `human`) |
+| `--warnings` | with human output: list each warning in full, as errors are |
+| `--affected` | oxlint gets only the files changed since the merge-base with `--base`, plus untracked files, and fallow gets `--changed-since` (the whole project when `standard.json` or a `package.json` changed, or a file was deleted). tsc, effect-tsgo, unused edges, pins and suppressions always cover the whole project. |
+| `--base <ref>` | the branch `--affected` and the growth check measure from (default `main`) |
+| `--save-baseline` | write `.standard/baseline.json` from this run's baselinable findings, and say on stderr what it allows. Refused with `--affected`. Nothing is written when the run stops (exit 2). |
+| `--rule <id>` | with `--save-baseline`: replace only this rule's counts. Refused (exit 2) for an id no rule has, or a rule that can't be baselined. |
+| `--fail-on-baseline-growth`, `--no-fail-on-baseline-growth` | compare the baseline with the base ref's. On by default when `CI` is set. |
+
+Exit codes: `0` when no error is left after the baseline (warnings alone pass), `1` when at least one is, and `2` when
+`check` couldn't give a verdict: a rule with no catalog entry, an engine that failed, a missing or invalid
+`standard.json`, `package.json` or `tsconfig.json` (with tsc's own error), or not being in a git repository. `check` needs a git repository in every mode,
+because it lists the project's files through git: in a new project, run `git init` and commit the files first.
+
+### Baselines
+
+`.standard/baseline.json` counts known findings per rule and file, so a project can adopt the standard, or a new rule,
+without fixing everything first. A run subtracts the counts. If a file has more findings for a rule than its count,
+all of them are reported. If it has fewer, the count has slack: after the summary, `check` prints one note per
+(rule, file) pair, such as `baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 —
+run check --save-baseline to tighten it` (`--format json` lists them under `slack`). Slack isn't an error and doesn't
+change the exit code, but until the baseline is saved again it lets that many new findings in unseen. `--affected`
+doesn't report slack, since it doesn't look at every file. In CI the growth check fails if any count rises. A rule's count may grow only in the
+change that upgrades the standard past that rule's `since`. The package's changelog
+(`node_modules/@standard/rules/CHANGELOG.md`) gives the command for each new rule.
+
+TypeScript errors, Effect errors and `standard:*` findings can't be baselined. Inline suppression comments
+(`oxlint-disable`, `@ts-expect-error`, `fallow-ignore`, `@effect-diagnostics` and the rest) are findings
+themselves (`standard:inline-suppression`). Baseline the finding instead and record why in an ADR.
+
+### In CI
+
+With `CI` set, `check` also runs the growth check, which compares `.standard/baseline.json` with the one at the
+merge-base of `HEAD` and `--base` (default `main`). So does `--affected`, for its changed files. A CI checkout of a
+pull request often has `origin/main` but no local `main`; `check` then measures from `origin/main` by itself. When git
+still can't find the merge-base (a shallow checkout, or a base branch with another name), `check` stops with exit 2
+and says so. Fix it in one of these ways:
+
+- name the base branch as the checkout has it (`git branch -a` lists them): `--base origin/main`;
+- check out with full history: `actions/checkout` with `fetch-depth: 0`, or `git fetch --unshallow origin main`;
+- turn the growth check off for that run: `--no-fail-on-baseline-growth` (only where another job runs it).
+
+## This repo
+
+```sh
+pnpm install
+pnpm test          # unit tests, against recorded tool output
+pnpm test:real     # the real engines on fixture copies, and check end to end
+pnpm check         # check on packages/rules itself
+```
+
+`fixtures/clean` passes every rule. Each `fixtures/violations/<rule>/` gives exactly that one rule.
+
+To release, bump `packages/rules/package.json`'s version and add a `## <version>` entry to
+`packages/rules/CHANGELOG.md` (it ships with the package) that lists
+every rule whose doc says `since: <version>`, each with its baseline command or fix steps. Then, on a clean tree:
+
+```sh
+pnpm release <version>     # runs packages/rules/scripts/release.ts
+```
+
+If an engine's version changed since the previous tag, set `since: <version>` on each rule the bump makes stricter,
+or add a line `no-stricter: <package>` to the entry (see the CHANGELOG's preamble).
+
+The script refuses on a dirty tree, an existing tag, a version mismatch, an incomplete changelog entry, or an
+engine bump with neither a rule whose `since` moved nor a `no-stricter` line. Then it
+runs `pnpm test`, `pnpm test:real` and `pnpm check`, and prints the `git tag` command. It doesn't tag or push.
