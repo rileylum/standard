@@ -236,6 +236,36 @@ describe("toFallowConfig", () => {
       expect(first.endsWith("}\n")).toBe(true)
     }))
 
+  it.effect("package roots [\"apps/ui\"] → each root's own *.config.* exempt after the root's; none → only the root's", () =>
+    Effect.gen(function*() {
+      const map = yield* decode(cleanJson)
+      expect(toFallowConfig(map, ["apps/ui"]).boundaries.coverage.allowUnmatched).toEqual([
+        "*.config.{ts,mts,cts,js,mjs,cjs}",
+        "apps/ui/*.config.{ts,mts,cts,js,mjs,cjs}"
+      ])
+      expect(toFallowConfig(map).boundaries.coverage.allowUnmatched).toEqual(["*.config.{ts,mts,cts,js,mjs,cjs}"])
+      expect(toFallowConfig(map, []).boundaries.coverage.allowUnmatched).toEqual(["*.config.{ts,mts,cts,js,mjs,cjs}"])
+    }))
+
+  it.effect("package roots come in name order whatever order they're given in, and never as **", () =>
+    Effect.gen(function*() {
+      const map = yield* decode(cleanJson)
+      const { allowUnmatched } = toFallowConfig(map, ["protocol", "apps/ui", "apps/server"]).boundaries.coverage
+      expect(allowUnmatched).toEqual([
+        "*.config.{ts,mts,cts,js,mjs,cjs}",
+        "apps/server/*.config.{ts,mts,cts,js,mjs,cjs}",
+        "apps/ui/*.config.{ts,mts,cts,js,mjs,cjs}",
+        "protocol/*.config.{ts,mts,cts,js,mjs,cjs}"
+      ])
+      expect(allowUnmatched.some((pattern) => pattern.includes("**"))).toBe(false)
+    }))
+
+  it.effect("the edges config ignores package roots: it reads edges, not coverage", () =>
+    Effect.gen(function*() {
+      const map = yield* decode(cleanJson)
+      expect(toEdgesConfig(map).boundaries.coverage).toEqual(cleanConfig.boundaries.coverage)
+    }))
+
   it("every zone has a rule, since a zone without one is allow-all", () => {
     const { boundaries } = toFallowConfig(bigger)
     expect(boundaries.rules.map((rule) => rule.from)).toEqual(boundaries.zones.map((zone) => zone.name))

@@ -40,6 +40,11 @@ export interface EngineContext {
    * project when one is among files.
    */
   readonly configs?: ReadonlyArray<string>
+  /**
+   * The folders of the workspace packages pnpm-workspace.yaml's packages: globs match, relative to the root (the root
+   * itself left out). Tool configs at their roots are exempt from standard:unmapped-file, as at the project root.
+   */
+  readonly packageRoots?: ReadonlyArray<string>
 }
 
 /** What the check of the project's tsconfig.json gives, before the engines run. */

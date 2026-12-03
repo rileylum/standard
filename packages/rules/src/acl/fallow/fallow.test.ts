@@ -340,3 +340,16 @@ describe("clean's map", () => {
       expect(yield* decodeMap(json)).toEqual(cleanMap)
     }))
 })
+
+describe("acl/fallow engine: workspace package roots", () => {
+  it.effect("ctx.packageRoots → each package root's *.config.* is exempt in the written config", () =>
+    Effect.gen(function*() {
+      const engine = yield* make(cleanMap)
+      yield* engine.run({ root: ROOT, packageRoots: ["apps/ui"] })
+      const written = JSON.parse(yield* (yield* Files).read(`${ROOT}/.standard/fallow.json`))
+      expect(written.boundaries.coverage.allowUnmatched).toEqual([
+        "*.config.{ts,mts,cts,js,mjs,cjs}",
+        "apps/ui/*.config.{ts,mts,cts,js,mjs,cjs}"
+      ])
+    }).pipe(Effect.provide(fakes(() => recordings.clean))))
+})

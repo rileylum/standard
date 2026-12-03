@@ -113,6 +113,13 @@ const moduleZones = (map: StandardMap, name: string, module: Module): ModuleConf
 const ROOT_CONFIGS: ReadonlyArray<string> = ["*.config.{ts,mts,cts,js,mjs,cjs}"]
 
 /**
+ * The same exemption at the root of each workspace package (apps/ui/vite.config.ts): each root gets its own pattern, so
+ * a config deeper in the package (apps/ui/tools/x.config.ts) still must be in a module. No ** is emitted.
+ */
+const packageConfigs = (packageRoots: ReadonlyArray<string>): ReadonlyArray<string> =>
+  [...new Set(packageRoots)].sort().map((root) => `${root}/${ROOT_CONFIGS[0]}`)
+
+/**
  * Folders fallow leaves out of analysis by default (its ignorePatterns defaults that are folders it can lift). A
  * declared module under one would pass every check unseen, so the config brings it back with a `!` exception.
  */
@@ -133,10 +140,11 @@ const liftedPatterns = (map: StandardMap): ReadonlyArray<string> =>
  * and a testing/ zone (what the module may
  * use, plus their testing/); a rule for every zone; and requireAllFiles. Tests, file modules (such as src/main.ts) and
  * each module's entries are entry points. A module under a folder fallow skips by default (coverage/, dist/, build/)
- * is brought back into the analysis.
- * Modules come in name order, so the output depends only on the map's content.
+ * is brought back into the analysis. Tool configs at the root, and at the root of each of packageRoots (the workspace
+ * packages' folders, relative to the root), are exempt from requireAllFiles.
+ * Modules and roots come in name order, so the output depends only on the map's content and the roots.
  */
-export const toFallowConfig = (map: StandardMap): FallowConfig => {
+export const toFallowConfig = (map: StandardMap, packageRoots: ReadonlyArray<string> = []): FallowConfig => {
   const parts = sortedNames(map).flatMap((name) => {
     const module = map.modules[name]
     return module === undefined ? [] : [moduleZones(map, name, module)]
@@ -147,7 +155,7 @@ export const toFallowConfig = (map: StandardMap): FallowConfig => {
     boundaries: {
       zones: parts.flatMap((part) => part.zones),
       rules: parts.flatMap((part) => part.rules),
-      coverage: { requireAllFiles: true, allowUnmatched: [...ROOT_CONFIGS] }
+      coverage: { requireAllFiles: true, allowUnmatched: [...ROOT_CONFIGS, ...packageConfigs(packageRoots)] }
     }
   }
   const lifted = liftedPatterns(map)

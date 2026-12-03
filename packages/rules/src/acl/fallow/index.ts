@@ -402,8 +402,9 @@ const needsWholeProject = (ctx: EngineContext): boolean =>
   )
 
 /**
- * The fallow engine for a map: writes .standard/fallow.json from it, then runs bare fallow, narrowed to changes since
- * ctx.baseRef when that is set, unless needsWholeProject. Nothing changed or deleted means fallow isn't run.
+ * The fallow engine for a map: writes .standard/fallow.json from it, with the tool configs at ctx.packageRoots exempt
+ * from coverage, then runs bare fallow, narrowed to changes since ctx.baseRef when that is set, unless
+ * needsWholeProject. Nothing changed or deleted means fallow isn't run.
  */
 export const make = (map: StandardMap): Effect.Effect<Engine, never, Process | Files> =>
   Effect.gen(function*() {
@@ -416,7 +417,7 @@ export const make = (map: StandardMap): Effect.Effect<Engine, never, Process | F
           return Effect.succeed([])
         }
         const { args, bin } = command(needsWholeProject(ctx) ? undefined : ctx.baseRef)
-        return files.write(join(ctx.root, CONFIG_FILE), renderConfig(toFallowConfig(map))).pipe(
+        return files.write(join(ctx.root, CONFIG_FILE), renderConfig(toFallowConfig(map, ctx.packageRoots))).pipe(
           Effect.andThen(process.runBin(bin, args, ctx.root)),
           Effect.mapError((error) => failed(error.message)),
           Effect.flatMap(decode)
