@@ -1,0 +1,10 @@
+{
+  "extends": "@standard/rules/tsconfig/base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["es2023", "dom"],
+    "types": ["node"],
+    "erasableSyntaxOnly": true
+  },
+  "include": ["apps/*/src", "protocol/src"]
+}

@@ -1,0 +1,124 @@
+import { createServer } from "node:net"
+import { Effect, FileSystem, Path, Schedule, Schema } from "effect"
+import type { Scope } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { Process } from "../../src/platform/index.ts"
+import { git } from "./e2e.ts"
+import { packageDir } from "./paths.ts"
+
+/**
+ * The template, end to end: rendered with Copier from a temp clone of this repo, installed for real (npm, and
+ * @standard/rules as a git dependency of that clone), and run as a project's developer runs it.
+ */
+
+/** The project name every skeleton test renders with; the scope of its packages is @probe-app. */
+export const SKELETON_NAME = "probe-app"
+
+const COPIER = ["--from", "copier==9.19.1", "copier"]
+const NO_UVX = "install uv (https://docs.astral.sh/uv/) to run the template tests"
+
+const decodeAddress = Schema.decodeUnknownSync(Schema.Struct({ port: Schema.Int }))
+const decodeVersion = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ version: Schema.String })))
+
+/** The tag a render pins: v plus this package's version. */
+export const skeletonTag: Effect.Effect<string, never, FileSystem.FileSystem> = Effect.gen(function*() {
+  const fs = yield* FileSystem.FileSystem
+  const { version } = decodeVersion(yield* fs.readFileString(`${packageDir}/package.json`))
+  return `v${version}`
+}).pipe(Effect.orDie)
+
+/** Runs a command in cwd; a non-zero exit dies with its output, so a failing step names itself. */
+const step = (cmd: string, args: ReadonlyArray<string>, cwd: string) =>
+  Effect.gen(function*() {
+    const process = yield* Process
+    const result = yield* process.run(cmd, args, cwd)
+    if (result.code !== 0) {
+      return yield* Effect.die(new Error(`${cmd} ${args.join(" ")}: ${result.stdout}${result.stderr}`))
+    }
+    return result.stdout
+  }).pipe(Effect.orDie)
+
+/** The tag in the clone: HEAD keeps it if it already has it; otherwise it is made (or moved) to HEAD. */
+const tagHead = (clone: string, tag: string) =>
+  Effect.gen(function*() {
+    const atHead = yield* git(clone, ["tag", "--points-at", "HEAD"])
+    if (!atHead.split("\n").includes(tag)) {
+      yield* git(clone, ["-c", "tag.gpgsign=false", "tag", "--force", "--annotate", "-m", tag, tag])
+    }
+  })
+
+/**
+ * Renders the template from the repo's committed HEAD into a temp folder, then runs git init, a commit and
+ * pnpm install there, and returns the project's root. The clone and the project are removed when the scope closes.
+ */
+export const renderSkeleton = (): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path | Process | Scope.Scope> =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const process = yield* Process
+    const uv = yield* process.run("uvx", ["--version"], packageDir).pipe(Effect.orElseSucceed(() => undefined))
+    if (uv?.code !== 0) {
+      return yield* Effect.die(new Error(NO_UVX))
+    }
+
+    const temp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "standard-skeleton-" }))
+    const clone = path.join(temp, "standard")
+    const root = path.join(temp, SKELETON_NAME)
+    const tag = yield* skeletonTag
+
+    yield* step("git", ["clone", "--quiet", path.resolve(packageDir, "../.."), clone], temp)
+    yield* tagHead(clone, tag)
+    yield* step("uvx", [
+      ...COPIER,
+      "copy",
+      "--defaults",
+      "--quiet",
+      "-r",
+      tag,
+      "--data",
+      `project_name=${SKELETON_NAME}`,
+      "--data",
+      `standard_source=git+file://${clone}`,
+      clone,
+      root
+    ], temp)
+
+    yield* git(root, ["init", "--quiet", "--initial-branch=main"])
+    yield* git(root, ["add", "-A"])
+    yield* git(root, ["commit", "--quiet", "-m", "copier copy"])
+    yield* step("pnpm", ["install", "--reporter=silent"], root)
+    return root
+  }).pipe(Effect.orDie)
+
+/** A TCP port nothing is listening on right now. */
+export const freePort: Effect.Effect<number> = Effect.callback<unknown>((resume) => {
+  const server = createServer()
+  server.listen(0, () => {
+    const address = server.address()
+    server.close(() => resume(Effect.succeed(address)))
+  })
+}).pipe(Effect.map((address) => decodeAddress(address).port))
+
+/** Starts a long-running command with extra environment variables; it is killed when the scope closes. */
+export const startProcess = (
+  cmd: string,
+  args: ReadonlyArray<string>,
+  cwd: string,
+  env: Record<string, string>
+): Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner | Scope.Scope> =>
+  Effect.gen(function*() {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    yield* spawner.spawn(ChildProcess.make(cmd, args, { cwd, env, extendEnv: true }))
+  }).pipe(Effect.orDie)
+
+/** Runs a command with extra environment variables until it exits 0 (for a server still starting); returns stdout. */
+export const runUntilOk = (cmd: string, args: ReadonlyArray<string>, cwd: string, env: Record<string, string>) =>
+  Effect.gen(function*() {
+    const process = yield* Process
+    const vars = Object.entries(env).map(([name, value]) => `${name}=${value}`)
+    const result = yield* process.run("env", [...vars, cmd, ...args], cwd)
+    if (result.code !== 0) {
+      return yield* Effect.fail(`${cmd} ${args.join(" ")}: ${result.stdout}${result.stderr}`)
+    }
+    return result.stdout
+  }).pipe(Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 40 }), Effect.orDie)

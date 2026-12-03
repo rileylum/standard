@@ -1,0 +1,18 @@
+{
+  "name": "{{ project_name }}",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "check",
+    "test": "vitest run",
+    "dev": "pnpm -r --parallel dev",
+    "build": "pnpm -r build"
+  },
+  "devDependencies": {
+    "@effect/vitest": "4.2.0",
+    "@standard/rules": "{{ standard_source }}#{{ _commit }}&path:packages/rules",
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

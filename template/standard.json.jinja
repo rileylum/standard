@@ -1,0 +1,8 @@
+{
+  "modules": {
+    "protocol": { "path": "protocol/src", "mayUse": [] },
+    "server/main": { "path": "apps/server/src/main.ts", "mayUse": ["protocol", "server/hello", "server/platform"] },
+    "server/platform": { "path": "apps/server/src/platform", "mayUse": [] },
+    "server/hello": { "path": "apps/server/src/hello", "mayUse": ["protocol"] }
+  }
+}

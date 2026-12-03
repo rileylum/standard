@@ -1,0 +1,19 @@
+import { NodeRuntime } from "@effect/platform-node"
+import { HelloRpcs } from "@{{ project_name }}/protocol"
+import { Layer } from "effect"
+import { HttpRouter } from "effect/http"
+import { RpcSerialization, RpcServer } from "effect/rpc"
+import { HelloLive } from "./hello/index.ts"
+import { layer as platformLayer } from "./platform/index.ts"
+
+/** RPC over HTTP POST on /rpc, with JSON on the wire. */
+const RpcRoutes = RpcServer.layer(HelloRpcs).pipe(
+  Layer.provide(HelloLive),
+  Layer.provide(RpcServer.layerProtocolHttp({ path: "/rpc" })),
+  Layer.provide(RpcSerialization.layerJson)
+)
+
+/** The composition root: the routes, served on the platform's HTTP server. */
+const Main = HttpRouter.serve(RpcRoutes).pipe(Layer.provide(platformLayer))
+
+Layer.launch(Main).pipe(NodeRuntime.runMain)
