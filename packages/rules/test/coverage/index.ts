@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url"
 import { Effect } from "effect"
-import { generate, outputDir, readRegistry } from "../../fallow/index.ts"
+import { generate, outputDir, readRegistry, sinceOnDisk } from "../../fallow/index.ts"
 import { severities } from "../../src/acl/effect-tsgo/index.ts"
 import { RULE_IDS } from "../../src/acl/fallow/index.ts"
 import { decodePrintConfig, enabledRules, inheritedDocs } from "../../src/acl/oxlint/index.ts"
@@ -149,15 +149,31 @@ const readOrNone = (file: string) =>
     return yield* files.read(file)
   }).pipe(Effect.orElseSucceed(() => undefined))
 
+/** The since of each inherited oxlint doc on disk, by id. */
+const inheritedSince = Effect.gen(function*() {
+  const files = yield* Files
+  const paths = (yield* files.list(`${oxlintDocs}/inherited`)).filter((path) => path.endsWith(".md"))
+  const texts = yield* Effect.forEach(paths, (path) => files.read(`${oxlintDocs}/inherited/${path}`))
+  return new Map(texts.flatMap((text) => {
+    const [id, since] = [idOf(text), /^since:\s*(\S+)\s*$/mu.exec(text)?.[1]]
+    return id === undefined || since === undefined ? [] : [[id, since] as const]
+  }))
+})
+
 /**
- * What oxlint/gen-inherited.ts would change when run on the given print-config output; paths are under
- * docs/rules/oxlint.
+ * What src/acl/oxlint/gen-inherited.ts would change when run on the given print-config output; paths are under
+ * docs/rules/oxlint. Like the generator, a doc on disk keeps its since and a new one gets the package's version.
  */
 export const staleInheritedDocs = (printConfig: string) =>
   Effect.gen(function*() {
     const files = yield* Files
     const config = yield* decodePrintConfig(printConfig)
-    const generated = yield* inheritedDocs(enabledRules(config), new Set(yield* handWrittenOxlintIds))
+    const [existing, version] = [yield* inheritedSince, yield* packageVersion]
+    const generated = yield* inheritedDocs(
+      enabledRules(config),
+      new Set(yield* handWrittenOxlintIds),
+      (id) => existing.get(id) ?? version
+    )
     const onDisk = (yield* files.list(`${oxlintDocs}/inherited`)).filter((path) => path.endsWith(".md"))
     const written = new Set(generated.map((doc) => doc.path))
     const changed: Array<string> = []
@@ -176,7 +192,7 @@ export const staleInheritedDocs = (printConfig: string) =>
 /** The fallow docs that fallow/gen-docs.ts would write differently or newly; names are under docs/rules/fallow. */
 export const staleFallowDocs = Effect.gen(function*() {
   const changed: Array<string> = []
-  for (const [name, content] of generate(readRegistry())) {
+  for (const [name, content] of generate(readRegistry(), sinceOnDisk())) {
     if ((yield* readOrNone(`${outputDir}${name}`)) !== content) {
       changed.push(name)
     }

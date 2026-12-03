@@ -1,9 +1,10 @@
 /**
  * Writes docs/rules/fallow/<rule>.md for every fallow rule check can report that has no hand-written doc, from the
  * issue registry fallow ships. Run with `node fallow/gen-docs.ts` from packages/rules after a fallow upgrade, and
- * commit the output. A test re-runs it and fails if any file would change.
+ * commit the output. A test re-runs it and fails if any file would change. A doc already written keeps its since; a
+ * rule new to the registry gets the package's version (package.json), the release it ships in.
  */
-import { readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Schema } from "effect"
 import { HAND_WRITTEN_DOCS, RULE_IDS } from "../src/acl/fallow/index.ts"
@@ -26,13 +27,16 @@ const registryFile = fileURLToPath(import.meta.resolve("fallow/issue-registry.js
 /** The fallow issue registry this package's fallow ships. */
 export const readRegistry = (): ReadonlyArray<RegistryEntry> => decodeRegistry(readFileSync(registryFile, "utf8")).issue_types
 
-const render = (entry: RegistryEntry): string =>
+/** The since a generated doc carries, by file name: the doc on disk keeps its own, a new one gets the package's version. */
+type SinceOf = (name: string) => string
+
+const render = (entry: RegistryEntry, since: string): string =>
   [
     "---",
     `id: fallow:${entry.id}`,
     "fix: Change the code as the rule's documentation says; don't suppress the finding or add it to fallow's ignore config.",
     "adr: context-map",
-    "since: 0.1.0",
+    `since: ${since}`,
     ...(entry.docs_url === null ? [] : [`url: ${entry.docs_url}`]),
     "---",
     "",
@@ -51,7 +55,7 @@ const render = (entry: RegistryEntry): string =>
   ].join("\n")
 
 /** File name → content for every generated doc. */
-export const generate = (registry: ReadonlyArray<RegistryEntry>): ReadonlyMap<string, string> => {
+export const generate = (registry: ReadonlyArray<RegistryEntry>, since: SinceOf): ReadonlyMap<string, string> => {
   const byId = new Map(registry.map((entry) => [entry.id, entry]))
   const docs = new Map<string, string>()
   for (const rule of RULE_IDS) {
@@ -66,15 +70,27 @@ export const generate = (registry: ReadonlyArray<RegistryEntry>): ReadonlyMap<st
     if (entry === undefined) {
       throw new Error(`fallow's issue registry has no ${id}`)
     }
-    docs.set(`${id}.md`, render(entry))
+    docs.set(`${id}.md`, render(entry, since(`${id}.md`)))
   }
   return docs
 }
 
 export const outputDir = docsDir
 
+const manifestFile = fileURLToPath(new URL("../package.json", import.meta.url))
+const decodeManifest = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ version: Schema.String })))
+
+/** The since of each generated doc on disk, else this package's version: what generate stamps, read from disk. */
+export const sinceOnDisk = (): SinceOf => {
+  const { version } = decodeManifest(readFileSync(manifestFile, "utf8"))
+  return (name) => {
+    const file = `${docsDir}${name}`
+    return (existsSync(file) ? /^since:\s*(\S+)\s*$/mu.exec(readFileSync(file, "utf8"))?.[1] : undefined) ?? version
+  }
+}
+
 if (import.meta.main) {
-  for (const [name, content] of generate(readRegistry())) {
+  for (const [name, content] of generate(readRegistry(), sinceOnDisk())) {
     writeFileSync(`${docsDir}${name}`, content)
   }
 }

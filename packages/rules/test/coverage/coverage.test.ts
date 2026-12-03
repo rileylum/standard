@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { generate, readRegistry } from "../../fallow/index.ts"
 import { CHECK_KINDS } from "../../src/acl/fallow/index.ts"
 import { decode as decodeOxlint, INHERITED_FIX } from "../../src/acl/oxlint/index.ts"
 import { printConfigRecording, recordings as oxlintRecordings } from "../../src/acl/oxlint/testing/index.ts"
@@ -106,4 +107,15 @@ describe("the shipped catalog: fallow", () => {
     Effect.gen(function*() {
       expect(yield* staleFallowDocs).toEqual([])
     }).pipe(Effect.provide(platformLayer)))
+
+  it("gen-docs keeps a doc's since, and stamps a rule new to the registry with the release's version", () => {
+    // Upgrading 0.1.0 → 0.2.0: every doc but unused-type was on disk in 0.1.0.
+    const docs = generate(readRegistry(), (name) => (name === "unused-type.md" ? "0.2.0" : "0.1.0"))
+    const since = (name: string) => /^since: (\S+)$/mu.exec(docs.get(name) ?? "")?.[1]
+    expect([since("unused-type.md"), since("unused-file.md"), since("circular-dependency.md")]).toEqual([
+      "0.2.0",
+      undefined,
+      "0.1.0"
+    ])
+  })
 })

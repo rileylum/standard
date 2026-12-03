@@ -245,6 +245,12 @@ export const ruleUrl = (rule: string): string | undefined => {
 
 export const INHERITED_FIX = "Follow the rule's documentation"
 
+/**
+ * The since a generated doc carries, by rule id: the doc already on disk keeps its own, and a rule new to the catalog
+ * gets the version being released, so the growth check and the release script see it as new in that version.
+ */
+export type SinceOf = (id: string) => string
+
 interface InheritedDoc {
   /** The doc's path under docs/rules/oxlint. */
   readonly path: string
@@ -259,7 +265,8 @@ class UnknownPlugin extends Schema.TaggedError<UnknownPlugin>()("UnknownPlugin",
  */
 export const inheritedDocs = (
   enabled: ReadonlyArray<string>,
-  handWritten: ReadonlySet<string>
+  handWritten: ReadonlySet<string>,
+  since: SinceOf
 ): Effect.Effect<ReadonlyArray<InheritedDoc>, UnknownPlugin> =>
   Effect.forEach(enabled.filter((rule) => !handWritten.has(`${ENGINE}:${rule}`)), (rule) => {
     const url = ruleUrl(rule)
@@ -272,7 +279,7 @@ export const inheritedDocs = (
       `id: ${id}`,
       `fix: ${INHERITED_FIX}`,
       "adr: cloudflare-config",
-      "since: 0.1.0",
+      `since: ${since(id)}`,
       `url: ${url}`,
       "---",
       "",

@@ -211,7 +211,18 @@ describe("the shipped oxlint catalog", () => {
 
   it.effect("an enabled rule from a JS plugin the generator doesn't know is UnknownPlugin", () =>
     Effect.gen(function*() {
-      const error = yield* Effect.flip(inheritedDocs(["mystery/rule"], new Set()))
+      const error = yield* Effect.flip(inheritedDocs(["mystery/rule"], new Set(), () => "0.1.0"))
       expect(error._tag).toBe("UnknownPlugin")
+    }))
+
+  it.effect("a doc on disk keeps its since; a rule new to the preset gets the release's version", () =>
+    Effect.gen(function*() {
+      // Upgrading 0.1.0 → 0.2.0: eqeqeq was documented in 0.1.0, no-debugger is new.
+      const since = (id: string) => (id === "oxlint:eslint/eqeqeq" ? "0.1.0" : "0.2.0")
+      const docs = yield* inheritedDocs(["eslint/eqeqeq", "eslint/no-debugger"], new Set(), since)
+      expect(docs.map((doc) => [doc.path, /^since: (\S+)$/mu.exec(doc.content)?.[1]])).toEqual([
+        ["inherited/eslint/eqeqeq.md", "0.1.0"],
+        ["inherited/eslint/no-debugger.md", "0.2.0"]
+      ])
     }))
 })
