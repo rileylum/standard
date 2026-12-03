@@ -2,6 +2,14 @@
 
 This project follows the architecture standard: `@standard/rules` checks it, and its template made it.
 
+## Before you write code
+
+Read Effect's own guide, `node_modules/effect/AGENTS.md`, in full, from top to bottom, before you write or change
+any code. Don't search it for the API you need: read all of it first, then come back to it for detail. It's
+inside `protocol/` or either app (`effect` is each package's dependency, so the project root has no copy). It is
+the guide for the exact `effect` version this project pins, so prefer it to anything you remember or find online.
+The `ai-docs/` folder beside it has worked examples, including RPC and the UI (`effect/ui`).
+
 ## Before you finish
 
 Run `pnpm check` and fix every error it reports. Each error says what's wrong, how to fix it, and which doc
@@ -12,19 +20,13 @@ explains the rule. Then run `pnpm test`. Don't add inline suppressions (`oxlint-
 
 - The module map is `standard.json`. Every source file belongs to one module, and a module imports only the modules
   in its `mayUse`, through their `index.ts`. A new folder needs a module; a new import across modules needs an edge.
-  Adding a module or an edge widens the map: make it a change of its own, so it gets reviewed as one.
+  Adding a module or an edge widens the map, so it gets reviewed on its own: commit the `standard.json` change
+  first, by itself, then the feature that uses it in a following commit. Never put both in one commit.
 - The rule docs, and the ADRs behind them, are in `node_modules/@standard/rules/docs/`. Every error `check` prints
   names its doc.
 - The two apps share nothing but `protocol/`: the server never imports the UI, and the UI never imports the server.
 - `platform/` in each app is the only module that reaches the outside world (the network, Node, `process.env`,
   the clock). Features get those through services that `platform/` provides.
-
-## Effect
-
-Read Effect's own guide before writing Effect code: `node_modules/effect/AGENTS.md`, inside `protocol/` or either
-app (`effect` is each package's dependency, so the project root has no copy). It is the guide for the exact
-`effect` version this project pins, so prefer it to anything you remember or find online. The `ai-docs/` folder
-beside it has worked examples, including RPC and the UI (`effect/ui`).
 
 ## The example module: hello
 
@@ -37,7 +39,8 @@ beside it has worked examples, including RPC and the UI (`effect/ui`).
 - `apps/server/src/main.ts` and `apps/ui/src/shell/main.ts` wire it in.
 
 A new feature `<name>` gets the folders `apps/server/src/<name>/` and `apps/ui/src/<name>/`, the modules
-`server/<name>` and `ui/<name>` in `standard.json` (with the edges they need), and one line in each `main.ts`.
+`server/<name>` and `ui/<name>` in `standard.json` (with the edges they need; commit that first, on its own), and
+one line in each `main.ts`.
 
 ## Deleting hello
 
