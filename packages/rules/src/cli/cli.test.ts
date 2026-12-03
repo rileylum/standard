@@ -373,6 +373,13 @@ describe("describeFailure", () => {
     expect(message).toContain("--root")
   })
 
+  it("points a missing standard.json at files the package ships, not the repo's README", () => {
+    const message = describeFailure(new MapMissing({ root: "/work/app" }))
+    expect(message).toContain("node_modules/@standard/rules/schema/standard.schema.json")
+    expect(message).toContain("node_modules/@standard/rules/docs/adr/context-map.md")
+    expect(message).not.toContain("README")
+  })
+
   it("tells a shallow CI checkout how to give the growth check its base", () => {
     const message = describeFailure(new GrowthBaseMissing({ base: "main", message: "fatal: Not a valid object name main" }))
     expect(message).toContain("merge-base of HEAD and main")

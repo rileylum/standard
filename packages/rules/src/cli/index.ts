@@ -26,6 +26,9 @@ type Failure = PipelineFailure | UsageError
 
 const inFile = (tag: string, file: string, message: string) => `${tag} (${file}): ${message}`
 
+/** Where a consumer finds what the package ships: messages point there, since the repo's README isn't shipped. */
+const SHIPPED = "node_modules/@standard/rules"
+
 /**
  * What a missing merge-base says: which check needs it, why git can't find it, and the three ways out. check already
  * falls back to origin/<base> when the clone has no local base, so naming the ref the checkout has comes first.
@@ -47,8 +50,13 @@ export const describeFailure = (failure: Failure): string =>
   Match.value(failure).pipe(
     Match.tagsExhaustive({
       MapMissing: (error) =>
-        `No standard.json in ${error.root}. Create one there (the README's "Write standard.json" shows its shape), ` +
-        "or pass --root with the folder that holds it.",
+        [
+          `No standard.json in ${error.root}. check needs one there: it lists the project's modules and what each may use, e.g.`,
+          `  { "$schema": "${SHIPPED}/schema/standard.schema.json",`,
+          `    "modules": { "app": { "path": "src", "mayUse": [] } } }`,
+          `${SHIPPED}/schema/standard.schema.json gives its shape, and ${SHIPPED}/docs/adr/context-map.md explains ` +
+          "the map. Or pass --root with the folder that holds standard.json."
+        ].join("\n"),
       MapInvalid: (error) => ["standard.json is invalid:", ...error.problems.map((problem) => `  - ${problem}`)].join("\n"),
       MissingCatalogEntry: (error) =>
         `No rule doc for ${error.rule}: every rule check reports needs an entry in the catalog. ` +
