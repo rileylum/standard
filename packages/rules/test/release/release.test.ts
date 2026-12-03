@@ -22,6 +22,10 @@ interface Setup {
   readonly changelog?: string | null
   readonly failingGate?: string
   readonly extraRuleDoc?: boolean
+  /** The extra rule doc's engine: its folder and its id's prefix. standard by default. */
+  readonly ruleEngine?: string
+  /** Tags the clone's HEAD as the previous release, v9.9.8, then changes this engine's version (R22). */
+  readonly bumped?: string
 }
 
 const git = (root: string, args: ReadonlyArray<string>) =>
@@ -34,6 +38,8 @@ const git = (root: string, args: ReadonlyArray<string>) =>
       "user.email=release-test@example.invalid",
       "-c",
       "commit.gpgsign=false",
+      "-c",
+      "tag.gpgsign=false",
       ...args
     ], root)
     if (result.code !== 0) {
@@ -53,17 +59,29 @@ const rootPackageJson = (failingGate: string | undefined) =>
     scripts: Object.fromEntries(["test", "test:real", "check"].map((gate) => [gate, gateScript(gate, failingGate)]))
   }, null, 2)}\n`
 
-const ruleDoc = `---\nid: standard:release-test-rule\nfix: none\nadr: context-map\nsince: ${VERSION}\n---\n`
+const ruleDoc = (engine: string) =>
+  `---\nid: ${engine}:release-test-rule\nfix: none\nadr: context-map\nsince: ${VERSION}\n---\n`
+
+/** The manifest with this dependency's version changed to 99.0.0. */
+const bump = (manifest: string, pkg: string): string => {
+  const key = `"${pkg}": "`
+  const start = manifest.indexOf(key) + key.length
+  return `${manifest.slice(0, start)}99.0.0${manifest.slice(manifest.indexOf('"', start))}`
+}
 
 /** A committed clone of HEAD with stubbed gates, version 9.9.9 and the given changelog. */
 const prepare = (setup: Setup = {}) =>
   Effect.gen(function*() {
     const files = yield* Files
     const root = join(mkdtempSync(join(tmpdir(), "release-")), "repo")
-    yield* git(repoRoot, ["clone", "--quiet", repoRoot, root])
+    // Without the repo's own tags: the clone's previous release is only the one a case makes.
+    yield* git(repoRoot, ["clone", "--quiet", "--no-tags", repoRoot, root])
+    if (setup.bumped !== undefined) {
+      yield* git(root, ["tag", "-a", "v9.9.8", "-m", "v9.9.8"])
+    }
     const manifestPath = join(root, "packages/rules/package.json")
-    const manifest = yield* files.read(manifestPath)
-    yield* files.write(manifestPath, manifest.replace(/"version": "[^"]*"/, `"version": "${VERSION}"`))
+    const manifest = (yield* files.read(manifestPath)).replace(/"version": "[^"]*"/, `"version": "${VERSION}"`)
+    yield* files.write(manifestPath, setup.bumped === undefined ? manifest : bump(manifest, setup.bumped))
     yield* files.write(join(root, "package.json"), rootPackageJson(setup.failingGate))
     const changelog = join(root, "packages/rules/CHANGELOG.md")
     if (setup.changelog === null) {
@@ -72,7 +90,8 @@ const prepare = (setup: Setup = {}) =>
       yield* files.write(changelog, setup.changelog ?? `# Changelog\n\n## ${VERSION} — test\n\nNothing.\n`)
     }
     if (setup.extraRuleDoc === true) {
-      yield* files.write(join(root, "packages/rules/docs/rules/standard/release-test-rule.md"), ruleDoc)
+      const engine = setup.ruleEngine ?? "standard"
+      yield* files.write(join(root, `packages/rules/docs/rules/${engine}/release-test-rule.md`), ruleDoc(engine))
     }
     yield* git(root, ["add", "-A"])
     yield* git(root, ["commit", "--quiet", "--allow-empty", "-m", "release test setup"])
@@ -162,6 +181,50 @@ describe("packages/rules/scripts/release.ts: the changelog", () => {
         expect(result.code).toBe(0)
       })), TIMEOUT)
 
+})
+
+const changelogWith = (line: string) => `# Changelog\n\n## ${VERSION}\n\n${line}\n\n## 9.9.8\n`
+
+describe("packages/rules/scripts/release.ts: an engine bump moves since (R22)", () => {
+  it.effect("fallow bumped since v9.9.8, with no fallow rule since 9.9.9 and no no-stricter line: refuses before any gate", () =>
+    inClone({ bumped: "fallow" }, (root) =>
+      Effect.gen(function*() {
+        const result = yield* release(root)
+        expect(result.code).toBe(1)
+        expect(result.stderr).toContain("these engines changed since v9.9.8")
+        expect(result.stderr).toContain("fallow 3.52.0 → 99.0.0 (rules fallow:*)")
+        expect(result.stderr).toContain("no-stricter: <package>")
+        expect(result.stdout).not.toContain("gate:")
+      })), TIMEOUT)
+
+  it.effect("a rule of another engine with since 9.9.9 doesn't count: refuses", () =>
+    inClone({
+      bumped: "@cloudflare/oxlint-config",
+      extraRuleDoc: true,
+      changelog: changelogWith("- `standard:release-test-rule`: fix it.")
+    }, (root) =>
+      Effect.gen(function*() {
+        const result = yield* release(root)
+        expect(result.code).toBe(1)
+        expect(result.stderr).toContain("@cloudflare/oxlint-config 0.2.0 → 99.0.0 (rules oxlint:*)")
+      })), TIMEOUT)
+
+  it.effect("a fallow rule with since 9.9.9, listed in the entry: ready", () =>
+    inClone({
+      bumped: "fallow",
+      extraRuleDoc: true,
+      ruleEngine: "fallow",
+      changelog: changelogWith("- `fallow:release-test-rule`: baseline it.")
+    }, (root) =>
+      Effect.gen(function*() {
+        expect((yield* release(root)).code).toBe(0)
+      })), TIMEOUT)
+
+  it.effect("a `no-stricter: fallow` line in the entry: ready", () =>
+    inClone({ bumped: "fallow", changelog: changelogWith("Engines: fallow 99.0.0, `no-stricter: fallow`.") }, (root) =>
+      Effect.gen(function*() {
+        expect((yield* release(root)).code).toBe(0)
+      })), TIMEOUT)
 })
 
 describe("packages/rules/scripts/release.ts: gates and usage", () => {

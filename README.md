@@ -214,5 +214,9 @@ every rule whose doc says `since: <version>`, each with its baseline command or 
 pnpm release <version>     # runs packages/rules/scripts/release.ts
 ```
 
-The script refuses on a dirty tree, an existing tag, a version mismatch or an incomplete changelog entry. Then it
+If an engine's version changed since the previous tag, set `since: <version>` on each rule the bump makes stricter,
+or add a line `no-stricter: <package>` to the entry (see the CHANGELOG's preamble).
+
+The script refuses on a dirty tree, an existing tag, a version mismatch, an incomplete changelog entry, or an
+engine bump with neither a rule whose `since` moved nor a `no-stricter` line. Then it
 runs `pnpm test`, `pnpm test:real` and `pnpm check`, and prints the `git tag` command. It doesn't tag or push.

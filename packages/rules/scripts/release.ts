@@ -6,10 +6,12 @@
  * It refuses (exit 1) when the tree is dirty, the tag already exists, packages/rules/package.json carries another
  * version, packages/rules/CHANGELOG.md (which ships with the package) is missing or has no "## <version>" section,
  * or that section leaves out a rule whose doc says
- * `since: <version>`. Then it runs the gates (pnpm test, pnpm test:real, pnpm check) and, when all pass, prints the
+ * `since: <version>`. It also refuses an engine bump (R22): when an engine's version in packages/rules/package.json
+ * changed since the previous v* tag, a rule doc of that engine must say `since: <version>` (the bump made it
+ * stricter), or the changelog section must say `no-stricter: <package>`. Then it runs the gates (pnpm test, pnpm test:real, pnpm check) and, when all pass, prints the
  * git tag command. It never tags or pushes. A usage error exits 2. git and pnpm run through platform's Process.
  */
-import { Console, Effect, Schema } from "effect"
+import { Console, Effect, Option, Schema } from "effect"
 import { Files, layer, Process } from "../src/platform/index.ts"
 
 const GATES = ["test", "test:real", "check"] as const
@@ -17,6 +19,20 @@ const VERSION = /^\d+\.\d+\.\d+$/u
 const RULE_DOCS = "packages/rules/docs/rules"
 /** The changelog, inside the package so that installing a release installs it too. */
 const CHANGELOG = "packages/rules/CHANGELOG.md"
+
+/**
+ * The engines, as the package pins them, and the engine prefix of their rules' ids: a bump of one can make its
+ * rules stricter, and only a rule whose since moves can be baselined on upgrade.
+ */
+const ENGINES: ReadonlyMap<string, string> = new Map([
+  ["typescript", "ts"],
+  ["@effect/tsgo", "effect"],
+  ["oxlint", "oxlint"],
+  ["oxlint-tsgolint", "oxlint"],
+  ["@cloudflare/oxlint-config", "oxlint"],
+  ["fallow", "fallow"]
+])
+const MANIFEST = "packages/rules/package.json"
 
 /** A reason not to release; the script prints it and exits 1. */
 class Refused extends Schema.TaggedError<Refused>()("Refused", { message: Schema.String }) {}
@@ -56,7 +72,10 @@ const requireNewTag = (root: string, tag: string) =>
   )
 
 const decodeManifest = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ version: Schema.optionalKey(Schema.String) }))
+  Schema.fromJsonString(Schema.Struct({
+    version: Schema.optionalKey(Schema.String),
+    dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
+  }))
 )
 
 const requirePackageVersion = (root: string, version: string) =>
@@ -123,6 +142,54 @@ const requireChangelogEntry = (root: string, version: string) =>
     }
   })
 
+/** The most recent v* tag HEAD descends from, if any: the release this one follows. */
+const previousTag = (root: string) =>
+  exec("git", ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD"], root).pipe(
+    Effect.map((result) => (result.code === 0 ? Option.some(result.stdout.trim()) : Option.none<string>()))
+  )
+
+/** The engines' versions in packages/rules/package.json's text. */
+const engineVersions = (text: string, where: string) =>
+  decodeManifest(text).pipe(
+    Effect.map((manifest) => new Map([...ENGINES.keys()].map((pkg) => [pkg, manifest.dependencies?.[pkg]]))),
+    Effect.catchTag("SchemaError", (error) => refuse(`${MANIFEST} at ${where} is unreadable: ${error.message}`))
+  )
+
+const manifestAt = (root: string, tag: string) =>
+  exec("git", ["show", `${tag}:${MANIFEST}`], root).pipe(
+    Effect.flatMap((result) => (result.code === 0 ? Effect.succeed(result.stdout) : refuse(`git show ${tag}:${MANIFEST} failed.`)))
+  )
+
+/**
+ * R22: every engine bumped since the previous tag needs a rule of its engine with since: <version>, or a
+ * `no-stricter: <package>` line in the changelog section. Otherwise the bump's new findings couldn't be baselined.
+ */
+const requireSinceForEngineBumps = (root: string, version: string) =>
+  Effect.gen(function*() {
+    const tag = yield* previousTag(root)
+    if (Option.isNone(tag)) {
+      return
+    }
+    const before = yield* engineVersions(yield* manifestAt(root, tag.value), tag.value)
+    const now = yield* engineVersions(yield* read(`${root}/${MANIFEST}`), "HEAD")
+    const moved = new Set((yield* rulesSince(root, version)).map((id) => id.slice(0, id.indexOf(":"))))
+    const section = yield* changelogSection(root, version)
+    const unexplained = [...ENGINES].filter(([pkg, engine]) =>
+      before.get(pkg) !== now.get(pkg) && !moved.has(engine) && !section.includes(`no-stricter: ${pkg}`)
+    )
+    if (unexplained.length > 0) {
+      return yield* refuse(
+        `these engines changed since ${tag.value}, but no rule of theirs has since: ${version}:\n` +
+          unexplained.map(([pkg, engine]) =>
+            `  ${pkg} ${before.get(pkg) ?? "(none)"} → ${now.get(pkg) ?? "(none)"} (rules ${engine}:*)`
+          ).join("\n") +
+          `\nSet since: ${version} in the doc of each rule the bump makes stricter, so consumers can baseline its new ` +
+          `findings on upgrade. If it makes none stricter, add a line \`no-stricter: <package>\` to ${CHANGELOG}'s ` +
+          `${version} entry.`
+      )
+    }
+  })
+
 /** Runs each gate in order, passing its output on; the first that fails stops the release. */
 const runGates = (root: string) =>
   Effect.forEach(GATES, (gate) =>
@@ -148,6 +215,7 @@ const ready = (version: string) =>
     yield* requireNewTag(root, tag)
     yield* requirePackageVersion(root, version)
     yield* requireChangelogEntry(root, version)
+    yield* requireSinceForEngineBumps(root, version)
     yield* runGates(root)
     const head = (yield* exec("git", ["rev-parse", "HEAD"], root)).stdout.trim()
     yield* Console.log(`release: ${tag} is ready. Tag it with:\n\n  git tag -a ${tag} -m "${tag}" ${head}`)

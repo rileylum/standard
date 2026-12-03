@@ -15,6 +15,13 @@ severity, `standard:*`) comes with its fix steps instead: fix those findings bef
 The growth check accepts new baseline entries for a rule only in the change that upgrades past that rule's
 `since` version (`docs/rules/<engine>/<rule>.md`), so run the commands in that change, not later.
 
+An engine bump can make an existing rule stricter (a newer fallow that finds more unused exports, say). So a
+release that changes an engine's version (`typescript`, `@effect/tsgo`, `oxlint`, `oxlint-tsgolint`,
+`@cloudflare/oxlint-config` or `fallow`) since the previous tag moves `since` to the new version for each rule the
+bump makes stricter, and lists those rules here like new ones, so upgrading can baseline their new findings. A bump
+that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
+The release script (`pnpm release`) refuses an engine bump with neither.
+
 ## 0.1.0 — 2026-12-03
 
 First release: `check` and `check --affected` over four engines, one finding format, one baseline.
