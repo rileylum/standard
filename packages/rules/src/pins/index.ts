@@ -2,11 +2,11 @@ import { Effect, Schema } from "effect"
 import type { Finding } from "../findings/index.ts"
 import { Files, seenFiles } from "../platform/index.ts"
 import type { FileError, Git, GitFailed } from "../platform/index.ts"
-import { isCommitSha, isVersionTag, parse as parseSpec } from "../spec/index.ts"
+import { fromRecord, isCommitSha, isVersionTag, parse as parseSpec, workspaceOverrides } from "../spec/index.ts"
+import type { Override } from "../spec/index.ts"
 
 const ENGINE = "standard"
 const SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"] as const
-type Section = (typeof SECTIONS)[number]
 
 /** A package.json under the root: its path relative to the root, its text (for line numbers) and its parsed content. */
 export interface PackageJson {
@@ -16,11 +16,13 @@ export interface PackageJson {
 }
 
 const Dependencies = Schema.Record(Schema.String, Schema.String)
-/** The parts of a package.json pins reads; other keys are ignored. */
+/** The parts of a package.json pins reads, overrides included; other keys are ignored. */
 const Manifest = Schema.Struct({
   dependencies: Schema.optionalKey(Dependencies),
   devDependencies: Schema.optionalKey(Dependencies),
-  optionalDependencies: Schema.optionalKey(Dependencies)
+  optionalDependencies: Schema.optionalKey(Dependencies),
+  pnpm: Schema.optionalKey(Schema.Struct({ overrides: Schema.optionalKey(Dependencies) })),
+  resolutions: Schema.optionalKey(Dependencies)
 })
 type Manifest = typeof Manifest.Type
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(Manifest))
@@ -82,6 +84,22 @@ export const read = (
       files.read(`${root}/${path}`).pipe(Effect.flatMap((text) => parse(path, text))))
   })
 
+/** The root's pnpm-workspace.yaml, where pnpm reads overrides too. */
+interface Workspace {
+  readonly file: string
+  readonly text: string
+}
+
+const WORKSPACE = "pnpm-workspace.yaml"
+
+/** The pnpm-workspace.yaml at the root, if there is one; pnpm reads none deeper, and check reads none above the root. */
+export const readWorkspace = (root: string): Effect.Effect<Workspace | undefined, FileError, Files> =>
+  Effect.gen(function*() {
+    const files = yield* Files
+    const path = `${root}/${WORKSPACE}`
+    return (yield* files.exists(path)) ? { file: WORKSPACE, text: yield* files.read(path) } : undefined
+  })
+
 /**
  * A git spec is pinned only when its ref is a 40-character commit sha or a v<semver> tag (R4): a branch, a short sha,
  * any other tag, #semver:… or no ref at all can move.
@@ -116,11 +134,23 @@ const lineOf = (text: string, name: string, spec: string): number | undefined =>
   return index === -1 ? undefined : index + 1
 }
 
+/** A declared dependency, or an override, which pnpm installs in place of every matching dependency. */
 interface Dependency {
-  readonly section: Section
+  /** Where it's written: a dependency section, or an overrides field (pnpm.overrides, resolutions, overrides). */
+  readonly section: string
   readonly name: string
   readonly spec: string
+  /** An override's key as written, which may add an @<range> selector or a parent> path to the name. */
+  readonly key?: string
+  /** Its line, when the reader knows it; otherwise found by searching the JSON text. */
+  readonly line?: number
 }
+
+/** How a dependency is written, for its messages: `declared as "^1" in devDependencies`, or an override's form. */
+const said = (dep: Dependency): string =>
+  dep.key === undefined
+    ? `declared as "${dep.spec}" in ${dep.section}`
+    : `overridden to "${dep.spec}" in ${dep.section}${dep.key === dep.name ? "" : ` (as ${dep.key})`}`
 
 const dependencies = (pkg: PackageJson): ReadonlyArray<Dependency> =>
   SECTIONS.flatMap((section) =>
@@ -137,7 +167,7 @@ interface Problem {
 
 const finding = ({ pkg, dep, rule, message, fix }: Problem): Finding => {
   const result: Finding = { engine: ENGINE, rule, file: pkg.file, severity: "error", message, fix }
-  const line = dep === undefined ? undefined : lineOf(pkg.text, dep.name, dep.spec)
+  const line = dep === undefined ? undefined : dep.line ?? lineOf(pkg.text, dep.key ?? dep.name, dep.spec)
   return line === undefined ? result : { ...result, line }
 }
 
@@ -146,7 +176,7 @@ const unpinned = (pkg: PackageJson, dep: Dependency): Finding =>
     pkg,
     dep,
     rule: "unpinned-dependency",
-    message: `${dep.name} is declared as "${dep.spec}" in ${dep.section}, which is not an exact version.`,
+    message: `${dep.name} is ${said(dep)}, which is not an exact version.`,
     fix: `Pin ${dep.name} to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a v<semver> tag (#v1.2.3) or a full 40-character commit sha.`
   })
 
@@ -168,7 +198,7 @@ const standardUnversioned = (pkg: PackageJson, dep: Dependency, why: string): Fi
     pkg,
     dep,
     rule: "unpinned-dependency",
-    message: `${STANDARD} is declared as "${dep.spec}" in ${dep.section}: ${why}. The standard must be pinned to a ` +
+    message: `${STANDARD} is ${said(dep)}: ${why}. The standard must be pinned to a ` +
       "release, because the baseline growth check reads the standard's version from it.",
     fix: `Pin ${STANDARD} to a release tag, e.g. "…/standard.git#v0.1.0&path:packages/rules", or an exact version such as "0.1.0"; not a commit, branch or local path.`
   })
@@ -186,7 +216,7 @@ const effectVersion = (pkg: PackageJson, dep: Dependency): Finding =>
     pkg,
     dep,
     rule: "effect-version",
-    message: `effect is declared as "${dep.spec}" in ${dep.section}; the standard needs an exact Effect 4.x version.`,
+    message: `effect is ${said(dep)}; the standard needs an exact Effect 4.x version.`,
     fix: `Declare effect at an exact 4.x version (e.g. "4.1.7"), and move any Effect 3 code to the v4 APIs.`
   })
 
@@ -197,7 +227,7 @@ const typescriptVersion = (pkg: PackageJson, dep: Dependency | undefined, typesc
     rule: "typescript-version",
     message: dep === undefined
       ? `typescript is not declared in the root package.json; the standard needs it at exactly ${typescript}.`
-      : `typescript is declared as "${dep.spec}" in ${dep.section}; the standard pins it at exactly ${typescript}.`,
+      : `typescript is ${said(dep)}; the standard pins it at exactly ${typescript}.`,
     fix: `Declare "typescript": "${typescript}" in the root package.json's devDependencies: the Effect diagnostics use the project's own TypeScript, so it must be the version the standard was tested with.`
   })
 
@@ -224,14 +254,72 @@ const perPackage = (pkg: PackageJson): ReadonlyArray<Finding> =>
 interface PinOptions {
   /** The TypeScript version this standard pins; the root package.json must declare exactly this. */
   readonly typescript: string
+  /** The root's pnpm-workspace.yaml, whose overrides are checked too. */
+  readonly workspace?: Workspace | undefined
+}
+
+const asDependencies = (section: string, overrides: ReadonlyArray<Override>): ReadonlyArray<Dependency> =>
+  overrides.map(({ key, name, spec, line }) => (line === undefined ? { section, name, spec, key } : { section, name, spec, key, line }))
+
+/**
+ * An override is held to the rules a declared spec meets, and typescript's to the pinned version too, since it
+ * replaces what the root declares. `-` (remove the dependency) and `$name` (the version the root declares, checked
+ * there) install nothing new.
+ */
+const perOverride = (pkg: PackageJson, dep: Dependency, typescript: string): ReadonlyArray<Finding> => {
+  if (dep.spec === "-" || dep.spec.startsWith("$")) {
+    return []
+  }
+  return [
+    ...(isPinned(dep.spec) ? [] : [unpinned(pkg, dep)]),
+    ...standardFindings(pkg, dep),
+    ...(dep.name === "effect" && !EFFECT_4.test(dep.spec) ? [effectVersion(pkg, dep)] : []),
+    ...(dep.name === "typescript" && dep.spec !== typescript ? [typescriptVersion(pkg, dep, typescript)] : [])
+  ]
+}
+
+const unreadableOverride = (pkg: PackageJson, line: number, text: string): Finding => ({
+  engine: ENGINE,
+  rule: "unpinned-dependency",
+  file: pkg.file,
+  line,
+  severity: "error",
+  message: `check can't read this entry of ${pkg.file}'s overrides, so it can't tell what it installs: ${text}`,
+  fix: `Write each override on its own line under overrides:, as name: "1.2.3" (no flow style {…}, nested mapping, anchor or multi-line value), pinned like any dependency.`
+})
+
+/**
+ * Every override pnpm reads from the root (R18): package.json's pnpm.overrides and resolutions, and the root
+ * pnpm-workspace.yaml's overrides, whichever pnpm applies; entries the YAML reader can't read fail closed.
+ */
+const overrideFindings = (root: PackageJson | undefined, options: PinOptions): ReadonlyArray<Finding> => {
+  const fromJson = root === undefined ? [] : [
+    ...asDependencies("pnpm.overrides", fromRecord(root.json.pnpm?.overrides)),
+    ...asDependencies("resolutions", fromRecord(root.json.resolutions))
+  ].flatMap((dep) => perOverride(root, dep, options.typescript))
+  if (options.workspace === undefined) {
+    return fromJson
+  }
+  const yaml: PackageJson = { file: options.workspace.file, text: options.workspace.text, json: {} }
+  const { overrides, unreadable } = workspaceOverrides(options.workspace.text)
+  return [
+    ...fromJson,
+    ...asDependencies("overrides", overrides).flatMap((dep) => perOverride(yaml, dep, options.typescript)),
+    ...unreadable.map(({ line, text }) => unreadableOverride(yaml, line, text))
+  ]
 }
 
 /**
  * standard:unpinned-dependency for every dependency, devDependency and optionalDependency that isn't pinned,
  * standard:effect-version wherever effect isn't an exact 4.x version, and standard:typescript-version when the root
- * package.json (file "package.json") doesn't declare typescript at exactly options.typescript.
+ * package.json (file "package.json") doesn't declare typescript at exactly options.typescript. The root's overrides
+ * are held to the same rules.
  */
-export const check = (packageJsons: ReadonlyArray<PackageJson>, options: PinOptions): ReadonlyArray<Finding> => [
-  ...packageJsons.flatMap(perPackage),
-  ...rootTypescript(packageJsons.find((pkg) => pkg.file === "package.json"), options.typescript)
-]
+export const check = (packageJsons: ReadonlyArray<PackageJson>, options: PinOptions): ReadonlyArray<Finding> => {
+  const root = packageJsons.find((pkg) => pkg.file === "package.json")
+  return [
+    ...packageJsons.flatMap(perPackage),
+    ...rootTypescript(root, options.typescript),
+    ...overrideFindings(root, options)
+  ]
+}

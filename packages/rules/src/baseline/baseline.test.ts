@@ -177,6 +177,51 @@ const at = (packageJson: string | undefined) =>
 const consumer = (spec: string, field = "devDependencies") =>
   JSON.stringify({ name: "app", [field]: { "@standard/rules": spec } })
 
+/** standardVersionAt over a package.json and a pnpm-workspace.yaml at ref. */
+const atWith = (packageJson: string, workspace: string | undefined) =>
+  standardVersionAt("/repo", "base", "0.3.0").pipe(
+    Effect.provide(gitLayer({
+      show: (_root, ref, path) =>
+        Effect.succeed(
+          ref !== "base"
+            ? Option.none()
+            : path === "package.json"
+            ? Option.some(packageJson)
+            : path === "pnpm-workspace.yaml"
+            ? Option.fromNullishOr(workspace)
+            : Option.none()
+        )
+    }))
+  )
+
+const TAG = (version: string) => `git+ssh://git@example.invalid/standard.git#v${version}&path:packages/rules`
+
+describe("standardVersionAt: overrides (R18)", () => {
+  it.effect("an override pnpm applies gives the version it names, not the declared spec's", () =>
+    Effect.gen(function*() {
+      const declared = { name: "app", devDependencies: { "@standard/rules": TAG("0.1.0") } }
+      const yaml = `overrides:\n  "@standard/rules": "${TAG("0.2.0")}"\n`
+      expect(yield* atWith(JSON.stringify(declared), yaml)).toEqual(Option.some("0.2.0"))
+      const pnpm = { ...declared, pnpm: { overrides: { "@standard/rules": "npm:@standard/rules@0.4.0" } } }
+      expect(yield* atWith(JSON.stringify(pnpm), yaml)).toEqual(Option.some("0.4.0"))
+      const resolutions = { ...declared, resolutions: { "@standard/rules": "0.5.0" } }
+      expect(yield* atWith(JSON.stringify(resolutions), undefined)).toEqual(Option.some("0.5.0"))
+    }))
+
+  it.effect("an override pnpm doesn't apply, or under a parent, leaves the declared spec; a branch gives installed", () =>
+    Effect.gen(function*() {
+      const declared = { name: "app", devDependencies: { "@standard/rules": TAG("0.1.0") } }
+      const shadowed = { ...declared, pnpm: { overrides: { effect: "4.1.7" } } }
+      const yaml = `overrides:\n  "@standard/rules": "${TAG("0.2.0")}"\n  "a>@standard/rules": "${TAG("0.9.0")}"\n`
+      expect(yield* atWith(JSON.stringify(shadowed), yaml)).toEqual(Option.some("0.1.0"))
+      expect(yield* atWith(JSON.stringify(declared), `overrides:\n  "a>@standard/rules": "${TAG("0.9.0")}"\n`)).toEqual(
+        Option.some("0.1.0")
+      )
+      const branch = `overrides:\n  "@standard/rules": "git+ssh://git@example.invalid/standard.git#main"\n`
+      expect(yield* atWith(JSON.stringify(declared), branch)).toEqual(Option.some("0.3.0"))
+    }))
+})
+
 describe("standardVersionAt", () => {
   it.effect("a #vX.Y.Z git spec gives that version, with or without &path:", () =>
     Effect.gen(function*() {

@@ -26,6 +26,15 @@ its spec: a `v<semver>` tag, an exact version (`0.1.0`) or `npm:@standard/rules@
 repo.
 `peerDependencies` are not checked: a peer range states what a package works with, not what gets installed.
 
+**Overrides:** an override replaces a dependency's spec for the whole install, so `check` holds every override pnpm
+reads to the same rules, at its line: the root `package.json`'s `pnpm.overrides` and `resolutions`, and the root
+`pnpm-workspace.yaml`'s `overrides` (`"@standard/rules": "0.1.0"` with an override to a branch is reported at the
+override). An override to `-` (remove the dependency) or `$name` (the version the root declares) installs nothing
+new. `check` reads `pnpm-workspace.yaml` with a small line reader: write each override on its own line under
+`overrides:`, as `name: "1.2.3"`; flow style (`{…}`), nested mappings, anchors and multi-line values are reported,
+since `check` can't tell what they install. Run `check` from the workspace root: it reads neither file above
+`--root`.
+
 **Fix:** replace the spec with the exact version in your lockfile, and keep it exact when you upgrade.
 
 **Baselinable:** No: `standard:*` rules are never baselined.

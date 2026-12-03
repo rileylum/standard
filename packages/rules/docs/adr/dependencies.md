@@ -20,7 +20,12 @@ in the project's own `node_modules` rather than in the standard's install.
   exact version or an `npm:` alias at one. A commit pin or a `file:`/`link:` path is reported; `workspace:*` is
   allowed for the standard's own repo. Both checks read specs through one parser, `src/spec`. `peerDependencies` state compatibility, not what is installed, and are not
   checked.
-- `effect` must be an exact 4.x version wherever it is declared: `standard:effect-version`.
+- pnpm overrides replace a dependency's spec for the whole install, so they are held to the same rules: the root
+  `package.json`'s `pnpm.overrides` and `resolutions`, and the root `pnpm-workspace.yaml`'s `overrides` (npm's own
+  `overrides` field, which pnpm doesn't read, isn't). An override of `@standard/rules` must name a release like a
+  declared spec, and the growth check reads the standard's version from the override pnpm applies. `check` reads the
+  YAML with a small line reader that takes one `name: spec` per line and reports any other form in the block.
+- `effect` must be an exact 4.x version wherever it is declared or overridden: `standard:effect-version`.
 - The root `package.json` must declare `typescript` at exactly the version the standard pins:
   `standard:typescript-version`.
 - None of the three can be baselined: they are about the whole install, and fixing them is one line.

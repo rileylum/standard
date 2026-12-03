@@ -3,7 +3,7 @@ import { ruleId } from "../findings/index.ts"
 import type { Finding } from "../findings/index.ts"
 import { Files, Git } from "../platform/index.ts"
 import type { FileError, GitFailed } from "../platform/index.ts"
-import { parse as parseSpec } from "../spec/index.ts"
+import { effectiveOverrides, installedSpec, parse as parseSpec, workspaceOverrides } from "../spec/index.ts"
 
 /** Where a consumer's baseline lives, relative to its root. */
 export const BASELINE_FILE = ".standard/baseline.json"
@@ -184,7 +184,9 @@ const PackageJson = Schema.fromJsonString(Schema.Struct({
   dependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   devDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   optionalDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  peerDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
+  peerDependencies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  pnpm: Schema.optionalKey(Schema.Struct({ overrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) })),
+  resolutions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
 }))
 
 /**
@@ -192,7 +194,8 @@ const PackageJson = Schema.fromJsonString(Schema.Struct({
  * exact "X.Y.Z", an npm alias at one, or a git `vX.Y.Z` tag anywhere in its fragment) gives that version, read by
  * the parser the pin check uses; @standard/rules itself (the repo checking its own package) gives its version at
  * ref; any other spec, such as workspace:*, gives installed, so no rule counts as new; no dependency, or no
- * package.json, gives none.
+ * package.json, gives none. When an override that pnpm applies replaces the spec (package.json's pnpm.overrides or
+ * resolutions, else pnpm-workspace.yaml's overrides), the version is read from the override instead (R18).
  */
 export const standardVersionAt = Effect.fnUntraced(function*(
   root: string,
@@ -210,7 +213,13 @@ export const standardVersionAt = Effect.fnUntraced(function*(
   if (manifest.name === PACKAGE) {
     return Option.fromNullishOr(manifest.version)
   }
-  const spec = DEPENDENCY_FIELDS.map((field) => manifest[field]?.[PACKAGE]).find((found) => found !== undefined)
+  const declared = DEPENDENCY_FIELDS.map((field) => manifest[field]?.[PACKAGE]).find((found) => found !== undefined)
+  if (declared === undefined) {
+    return Option.none()
+  }
+  const workspace = yield* git.show(root, ref, "pnpm-workspace.yaml")
+  const fromWorkspace = Option.match(workspace, { onNone: () => [], onSome: (text) => workspaceOverrides(text).overrides })
+  const spec = installedSpec(effectiveOverrides(manifest, fromWorkspace), PACKAGE, declared)
   if (spec === undefined) {
     return Option.none()
   }

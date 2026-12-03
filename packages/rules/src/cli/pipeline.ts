@@ -30,7 +30,7 @@ import {
   untypedFiles
 } from "../map/index.ts"
 import type { StandardMap } from "../map/index.ts"
-import { check as checkPins, read as readPins } from "../pins/index.ts"
+import { check as checkPins, read as readPins, readWorkspace } from "../pins/index.ts"
 import type { PackageJsonInvalid, PackageJsonMissing } from "../pins/index.ts"
 import { Files, Git, seenFiles } from "../platform/index.ts"
 import type { FileError, GitFailed, Process } from "../platform/index.ts"
@@ -149,6 +149,7 @@ const collect = (options: Options, deps: Deps) =>
       return yield* new MapInvalid({ problems: absentEntries })
     }
     const packageJsons = yield* readPins(options.root)
+    const workspace = yield* readWorkspace(options.root)
     const tsconfig = yield* deps.tsconfig(options.root)
     const scope = options.affected ? Option.some(yield* affectedScope(options)) : Option.none()
     const ctx: EngineContext = Option.match(scope, {
@@ -167,7 +168,7 @@ const collect = (options: Options, deps: Deps) =>
       ]),
       Effect.forEach(engines, (engine) => engine.run(ctx), { concurrency: "unbounded" }).pipe(Effect.map((all) => all.flat())),
       checkEdges(map, source, options.root),
-      Effect.succeed(checkPins(packageJsons, { typescript: deps.typescript })),
+      Effect.succeed(checkPins(packageJsons, { typescript: deps.typescript, workspace })),
       scan(options.root),
       ignoredFiles(options.root)
     ], { concurrency: "unbounded" })

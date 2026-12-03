@@ -1,0 +1,110 @@
+import { describe, expect, it } from "@effect/vitest"
+import { effectiveOverrides, installedSpec, overriddenName, workspaceOverrides } from "./index.ts"
+
+const GIT = "git+ssh://git@example.com/org/standard.git"
+
+describe("spec.overriddenName", () => {
+  it("is the last segment after >, without an @<range> selector, scoped names included", () => {
+    expect(["foo", "foo@1", "@s/x", "@s/x@^1", "a>b@2", "@s/p@1>@s/q@2"].map(overriddenName)).toEqual([
+      "foo",
+      "foo",
+      "@s/x",
+      "@s/x",
+      "b",
+      "@s/q"
+    ])
+  })
+})
+
+describe("spec.workspaceOverrides", () => {
+  it("reads the block under the top-level overrides key: plain and quoted keys and values, comments, line numbers", () => {
+    const text = [
+      "packages:",
+      "  - packages/*",
+      "overrides:",
+      "  # pinned for the audit",
+      "  foo: 1.2.3",
+      `  "@standard/rules": "${GIT}#v0.1.0&path:packages/rules"`,
+      "",
+      "  'bar@1>baz': '2.0.0' # a comment",
+      `  qux: ${GIT}#main   # a plain value keeps the # glued to it`,
+      "  it's: \"$it's\"",
+      "onlyBuiltDependencies:",
+      "  - fallow"
+    ].join("\n")
+    expect(workspaceOverrides(text)).toEqual({
+      overrides: [
+        { key: "foo", name: "foo", spec: "1.2.3", line: 5 },
+        { key: "@standard/rules", name: "@standard/rules", spec: `${GIT}#v0.1.0&path:packages/rules`, line: 6 },
+        { key: "bar@1>baz", name: "baz", spec: "2.0.0", line: 8 },
+        { key: "qux", name: "qux", spec: `${GIT}#main`, line: 9 },
+        { key: "it's", name: "it's", spec: "$it's", line: 10 }
+      ],
+      unreadable: []
+    })
+  })
+
+  it("no overrides key, or an empty flow mapping, is no overrides; CRLF line ends read the same", () => {
+    expect(workspaceOverrides("packages:\n  - a\n")).toEqual({ overrides: [], unreadable: [] })
+    expect(workspaceOverrides("overrides: {} # none yet\n")).toEqual({ overrides: [], unreadable: [] })
+    expect(workspaceOverrides("overrides:\r\n  foo: 1.2.3\r\n").overrides).toEqual([
+      { key: "foo", name: "foo", spec: "1.2.3", line: 2 }
+    ])
+  })
+
+  it("fails closed: flow style, nested mappings, anchors, block scalars and reserved starts are unreadable, with their lines", () => {
+    expect(workspaceOverrides("overrides: { foo: ^1.0.0 }\n")).toEqual({
+      overrides: [],
+      unreadable: [{ line: 1, text: "overrides: { foo: ^1.0.0 }" }]
+    })
+    const text = [
+      "overrides:",
+      "  foo:",
+      "    bar: 1.0.0",
+      "  baz: &pin 1.0.0",
+      "  qux: |",
+      "  @s/x: 1.0.0",
+      "  dash: -",
+      String.raw`  bad: "\q"`,
+      "  ok: 1.0.0"
+    ].join("\n")
+    const read = workspaceOverrides(text)
+    expect(read.overrides).toEqual([{ key: "ok", name: "ok", spec: "1.0.0", line: 9 }])
+    expect(read.unreadable.map((entry) => entry.line)).toEqual([2, 3, 4, 5, 6, 7, 8])
+  })
+})
+
+describe("spec.effectiveOverrides", () => {
+  const yaml = [{ key: "a", name: "a", spec: "4.0.0" }]
+
+  it("package.json's resolutions and pnpm.overrides together, pnpm.overrides winning a key", () => {
+    const manifest = { resolutions: { a: "1.0.0", b: "2.0.0" }, pnpm: { overrides: { a: "3.0.0" } } }
+    expect(effectiveOverrides(manifest, yaml).map((override) => [override.key, override.spec])).toEqual([
+      ["a", "3.0.0"],
+      ["b", "2.0.0"]
+    ])
+  })
+
+  it("pnpm-workspace.yaml's only when package.json holds none, as pnpm 10 applies them", () => {
+    expect(effectiveOverrides({}, yaml)).toEqual(yaml)
+    expect(effectiveOverrides({ pnpm: { overrides: {} } }, yaml)).toEqual(yaml)
+    expect(effectiveOverrides({ resolutions: { b: "2.0.0" } }, yaml).map((override) => override.key)).toEqual(["b"])
+  })
+})
+
+const override = (key: string, spec: string) => ({ key, name: overriddenName(key), spec })
+
+describe("spec.installedSpec", () => {
+  it("an override of the package everywhere replaces the declared spec; the plain key before a selector", () => {
+    expect(installedSpec([], "x", "1.0.0")).toBe("1.0.0")
+    expect(installedSpec([override("x", "2.0.0")], "x", "1.0.0")).toBe("2.0.0")
+    expect(installedSpec([override("x@1", "3.0.0")], "x", "1.0.0")).toBe("3.0.0")
+    expect(installedSpec([override("x@1", "3.0.0"), override("x", "2.0.0")], "x", "1.0.0")).toBe("2.0.0")
+  })
+
+  it("an override under a parent, or of another package, doesn't; $name keeps the declared spec; - removes it", () => {
+    expect(installedSpec([override("p>x", "2.0.0"), override("y", "2.0.0")], "x", "1.0.0")).toBe("1.0.0")
+    expect(installedSpec([override("x", "$x")], "x", "1.0.0")).toBe("1.0.0")
+    expect(installedSpec([override("x", "-")], "x", "1.0.0")).toBeUndefined()
+  })
+})

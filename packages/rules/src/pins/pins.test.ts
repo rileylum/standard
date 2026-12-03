@@ -120,6 +120,94 @@ describe("pins.check: unpinned-dependency", () => {
   })
 })
 
+interface OverrideFields {
+  readonly pnpm?: { readonly overrides: Readonly<Record<string, string>> }
+  readonly resolutions?: Readonly<Record<string, string>>
+}
+
+/** A root package.json with the typescript pin, a pinned @standard/rules, and the given override fields. */
+const withOverrides = (fields: OverrideFields): PackageJson =>
+  Effect.runSync(parse(
+    "package.json",
+    `${
+      JSON.stringify(
+        { devDependencies: { "@standard/rules": "0.1.0", typescript: TYPESCRIPT }, ...fields },
+        null,
+        2
+      )
+    }\n`
+  ))
+
+const yaml = (...lines: ReadonlyArray<string>) => ({ file: "pnpm-workspace.yaml", text: `${lines.join("\n")}\n` })
+
+/** check on a root package.json with a pnpm-workspace.yaml that overrides @standard/rules to spec. */
+const standardOverride = (spec: string) =>
+  check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("overrides:", `  "@standard/rules": "${spec}"`) })
+
+describe("pins.check: overrides (R18)", () => {
+  it("package.json's pnpm.overrides and resolutions are held to the pin rules, at their lines", () => {
+    const findings = check([withOverrides({
+      pnpm: { overrides: { left: "^1.0.0", "a>right": "2.0.0" } },
+      resolutions: { "@s/x@1": "latest" }
+    })], { typescript: TYPESCRIPT })
+    expect(findings.map((finding) => [finding.rule, finding.file, finding.line, finding.message])).toEqual([
+      [
+        "unpinned-dependency",
+        "package.json",
+        8,
+        `left is overridden to "^1.0.0" in pnpm.overrides, which is not an exact version.`
+      ],
+      [
+        "unpinned-dependency",
+        "package.json",
+        13,
+        `@s/x is overridden to "latest" in resolutions (as @s/x@1), which is not an exact version.`
+      ]
+    ])
+  })
+
+  it("pnpm-workspace.yaml's overrides too, and an entry it can't read is reported, not passed", () => {
+    const workspace = yaml("packages:", "  - packages/*", "overrides:", "  left: ^1.0.0", "  right: 2.0.0", "  odd: { a: 1 }")
+    const findings = check([withOverrides({})], { typescript: TYPESCRIPT, workspace })
+    expect(findings.map((finding) => [finding.rule, finding.file, finding.line])).toEqual([
+      ["unpinned-dependency", "pnpm-workspace.yaml", 4],
+      ["unpinned-dependency", "pnpm-workspace.yaml", 6]
+    ])
+    expect(findings[0]?.message).toBe(`left is overridden to "^1.0.0" in overrides, which is not an exact version.`)
+    expect(findings[1]?.message).toBe(
+      "check can't read this entry of pnpm-workspace.yaml's overrides, so it can't tell what it installs: odd: { a: 1 }"
+    )
+  })
+
+  it("an override of @standard/rules meets R4/R9: a branch is unpinned, a commit or a path names no release", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567"
+    expect(standardOverride(`git+ssh://git@example.com/o/standard.git#rules-package/9-release`).map((f) => f.rule)).toEqual([
+      "unpinned-dependency"
+    ])
+    expect(standardOverride(`git+ssh://git@example.com/o/standard.git#${sha}`)[0]?.message).toContain("a commit, not a release tag")
+    expect(standardOverride("link:../standard/packages/rules")[0]?.message).toContain("a local path, which names no version")
+    expect(standardOverride("git+ssh://git@example.com/o/standard.git#v0.2.0&path:packages/rules")).toEqual([])
+  })
+
+  it("an override of effect or typescript meets effect-version and typescript-version", () => {
+    const findings = check([withOverrides({ pnpm: { overrides: { effect: "3.22.6", typescript: "5.9.3" } } })], {
+      typescript: TYPESCRIPT
+    })
+    expect(ruleIds(findings)).toEqual(["standard:effect-version", "standard:typescript-version"])
+    expect(findings[1]?.message).toBe(
+      `typescript is overridden to "5.9.3" in pnpm.overrides; the standard pins it at exactly ${TYPESCRIPT}.`
+    )
+  })
+
+  it("- (remove) and $name (the root's own spec) install nothing new; a nested package.json's overrides aren't pnpm's", () => {
+    const nested = Effect.runSync(parse("packages/a/package.json", JSON.stringify({ pnpm: { overrides: { x: "^1" } } })))
+    expect(check([withOverrides({ pnpm: { overrides: { x: "-", effect: "$effect" } } }), nested], {
+      typescript: TYPESCRIPT,
+      workspace: yaml("overrides:", "  y: '-'", "  typescript: $typescript")
+    })).toEqual([])
+  })
+})
+
 describe("pins.check: effect-version", () => {
   it(`effect: "3.22.6" gives effect-version`, () => {
     expect(ruleIds(check([root({ effect: "3.22.6" })], { typescript: TYPESCRIPT }))).toEqual([

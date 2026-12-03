@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { check, commitAll, copyFixture, read, realLayer, rulesOf, write } from "../support/index.ts"
+import { check, commitAll, copyFixture, findingsOf, read, realLayer, rulesOf, write } from "../support/index.ts"
 
 /**
  * The check binary, end to end: what a project can write into its own tree that would hide code from the checks, and
@@ -58,6 +58,28 @@ describe("an ignore file can't hide committed code (R16)", () => {
         yield* commitAll(root, `${ignoreFile} hides it`)
         const run = yield* check(root, ["--format", "json"])
         expect(rulesOf(run)).toEqual(["standard:ignored-file"])
+        expect(run.code).toBe(1)
+      }).pipe(Effect.scoped, Effect.provide(realLayer)))
+  }
+})
+
+describe("an override can't swap in what the pin check passed (R18)", () => {
+  const branch = "git+ssh://git@example.invalid/org/standard.git#rules-package/9-release"
+  const overrides: ReadonlyArray<readonly [string, (current: string) => string]> = [
+    ["pnpm-workspace.yaml", () => `overrides:\n  "@standard/rules": "${branch}"\n`],
+    ["package.json", (current) => current.replace(/\n\}\s*$/u, `,\n  "pnpm": { "overrides": { "@standard/rules": "${branch}" } }\n}\n`)]
+  ]
+  for (const [file, edit] of overrides) {
+    it.effect(`@standard/rules overridden to a branch in ${file} → standard:unpinned-dependency there`, () =>
+      Effect.gen(function*() {
+        const root = yield* copyFixture("clean")
+        const current = file === "package.json" ? yield* read(`${root}/${file}`) : ""
+        yield* write(root, file, edit(current))
+        yield* commitAll(root, "override the standard")
+        const run = yield* check(root, ["--format", "json"])
+        expect(findingsOf(run).map((finding) => [`${finding.engine}:${finding.rule}`, finding.file])).toEqual([
+          ["standard:unpinned-dependency", file]
+        ])
         expect(run.code).toBe(1)
       }).pipe(Effect.scoped, Effect.provide(realLayer)))
   }
