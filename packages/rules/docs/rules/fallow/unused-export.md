@@ -14,6 +14,10 @@ reading and maintenance.
 **Fix:** remove the `export` keyword, or the declaration if it's unused inside its file too. Don't keep it "for
 later": add it back in the change that needs it.
 
+A JSDoc visibility tag (`@public`, `@internal`, `@alpha`, `@beta`) doesn't exempt an export: `fallow/base.json` sets
+`keepExportTags` to `[]`, so a tagged export is checked like any other. A tag that kept it would be an inline
+suppression under another name.
+
 **Baselinable:** yes, as `check --save-baseline --rule fallow:unused-export`.
 
 **Why:** [context-map](../../adr/context-map.md).

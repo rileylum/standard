@@ -9,5 +9,6 @@
   },
   "duplicates": {
     "enabled": true
-  }
+  },
+  "keepExportTags": []
 }

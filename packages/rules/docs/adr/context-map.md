@@ -38,7 +38,9 @@ unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-al
   and `decode`, `baseline.read` and `pins.read`) is the shared shape the standard asks for, and importers alias it. The ambiguity the rule guards
   against comes from `export *` and root barrels, which the standard already bans (`standard/no-export-all`,
   `standard/no-root-reexport`).
-- Inline suppressions are not allowed; `standard:inline-suppression` reports them.
+- Inline suppressions are not allowed; `standard:inline-suppression` reports them. `fallow/base.json` sets
+  `keepExportTags` to `[]`, so a JSDoc visibility tag (`@internal`, `@public`, `@alpha`, `@beta`) can't keep an
+  unused export out of `fallow:unused-export` either.
 - TSX and JSX are out of scope for this version: every `.tsx` or `.jsx` file is `standard:unsupported-file`, so UI
   code fails loudly instead of passing half-checked (the suppression scanner reads only TS/JS syntax).
 
