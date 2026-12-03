@@ -64,6 +64,7 @@ const options = (overrides: Partial<Options> = {}): Options => ({
 const tsconfigReport: TsconfigReport = {
   findings: [],
   files: Option.some(["src/app/index.ts"]),
+  unchecked: [],
   configs: ["tsconfig.json", "tsconfig.base.json"]
 }
 

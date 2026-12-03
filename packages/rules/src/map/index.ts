@@ -70,21 +70,42 @@ const moduleOf = (map: StandardMap, file: string): string | undefined =>
     return module !== undefined && (isFileModule(module) ? file === module.path : inside(file, module.path))
   })
 
+const JAVASCRIPT = /\.[cm]?js$/u
+
+/** Whether the file lies in a folder its module marks as vendored: copied from upstream, and not type-checked. */
+const isVendored = (map: StandardMap, name: string, file: string): boolean =>
+  (map.modules[name]?.vendored ?? []).some((folder) => inside(file, folder))
+
+/** Why tsc and the Effect diagnostics don't check the file, and what makes them. */
+const untypedMessage = (file: string, name: string, unchecked: ReadonlySet<string>): string => {
+  if (unchecked.has(file)) {
+    return `${file} is in module ${name}. tsconfig.json takes it, but TypeScript type-checks JavaScript only with ` +
+      `checkJs, so TypeScript and the Effect diagnostics don't check it. Set "checkJs": true in tsconfig.json, or ` +
+      "start the file with // @ts-check."
+  }
+  return `${file} is in module ${name}, but tsconfig.json leaves it out, so TypeScript and the Effect diagnostics ` +
+    `don't check it.${JAVASCRIPT.test(file) ? " TypeScript type-checks JavaScript files only with allowJs and checkJs." : ""}`
+}
+
 /**
- * standard:untyped-file (R17) for each TS/JS file in a module that git sees but tsc's own file list (typed, from
- * --showConfig) leaves out: tsc and the Effect diagnostics don't check it, so its type and Effect errors go unseen.
+ * standard:untyped-file (R17, R20) for each TS/JS file in a module that git sees but tsc doesn't check: one tsc's own
+ * file list (typed, from --showConfig) leaves out, or a JavaScript file it takes but doesn't type-check (unchecked: no
+ * checkJs, no // @ts-check). tsc and the Effect diagnostics don't check it, so its type and Effect errors go unseen.
+ * A file in a folder its module marks as vendored is exempt (docs/adr/vendored-code.md).
  */
 export const untypedFiles = (
   map: StandardMap,
   seen: ReadonlyArray<string>,
-  typed: ReadonlyArray<string>
+  typed: ReadonlyArray<string>,
+  unchecked: ReadonlyArray<string> = []
 ): ReadonlyArray<Finding> => {
-  const checked = new Set(typed)
+  const notChecked = new Set(unchecked)
+  const checked = new Set(typed.filter((file) => !notChecked.has(file)))
   return seen
     .filter((file) => TYPEABLE.test(file) && !file.split("/").includes("node_modules") && !checked.has(file))
     .flatMap((file) => {
       const name = moduleOf(map, file)
-      return name === undefined ? [] : [{ file, name }]
+      return name === undefined || isVendored(map, name, file) ? [] : [{ file, name }]
     })
     .sort((a, b) => a.file.localeCompare(b.file))
     .map(({ file, name }): Finding => ({
@@ -92,8 +113,7 @@ export const untypedFiles = (
       rule: "untyped-file",
       file,
       severity: "error",
-      message: `${file} is in module ${name}, but tsconfig.json leaves it out, so TypeScript and the Effect ` +
-        `diagnostics don't check it.${/\.[cm]?js$/u.test(file) ? " TypeScript takes JavaScript files only with allowJs." : ""}`
+      message: untypedMessage(file, name, notChecked)
     }))
 }
 

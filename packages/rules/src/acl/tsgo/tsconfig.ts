@@ -5,6 +5,7 @@ import type { EngineFailed, Finding, TsconfigReport } from "../../findings/index
 import { Files, Process } from "../../platform/index.ts"
 import type { PackageBin } from "../../platform/index.ts"
 import { baseTsconfigFile, failure, relativeTo } from "../engine/index.ts"
+import { uncheckedJs } from "./checkjs.ts"
 
 /**
  * standard:tsconfig-drift (R10) and the refusal of solution-style configs (R11). tsc --showConfig gives the project's
@@ -346,7 +347,8 @@ type ConfigFailure = EngineFailed | Unsupported | TsconfigMissing | TsconfigInva
 
 /**
  * Checks the project's tsconfig.json against the package's base: standard:tsconfig-drift findings, the files tsc
- * takes as the project's own, and the configs in its extends chain. It refuses a solution-style config (Unsupported),
+ * takes as the project's own (and the JavaScript ones among them it doesn't type-check), and the configs in its extends
+ * chain. It refuses a solution-style config (Unsupported),
  * a missing one (TsconfigMissing) and one tsc reports errors in (TsconfigInvalid), since check can't type-check the
  * project through any of them.
  */
@@ -364,9 +366,14 @@ export const checkTsconfig = (root: string): Effect.Effect<TsconfigReport, Confi
     yield* unusable(root, listed)
     const { path, base } = yield* readBase
     const walked = yield* chainOf(root, path)
+    const unchecked = yield* Option.match(shown, {
+      onNone: () => Effect.succeed([]),
+      onSome: (config) => uncheckedJs(root, rootFiles(config), config.compilerOptions?.["checkJs"] === true)
+    })
     return {
       findings: Option.match(shown, { onNone: () => [], onSome: (config) => drift(config, walked.chain, base) }),
       files: Option.map(shown, rootFiles),
+      unchecked,
       configs: walked.configs
     }
   })

@@ -83,6 +83,29 @@ describe("decode's map problems", () => {
   })
 })
 
+describe("decode's problems with vendored folders", () => {
+  it.effect("a vendored folder outside its module, or on a file module, is MapInvalid", () =>
+    Effect.gen(function*() {
+      expect(yield* problems({ modules: { oxlint: { path: "oxlint", mayUse: [], vendored: ["src/x"] } } })).toEqual([
+        "modules.oxlint.vendored has src/x, which is not a folder inside oxlint/. A vendored folder lies in its own " +
+        "module's folder: list it under the module that owns it."
+      ])
+      expect(yield* problems({ modules: { main: { path: "src/main.ts", mayUse: [], vendored: ["src/main.ts/x"] } } }))
+        .toEqual([
+          "modules.main.vendored has src/main.ts/x, which is not a folder inside src/main.ts/. A vendored folder lies in " +
+          "its own module's folder: list it under the module that owns it."
+        ])
+    }))
+
+  it("missingEntries names a vendored folder that holds no file, since it would exempt whatever lands there later", () => {
+    const map: StandardMap = { modules: { oxlint: { path: "oxlint", mayUse: [], vendored: ["oxlint/upstream"] } } }
+    expect(missingEntries(map, ["oxlint/preset.js"])).toEqual([
+      "modules.oxlint.vendored has oxlint/upstream, which holds no file in the project. Fix the path or remove it."
+    ])
+    expect(missingEntries(map, ["oxlint/upstream/a.js"])).toEqual([])
+  })
+})
+
 describe("decode's messages", () => {
   it.effect("say where the problem is and how to fix it, in standard.json's terms", () =>
     Effect.gen(function*() {
@@ -115,11 +138,11 @@ describe("decode's messages", () => {
         })
       ).toEqual([
         "extra is not a field standard.json knows. standard.json has modules and (optionally) $schema; a module has " +
-        "path, mayUse and (optionally) entries: remove the field or fix its spelling.",
+        "path, mayUse and (optionally) entries and vendored: remove the field or fix its spelling.",
         `"a~b" is not a valid module name. A module name starts with a letter or digit and uses only letters, digits, ` +
         "'.', '_', '-' and '/' ('~' is reserved for generated test zones). Rename the module.",
         "modules.billing.uses is not a field standard.json knows. standard.json has modules and (optionally) $schema; " +
-        "a module has path, mayUse and (optionally) entries: remove the field or fix its spelling.",
+        "a module has path, mayUse and (optionally) entries and vendored: remove the field or fix its spelling.",
         "modules.billing.path: A module path is a folder (or one source file) relative to the project root, written " +
         "like src/billing: no globs, no ./ or ../, and no leading or trailing /. Fix the path.",
         "modules.billing.mayUse[1] has the wrong type (expected string). mayUse is an array of module names, e.g. " +

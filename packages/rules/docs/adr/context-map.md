@@ -27,6 +27,10 @@ unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-al
   (or `index.js`, for a JavaScript module such as the package's `oxlint/`). Adding an entry widens the map, so it is
   reviewed like a new edge; a glob could otherwise keep files alive that nobody listed, and an entry that matches
   nothing would quietly keep nothing alive.
+- A module's optional `vendored` lists folders inside it that hold upstream code kept as it is. Only
+  `standard:untyped-file` skips them, so the project's tsconfig may leave them out; every other rule still runs.
+  Each folder must lie inside the module and hold files, or `standard.json` is invalid (exit 2). See
+  [vendored-code](vendored-code.md).
 - The `mayUse` graph has no cycles: a cycle, direct or through other modules, is
   `standard:module-cycle`, whatever the files import.
 - Map drift is a failing finding: `standard:missing-module`, `standard:unmapped-file`,

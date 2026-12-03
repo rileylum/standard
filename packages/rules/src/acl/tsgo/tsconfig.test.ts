@@ -123,6 +123,7 @@ describe("acl/tsgo checkTsconfig", () => {
       expect(yield* checkTsconfig(ROOT)).toEqual({
         findings: [],
         files: Option.some(["src/a.ts"]),
+        unchecked: [],
         configs: ["tsconfig.json", "tsconfig.shared.json"]
       })
     }).pipe(Effect.provide(platform(showConfig, {
@@ -188,6 +189,39 @@ describe("acl/tsgo checkTsconfig", () => {
       [`${ROOT}/config/ts.json`]: `{ "extends": "@standard/rules/tsconfig/base.json" }`,
       [`${ROOT}/config/node_modules/@standard/rules/tsconfig/base.json`]: BASE_TEXT
     }))))
+})
+
+/** The JavaScript files checkTsconfig says tsc takes but doesn't type-check, for these files and compiler options. */
+const uncheckedOf = (sources: Readonly<Record<string, string>>, compilerOptions: Readonly<Record<string, boolean>> = {}) =>
+  checkTsconfig(ROOT).pipe(
+    Effect.map((report) => report.unchecked),
+    Effect.provide(platform(JSON.stringify({ compilerOptions, files: Object.keys(sources).map((file) => `./${file}`) }), {
+      [`${ROOT}/tsconfig.json`]: `{ "extends": "@standard/rules/tsconfig/base.json" }`,
+      [`${INSTALLED}/tsconfig/base.json`]: BASE_TEXT,
+      ...Object.fromEntries(Object.entries(sources).map(([file, text]) => [`${ROOT}/${file}`, text]))
+    }))
+  )
+
+describe("acl/tsgo checkTsconfig: JavaScript tsc takes but doesn't check (R20)", () => {
+  it.effect("without checkJs, a JS file is checked only when its leading comments hold // @ts-check", () =>
+    Effect.gen(function*() {
+      expect(
+        yield* uncheckedOf({
+          "src/a.ts": "export const a = 1\n",
+          "src/plain.js": "export const b = 1\n",
+          "src/late.js": "export const c = 1 // @ts-check\n",
+          "src/near.mjs": "// @ts-checked\nexport const d = 1\n",
+          "src/first.js": "// @ts-check\nexport const e = 1\n",
+          "src/shebang.cjs": "#!/usr/bin/env node\n\n// the tool's entry\n//@ts-check\nmodule.exports = {}\n",
+          "src/doc.mjs": "/**\n * A plugin.\n */\n/// @ts-check\nexport default {}\n"
+        })
+      ).toEqual(["src/plain.js", "src/late.js", "src/near.mjs"])
+    }))
+
+  it.effect("with checkJs, every JS file tsc takes is checked", () =>
+    Effect.gen(function*() {
+      expect(yield* uncheckedOf({ "src/plain.js": "export const b = 1\n" }, { checkJs: true })).toEqual([])
+    }))
 })
 
 describe("acl/tsgo --showConfig recordings", () => {

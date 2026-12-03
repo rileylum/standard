@@ -58,6 +58,16 @@ const entryProblems = (name: string, module: Module): ReadonlyArray<string> => {
   )
 }
 
+const vendoredProblems = (name: string, module: Module): ReadonlyArray<string> =>
+  (module.vendored ?? []).flatMap((folder) =>
+    !isFileModule(module) && inside(folder, module.path)
+      ? []
+      : [
+        `${at(name, "vendored")} has ${folder}, which is not a folder inside ${module.path}/. A vendored folder lies in ` +
+        "its own module's folder: list it under the module that owns it."
+      ]
+  )
+
 /** The problems decoding can't see: names that don't resolve, self-edges, nesting and entries outside the module. */
 export const mapProblems = (map: StandardMap): ReadonlyArray<string> => {
   const names = sortedNames(map)
@@ -71,7 +81,12 @@ export const mapProblems = (map: StandardMap): ReadonlyArray<string> => {
       const otherModule = map.modules[other]
       return other === name || otherModule === undefined ? [] : placementProblems(name, module, other, otherModule)
     })
-    return [...edgeProblems(name, module, declared), ...placement, ...entryProblems(name, module)]
+    return [
+      ...edgeProblems(name, module, declared),
+      ...placement,
+      ...entryProblems(name, module),
+      ...vendoredProblems(name, module)
+    ]
   })
 }
 
@@ -82,10 +97,11 @@ const FIELD_HINTS = new Map<string, string>([
   ["path", "path is a string, e.g. \"src/billing\"."],
   ["mayUse", "mayUse is an array of module names, e.g. [\"platform\"] ([] when the module uses nothing)."],
   ["entries", "entries is an array of files, e.g. [\"oxlint/preset.js\"]."],
+  ["vendored", "vendored is an array of folders, e.g. [\"oxlint/plugins/anti-slop\"]."],
   ["$schema", "$schema is a string: the path of standard.json's JSON Schema."]
 ])
 
-const KNOWN_FIELDS = "standard.json has modules and (optionally) $schema; a module has path, mayUse and (optionally) entries"
+const KNOWN_FIELDS = "standard.json has modules and (optionally) $schema; a module has path, mayUse and (optionally) entries and vendored"
 
 /** A Schema issue's path, `["modules"]["billing"]["mayUse"][1]`, as its segments: names, and indexes as written ([1]). */
 const segmentsOf = (path: string): ReadonlyArray<string> =>
@@ -132,19 +148,25 @@ export const schemaProblems = (message: string): ReadonlyArray<string> => {
 }
 
 /**
- * The entries that name no file in the project (R12), given every file git sees: each is a problem for MapInvalid,
- * since an entry that matches nothing would quietly keep nothing alive.
+ * The entries that name no file in the project (R12), and the vendored folders that hold none, given every file git
+ * sees: each is a problem for MapInvalid, since an entry that matches nothing would quietly keep nothing alive.
  */
 export const missingEntries = (map: StandardMap, files: ReadonlyArray<string>): ReadonlyArray<string> => {
   const present = new Set(files)
-  return sortedNames(map).flatMap((name) =>
-    (map.modules[name]?.entries ?? []).flatMap((entry) =>
+  return sortedNames(map).flatMap((name) => [
+    ...(map.modules[name]?.entries ?? []).flatMap((entry) =>
       present.has(entry)
         ? []
         : [
           `${at(name, "entries")} has ${entry}, which is not a file in the project. An entry names one file that exists; ` +
           "fix the path or remove the entry."
         ]
+    ),
+    // A vendored folder with no file in it would quietly exempt whatever is added there later.
+    ...(map.modules[name]?.vendored ?? []).flatMap((folder) =>
+      files.some((file) => inside(file, folder))
+        ? []
+        : [`${at(name, "vendored")} has ${folder}, which holds no file in the project. Fix the path or remove it.`]
     )
-  )
+  ])
 }

@@ -100,3 +100,35 @@ describe("a JSDoc visibility tag doesn't hide an unused export", () => {
       }).pipe(Effect.scoped, Effect.provide(realLayer)))
   }
 })
+
+/** A JavaScript file in billing with a type error that only a type check of JavaScript finds. */
+const LEGACY_JS = "/** @param {number} cents */\nexport const legacy = (cents) => cents.toUpperCase()\n"
+
+describe("allowJs alone can't take JavaScript out of the type check (R20)", () => {
+  it.effect("a JS file with a type error: untyped-file until checkJs or // @ts-check, then ts:type-error", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const config = yield* read(`${root}/tsconfig.json`)
+      const withOptions = (options: string) => config.replace(`"noEmit": true,`, `"noEmit": true, ${options}`)
+      yield* write(root, "src/billing/legacy.js", LEGACY_JS)
+      yield* write(root, "tsconfig.json", withOptions(`"allowJs": true,`))
+      yield* commitAll(root, "a JavaScript file under allowJs")
+      const allowed = yield* check(root, ["--format", "json"])
+      expect(findingsOf(allowed).map((finding) => `${finding.engine}:${finding.rule} ${finding.file}`)).toContain(
+        "standard:untyped-file src/billing/legacy.js"
+      )
+      expect(findingsOf(allowed).find((finding) => finding.rule === "untyped-file")?.message).toContain(`"checkJs": true`)
+      expect(allowed.code).toBe(1)
+
+      yield* write(root, "src/billing/legacy.js", `// @ts-check\n${LEGACY_JS}`)
+      const pragma = yield* check(root, ["--format", "json"])
+      expect(rulesOf(pragma)).toContain("ts:type-error")
+      expect(rulesOf(pragma)).not.toContain("standard:untyped-file")
+
+      yield* write(root, "src/billing/legacy.js", LEGACY_JS)
+      yield* write(root, "tsconfig.json", withOptions(`"allowJs": true, "checkJs": true,`))
+      const checked = yield* check(root, ["--format", "json"])
+      expect(rulesOf(checked)).toContain("ts:type-error")
+      expect(rulesOf(checked)).not.toContain("standard:untyped-file")
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})

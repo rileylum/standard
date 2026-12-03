@@ -24,6 +24,22 @@ weakening.
   `oxlint` module, and the plugins are listed under that module's `entries`, because oxlint loads them by path and
   nothing imports them.
 
+### Exception: vendored JavaScript isn't type-checked
+
+TypeScript errors can't be baselined, and with `checkJs` tsc reports 47 type errors in the vendored anti-slop
+plugins: upstream writes plain JavaScript with no types for ESLint's and oxlint's AST. They are upstream's, not
+ours, and fixing them would break the byte-close copy this ADR keeps. So, as the one sanctioned narrowing of what
+`check` checks:
+
+- The package's `tsconfig.json` excludes `oxlint/plugins/anti-slop`, and its `standard.json` lists that folder
+  under the `oxlint` module's `vendored`, so `standard:untyped-file` doesn't report it.
+- Nothing else is exempt: oxlint, fallow, the suppression scan and every `standard:*` rule still run on the folder,
+  and its lint findings stay in the baseline.
+- The package's own JavaScript (`oxlint/preset.js`, `oxlint/index.js`, `oxlint/plugins/standard/`) is type-checked:
+  the tsconfig sets `checkJs`, and each file starts with `// @ts-check` as well.
+- A project that vendors code may do the same: list the folder under its module's `vendored` and exclude it from
+  its tsconfig, with an ADR saying why. A `vendored` folder must lie inside its module and hold files.
+
 ## Consequences
 
 - A re-sync from upstream starts from a byte-close copy. After it, `check --save-baseline` records the new counts in

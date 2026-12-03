@@ -4,7 +4,9 @@
     "noEmit": true,
     "types": ["node"],
     "resolveJsonModule": true,
-    "allowJs": true
+    "allowJs": true,
+    "checkJs": true
   },
-  "include": ["src", "test", "oxlint", "fallow/*.ts", "scripts"]
+  "include": ["src", "test", "oxlint", "fallow/*.ts", "scripts"],
+  "exclude": ["oxlint/plugins/anti-slop"]
 }

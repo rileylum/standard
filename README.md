@@ -119,6 +119,10 @@ each one may import:
   folder: one existing file each, with no globs (`check` stops with exit 2 on a glob or a missing file). They count
   as entry points, so they aren't reported as unused, but they are not public: another module that needs something
   from one imports it through that module's index. Adding an entry widens the map, like adding an edge.
+- **vendored** (optional) lists folders inside the module that hold code copied from upstream as it is. TypeScript
+  may leave them out (`standard:untyped-file` skips them); every other rule still applies, and their findings are
+  baselined. Marking a folder vendored narrows the check, so record why in an ADR, as
+  `docs/adr/vendored-code.md` does for the package's own copy of anti-slop.
 
 **Entry points.** fallow decides what code is live by walking imports from the entry points: your `package.json`'s
 `main`, `bin` and `exports`, plus every test file (`*.test.*` or `*.spec.*`, Vitest's default names), every

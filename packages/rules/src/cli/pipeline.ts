@@ -170,7 +170,7 @@ const collect = (options: Options, deps: Deps) =>
       onSome: ({ baseRef, deleted, files }) => ({ root: options.root, files, deleted, baseRef, configs: tsconfig.configs })
     })
     const engines = yield* deps.engines(map)
-    const untyped = Option.match(tsconfig.files, { onNone: () => [], onSome: (typed) => untypedFiles(map, seen, typed) })
+    const untyped = Option.match(tsconfig.files, { onNone: () => [], onSome: (typed) => untypedFiles(map, seen, typed, tsconfig.unchecked) })
     const stages = yield* Effect.all([
       Effect.succeed([
         ...missingModules(map, seen),

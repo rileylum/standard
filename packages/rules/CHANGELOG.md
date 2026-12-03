@@ -128,7 +128,7 @@ TypeScript errors, Effect diagnostics at error severity, and the standard's own 
 - `standard:tsconfig-drift`: Extend @standard/rules/tsconfig/base.json and don't override its strict flags or the Effect plugin; record a real exception in an ADR and the standard.
 - `standard:unpinned-dependency`: Pin the dependency to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a v<semver> tag (#v1.2.3) or a full 40-character commit sha.
 - `standard:unsupported-file`: TSX/JSX isn't supported by this version of the standard; keep UI code out of the project check runs on (e.g. a separate package with its own tooling), or wait for a release that supports it.
-- `standard:untyped-file`: TypeScript doesn't check this file; widen tsconfig.json's include or remove the exclude that drops it.
+- `standard:untyped-file`: TypeScript doesn't check this file: widen tsconfig.json's include or remove the exclude that drops it, and for JavaScript set checkJs (or start the file with // @ts-check).
 - `standard:unused-dependency`: Remove the module from the importer's mayUse in standard.json.
 - `ts:type-error`: Change the code until TypeScript accepts it; don't widen types to any, cast, or suppress the error.
 

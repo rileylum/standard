@@ -31,6 +31,7 @@
     "oxlint": {
       "path": "oxlint",
       "mayUse": [],
+      "vendored": ["oxlint/plugins/anti-slop"],
       "entries": [
         "oxlint/preset.js",
         "oxlint/plugins/anti-slop/index.js",

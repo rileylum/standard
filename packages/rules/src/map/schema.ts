@@ -31,9 +31,23 @@ const EntryFile = Schema.String.check(Schema.isPattern(/^(?!(?:.*\/)?\.\.?(?:\/|
     description: "One file a tool loads by path, relative to the project root and inside the module's folder, e.g. oxlint/preset.js; no globs."
   })
 
+const VendoredFolder = Schema.String.check(Schema.isPattern(/^(?!(?:.*\/)?\.\.?(?:\/|$))[A-Za-z0-9._@-]+(?:\/[A-Za-z0-9._@-]+)*$/u, {
+  message: "A vendored folder is relative to the project root, inside the module's folder, written like " +
+    "oxlint/plugins/anti-slop: no globs, no ./ or ../, and no leading or trailing /. Fix the path."
+}))
+  .annotate({
+    description: "A folder of upstream code inside the module's folder, relative to the project root, e.g. oxlint/plugins/anti-slop."
+  })
+
 const Module = Schema.Struct({
   path: ModulePath,
   mayUse: Schema.Array(ModuleName).annotate({ description: "The modules this module may import." }),
+  vendored: Schema.optionalKey(
+    Schema.Array(VendoredFolder).annotate({
+      description:
+        "Folders inside the module that hold code copied from upstream as it is (docs/adr/vendored-code.md). TypeScript may leave them out (standard:untyped-file skips them); every other rule still applies. Marking a folder vendored narrows the check, so it is a reviewed change."
+    })
+  ),
   entries: Schema.optionalKey(
     Schema.Array(EntryFile).annotate({
       description:

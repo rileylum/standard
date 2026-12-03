@@ -135,9 +135,31 @@ describe("untypedFiles (R17)", () => {
         "src/main.ts"
       ])
       expect(found[1]?.message).toBe(
-        "src/billing/b.cjs is in module billing, but tsconfig.json leaves it out, so TypeScript and the Effect diagnostics don't check it. TypeScript takes JavaScript files only with allowJs."
+        "src/billing/b.cjs is in module billing, but tsconfig.json leaves it out, so TypeScript and the Effect diagnostics don't check it. TypeScript type-checks JavaScript files only with allowJs and checkJs."
       )
     }))
+
+  it("a JavaScript file tsc takes but doesn't type-check is untyped, saying to set checkJs (R20)", () => {
+    const map: StandardMap = { modules: { billing: { path: "src/billing", mayUse: [] } } }
+    const seen = ["src/billing/index.ts", "src/billing/legacy.js", "src/billing/checked.js"]
+    expect(untypedFiles(map, seen, seen, ["src/billing/legacy.js"])).toEqual([{
+      engine: "standard",
+      rule: "untyped-file",
+      file: "src/billing/legacy.js",
+      severity: "error",
+      message: "src/billing/legacy.js is in module billing. tsconfig.json takes it, but TypeScript type-checks JavaScript " +
+        'only with checkJs, so TypeScript and the Effect diagnostics don\'t check it. Set "checkJs": true in tsconfig.json, ' +
+        "or start the file with // @ts-check."
+    }])
+  })
+
+  it("a file in a folder its module marks vendored is exempt; the module's other files aren't", () => {
+    const map: StandardMap = {
+      modules: { oxlint: { path: "oxlint", mayUse: [], vendored: ["oxlint/plugins/anti-slop"] } }
+    }
+    const seen = ["oxlint/plugins/anti-slop/index.js", "oxlint/plugins/anti-slop/rules/a.js", "oxlint/preset.js"]
+    expect(untypedFiles(map, seen, [], ["oxlint/preset.js"]).map((finding) => finding.file)).toEqual(["oxlint/preset.js"])
+  })
 })
 
 describe("missingModules", () => {

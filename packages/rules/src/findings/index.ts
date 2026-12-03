@@ -51,6 +51,11 @@ export interface TsconfigReport {
    * the config.
    */
   readonly files: Option.Option<ReadonlyArray<string>>
+  /**
+   * The JavaScript files among files that tsc takes but doesn't type-check (R20): checkJs is off and the file's leading
+   * comments don't hold // @ts-check. allowJs alone takes a file without checking it.
+   */
+  readonly unchecked: ReadonlyArray<string>
   /** tsconfig.json and every config it extends that lies under the root outside node_modules, relative to the root. */
   readonly configs: ReadonlyArray<string>
 }

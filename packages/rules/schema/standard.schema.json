@@ -25,6 +25,15 @@
               },
               "description": "The modules this module may import."
             },
+            "vendored": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^(?!(?:.*\\/)?\\.\\.?(?:\\/|$))[A-Za-z0-9._@-]+(?:\\/[A-Za-z0-9._@-]+)*$",
+                "description": "A folder of upstream code inside the module's folder, relative to the project root, e.g. oxlint/plugins/anti-slop."
+              },
+              "description": "Folders inside the module that hold code copied from upstream as it is (docs/adr/vendored-code.md). TypeScript may leave them out (standard:untyped-file skips them); every other rule still applies. Marking a folder vendored narrows the check, so it is a reviewed change."
+            },
             "entries": {
               "type": "array",
               "items": {
