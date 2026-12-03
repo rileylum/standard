@@ -29,7 +29,11 @@ interface Spec {
   readonly kind: SpecKind
   /** The exact version the spec names: an exact or npm-alias version, an exact workspace version, or a v<semver> tag's. */
   readonly version?: string
-  /** A git spec's ref: the one part of its #fragment that isn't key:value, wherever it sits (#path:x&v1.2.3). */
+  /**
+   * A git spec's ref: the one part of its #fragment that isn't key:value, wherever it sits (#path:x&v1.2.3). A fragment
+   * with two such parts, or with a semver: part, has none: pnpm installs the last bare part, or resolves the semver:
+   * range, so a v<semver> part beside them can be a decoy.
+   */
   readonly ref?: string
 }
 
@@ -39,7 +43,9 @@ const workspaceSpec = (range: string): Spec => (EXACT.test(range) ? { kind: "wor
 
 const gitSpec = (spec: string): Spec => {
   const hash = spec.indexOf("#")
-  const ref = hash === -1 ? undefined : spec.slice(hash + 1).split("&").find((part) => part.length > 0 && !part.includes(":"))
+  const parts = hash === -1 ? [] : spec.slice(hash + 1).split("&").filter((part) => part.length > 0)
+  const bare = parts.filter((part) => !part.includes(":"))
+  const ref = bare.length === 1 && !parts.some((part) => part.startsWith("semver:")) ? bare[0] : undefined
   if (ref === undefined) {
     return { kind: "git" }
   }

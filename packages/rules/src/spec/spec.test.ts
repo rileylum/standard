@@ -36,6 +36,12 @@ describe("spec.parse", () => {
     expect(parse("org/repo#v1.0.0")).toEqual({ kind: "git", ref: "v1.0.0", version: "1.0.0" })
   })
 
+  it("a fragment with two refs, or a semver: part beside a ref, names no ref: pnpm installs the last ref or the range", () => {
+    for (const spec of ["git+https://h/o/r.git#v1.0.0&main", "git+https://h/o/r.git#v1.0.0&semver:*", "github:o/r#semver:^1&v1.0.0"]) {
+      expect(parse(spec)).toEqual({ kind: "git" })
+    }
+  })
+
   it("an http(s) url to a .git repository is a git spec, as is git+https; any other https url is a tarball", () => {
     expect(parse("https://example.com/org/standard.git#v0.1.0")).toEqual({ kind: "git", ref: "v0.1.0", version: "0.1.0" })
     expect(parse("https://example.com/org/standard.git#v0.1.0&path:packages/rules")).toEqual({

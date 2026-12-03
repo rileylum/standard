@@ -12,7 +12,9 @@ Reported on a `package.json`, at the dependency's line.
 **What it catches:** a dependency, devDependency or optionalDependency, in any `package.json` git sees under the
 root, whose spec can resolve to more than one version: `^1.2.0`, `~1`, `>=2`, `*`, `latest` or any other tag or
 range; a git URL with no ref, `#semver:…`, a branch (`#main`), a short sha, or a tag that isn't `v<semver>`. A
-branch or a loose tag can move, so the same `package.json` would install different code.
+branch or a loose tag can move, so the same `package.json` would install different code. A fragment with more than
+one ref (`#v1.0.0&main`) or a `semver:` part beside a ref is reported too: pnpm installs the last ref or resolves the
+range, so the tag beside it would only look pinned.
 
 **Allowed:** an exact version (`1.2.3`, prereleases included), `workspace:*`, `npm:<name>@<exact>`, `file:` and
 `link:` paths, and a git dependency pinned to a full 40-character commit sha or a `v<semver>` tag:
