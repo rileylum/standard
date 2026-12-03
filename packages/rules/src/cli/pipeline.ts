@@ -32,8 +32,8 @@ import {
 import type { StandardMap } from "../map/index.ts"
 import { check as checkPins, read as readPins, readWorkspace } from "../pins/index.ts"
 import type { PackageJsonInvalid, PackageJsonMissing } from "../pins/index.ts"
-import { Files, Git, seenFiles } from "../platform/index.ts"
-import type { FileError, GitFailed, Process } from "../platform/index.ts"
+import { Files, seenFiles } from "../platform/index.ts"
+import type { FileError, Git, GitFailed, Process } from "../platform/index.ts"
 import { ignoredFiles, scan, unsupportedFiles } from "../suppressions/index.ts"
 
 /** What one run of check is asked to do, after flags and defaults are resolved. */

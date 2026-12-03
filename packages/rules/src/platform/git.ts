@@ -10,7 +10,7 @@ export class GitFailed extends Schema.TaggedError<GitFailed>()("GitFailed", {
  * Which ignore rules a query applies: git's own (.gitignore files, .git/info/exclude and the global excludes file), or
  * .ignore files, which git doesn't read but tools that walk the tree (fallow among them) obey.
  */
-export type IgnoreSource = "git" | ".ignore"
+type IgnoreSource = "git" | ".ignore"
 
 /** Read-only git queries. Every path in and out is relative to root. */
 export class Git extends Context.Service<Git, {

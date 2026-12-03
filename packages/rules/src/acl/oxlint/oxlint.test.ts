@@ -17,6 +17,9 @@ import { recordings } from "./testing/index.ts"
 
 const ROOT = "/fixture"
 
+/** Upgrading 0.1.0 → 0.2.0: eqeqeq was documented in 0.1.0, every other rule is new. */
+const upgradeSince = (id: string) => (id === "oxlint:eslint/eqeqeq" ? "0.1.0" : "0.2.0")
+
 /** Design P6/P8: one violation fixture per rule the preset adds or configures, each yielding exactly that rule. */
 const violations: ReadonlyArray<readonly [RecordedFixture, string]> = [
   ["violations/oxlint-eslint-complexity", "eslint/complexity"],
@@ -231,9 +234,7 @@ describe("the shipped oxlint catalog", () => {
 
   it.effect("a doc on disk keeps its since; a rule new to the preset gets the release's version", () =>
     Effect.gen(function*() {
-      // Upgrading 0.1.0 → 0.2.0: eqeqeq was documented in 0.1.0, no-debugger is new.
-      const since = (id: string) => (id === "oxlint:eslint/eqeqeq" ? "0.1.0" : "0.2.0")
-      const docs = yield* inheritedDocs(["eslint/eqeqeq", "eslint/no-debugger"], new Set(), since)
+      const docs = yield* inheritedDocs(["eslint/eqeqeq", "eslint/no-debugger"], new Set(), upgradeSince)
       expect(docs.map((doc) => [doc.path, /^since: (\S+)$/mu.exec(doc.content)?.[1]])).toEqual([
         ["inherited/eslint/eqeqeq.md", "0.1.0"],
         ["inherited/eslint/no-debugger.md", "0.2.0"]

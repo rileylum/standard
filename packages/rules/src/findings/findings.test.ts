@@ -77,8 +77,14 @@ describe("render human", () => {
   })
 })
 
+/** The code points left in text that a terminal could act on: C0 controls but tab and newline, DEL and C1 controls. */
+const controlsIn = (text: string): ReadonlyArray<number> =>
+  Array.from(text, (char) => char.codePointAt(0) ?? 0).filter((code) =>
+    (code < 0x20 && code !== 0x09 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f)
+  )
+
 describe("render human: text from the project can't drive the terminal", () => {
-  it("control characters in a file name, message or fix print as \\xNN; messages keep their newlines; json is as given", () => {
+  it(String.raw`control characters in a file name, message or fix print as \xNN; messages keep their newlines; json is as given`, () => {
     const hidden: Finding = {
       ...restricted,
       file: "src/billing/a\u001b[8mhiddenx.ts",
@@ -89,14 +95,14 @@ describe("render human: text from the project can't drive the terminal", () => {
     expect(out).toContain("src/billing/a\\x1b[8mhiddenx.ts:14:3  error  oxlint:eslint/no-restricted-properties\n")
     expect(out).toContain("  line one\\x0d\n  line \\x9btwo\n")
     expect(out).toContain("  Fix: Rename\\x07 it.\n")
-    expect(out).not.toMatch(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u)
-    expect(render([{ ...hidden, file: "src/a\nb.ts" }], "human")).toContain("src/a\\x0ab.ts:14:3")
+    expect(controlsIn(out)).toEqual([])
+    expect(render([{ ...hidden, file: "src/a\nb.ts" }], "human")).toContain(String.raw`src/a\x0ab.ts:14:3`)
     expect(JSON.parse(render([hidden], "json")).findings[0].file).toBe("src/billing/a\u001b[8mhiddenx.ts")
   })
 
   it("a warning's summary line escapes its fix too", () => {
     const out = render([{ ...warning, fix: "Do\u001b[2Jit." }], "human")
-    expect(out).toContain("Fix: Do\\x1b[2Jit.")
+    expect(out).toContain(String.raw`Fix: Do\x1b[2Jit.`)
     expect(out).not.toContain("\u001b")
   })
 })

@@ -76,7 +76,7 @@ export const exitCode = (findings: ReadonlyArray<Finding>): 0 | 1 =>
   findings.some((finding) => finding.severity === "error") ? 1 : 0
 
 /** C0 controls but tab and newline, DEL, and C1 controls: what a terminal could act on rather than print. */
-const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu
+const isControl = (code: number): boolean => (code < 0x20 && code !== 0x09 && code !== 0x0a) || (code >= 0x7f && code <= 0x9f)
 
 const escaped = (char: string): string => `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`
 
@@ -85,10 +85,11 @@ const escaped = (char: string): string => `\\x${char.charCodeAt(0).toString(16).
  * written as \xNN, so a committed file name holding an escape sequence can't drive the reader's terminal. multiline
  * keeps newlines (messages span lines); a file name escapes them too.
  */
-const printable = (text: string, multiline: boolean): string => {
-  const safe = text.replaceAll(CONTROL, escaped)
-  return multiline ? safe : safe.replaceAll(/[\n\t]/gu, escaped)
-}
+const printable = (text: string, multiline: boolean): string =>
+  Array.from(text, (char) =>
+    isControl(char.codePointAt(0) ?? 0) || (!multiline && (char === "\n" || char === "\t")) ? escaped(char) : char).join(
+      ""
+    )
 
 const location = (finding: Finding): string => {
   const file = printable(finding.file, false)

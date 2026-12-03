@@ -263,7 +263,7 @@ export const INHERITED_FIX = "Follow the rule's documentation"
  * The since a generated doc carries, by rule id: the doc already on disk keeps its own, and a rule new to the catalog
  * gets the version being released, so the growth check and the release script see it as new in that version.
  */
-export type SinceOf = (id: string) => string
+type SinceOf = (id: string) => string
 
 interface InheritedDoc {
   /** The doc's path under docs/rules/oxlint. */
