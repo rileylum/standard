@@ -22,6 +22,20 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.2.0 — 2026-12-03
+
+No rule is new or stricter, and no engine moved, so nothing needs baselining on upgrade. The version is minor
+because the standard gains something new: a project template.
+
+- New: the project template. `copier copy` on this repo creates a pnpm workspace that passes `check` as created:
+  `apps/server` (Node, Effect RPC over HTTP), `apps/ui` (Effect UI on Vite), a shared `protocol/`, a `platform/`
+  in each app, the context map in `standard.json`, one example feature (`hello`) end to end, and an `AGENTS.md`
+  that points agents at the rules, Effect's guide and the example. The project pins `@standard/rules` at the tag
+  it was created from, and `copier update` moves the template and the pin together. See the README's "Create a
+  project".
+- `pnpm test:real` in this repo now renders the template from a tagged clone, installs it for real and runs it
+  (`check`, `test`, `build`, an RPC call and two boundary faults), so it needs uv and network access.
+
 ## 0.1.1 — 2026-12-03
 
 One rule is stricter: `standard:forbidden-dependency` now covers tool configs (below). No engine moved. Under the

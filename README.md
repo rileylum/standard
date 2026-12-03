@@ -30,6 +30,27 @@ Warnings, by rule (--warnings lists each one):
 1 error, 1 warning
 ```
 
+## Create a project
+
+The repo is also a [Copier](https://copier.readthedocs.io/) template. It creates a project that passes `check` as
+created: a pnpm workspace with `apps/server` (Node, Effect RPC over HTTP), `apps/ui` (Effect UI on Vite), a shared
+`protocol/`, a `platform/` in each app, the context map in `standard.json`, one example feature (`hello`) end to end,
+and an `AGENTS.md` for coding agents. It needs [uv](https://docs.astral.sh/uv/), Node 24 and pnpm 10.
+
+```sh
+uvx --from copier==9.19.1 copier copy git+ssh://git@github.com/rileylum/standard.git my-app
+cd my-app && git init && pnpm install
+pnpm check        # 0 errors (warnings: effect:unstableApiUsage only)
+pnpm test
+pnpm dev          # server on :3000, UI on Vite; the page shows the server's hello
+pnpm build        # the UI, into apps/ui/dist
+```
+
+Copier asks for `project_name` (a lowercase slug, which names the `@<name>/*` packages) and `standard_source` (where
+`@standard/rules` is installed from; the default is this repo). The project pins `@standard/rules` at the release tag
+it was made from, so the template and the rules share one version. To move a project to a newer release, run
+`uvx --from copier==9.19.1 copier update` in it, then `pnpm install` and `pnpm check`.
+
 ## Install
 
 The package isn't on a registry. Install a release tag as a git dependency, pinned to the tag, with pnpm:
@@ -37,17 +58,17 @@ The package isn't on a registry. Install a release tag as a git dependency, pinn
 ```json
 {
   "devDependencies": {
-    "@standard/rules": "git+ssh://git@<host>/<owner>/standard.git#v0.1.0&path:packages/rules",
+    "@standard/rules": "git+ssh://git@<host>/<owner>/standard.git#v0.2.0&path:packages/rules",
     "@types/node": "24.19.4",
     "typescript": "7.0.2"
   },
   "dependencies": {
-    "effect": "4.1.7"
+    "effect": "4.2.0"
   }
 }
 ```
 
-- The `#v0.1.0` tag is the pin. Pin `@standard/rules` to a release tag, not a commit: the baseline growth check
+- The `#v0.2.0` tag is the pin. Pin `@standard/rules` to a release tag, not a commit: the baseline growth check
   reads the standard's version from the tag. `check` reports any git dependency whose ref isn't a `v<semver>` tag or
   a full 40-character commit sha, and a commit pin or a `file:`/`link:` path for `@standard/rules`
   (`standard:unpinned-dependency`). pnpm overrides (`pnpm.overrides`, `resolutions`, and `overrides` in
@@ -65,7 +86,7 @@ The package isn't on a registry. Install a release tag as a git dependency, pinn
 - The engines (oxlint, fallow, @effect/tsgo, oxlint-tsgolint) come with the package, at the exact versions its
   fixtures were tested with. You don't install or pick them.
 - TypeScript is the exception. effect-tsgo finds it in your project, so you declare `typescript` at exactly the version
-  the package pins, 7.0.2 for v0.1.0 (`standard:typescript-version`). `effect` is your own dependency, at an exact
+  the package pins, 7.0.2 for v0.2.0 (`standard:typescript-version`). `effect` is your own dependency, at an exact
   4.x version (`standard:effect-version`).
 
 Extend the package's TypeScript config, which turns on strict mode and the Effect diagnostics. `check` type-checks
@@ -134,7 +155,7 @@ every run. Every way the map and the tree can disagree is a finding:
 
 | Drift | Rule |
 | --- | --- |
-| a file in no module (a tool config at the root, such as `vitest.config.ts`, is exempt) | `standard:unmapped-file` |
+| a file in no module (a tool config at the root, such as `vitest.config.ts`, is exempt, and so is one at the root of each pnpm workspace package, such as `apps/ui/vite.config.ts`) | `standard:unmapped-file` |
 | a module whose folder is gone | `standard:missing-module` |
 | an allowed edge no import uses | `standard:unused-dependency` |
 | an import the map doesn't allow | `standard:forbidden-dependency` |
@@ -200,9 +221,12 @@ and says so. Fix it in one of these ways:
 ```sh
 pnpm install
 pnpm test          # unit tests, against recorded tool output
-pnpm test:real     # the real engines on fixture copies, and check end to end
+pnpm test:real     # the real engines on fixture copies, check end to end, and the template rendered and run
 pnpm check         # check on packages/rules itself
 ```
+
+`pnpm test:real` renders `template/` with Copier from a tagged temp clone and installs the project for real, so it
+needs [uv](https://docs.astral.sh/uv/) (`uvx`) and network access.
 
 `fixtures/clean` passes every rule. Each `fixtures/violations/<rule>/` gives exactly that one rule.
 

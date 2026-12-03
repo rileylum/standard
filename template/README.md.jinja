@@ -1,0 +1,44 @@
+# {{ project_name }}
+
+Two apps and the protocol between them:
+
+- `apps/server`: the server, on Node with Effect (RPC over HTTP on `/rpc`, port `PORT` or 3000).
+- `apps/ui`: the UI, on Effect UI and Vite.
+- `protocol`: the RPCs both apps share.
+
+Made from the architecture standard's template; `AGENTS.md` says how the project is laid out and checked.
+
+## Install
+
+Needs Node 24 and pnpm 10.
+
+```sh
+git init && pnpm install
+```
+
+`check` lists files through git, so commit before the first `pnpm check`.
+
+## Develop
+
+```sh
+pnpm dev       # the server on :3000 and the UI on Vite's port; Vite sends /rpc to the server
+pnpm test      # every module's tests
+pnpm check     # the standard's rules: types, Effect diagnostics, lint, module boundaries
+```
+
+## Build
+
+```sh
+pnpm build     # the UI, into apps/ui/dist
+```
+
+The server runs from its sources on Node's type stripping (`node apps/server/src/main.ts`), so it has no build.
+
+## Update
+
+```sh
+uvx --from copier==9.19.1 copier update
+pnpm install && pnpm check
+```
+
+This moves the template and the `@standard/rules` pin to a newer release together.
