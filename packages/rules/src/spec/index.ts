@@ -6,7 +6,11 @@
 
 /** An exact semver version, with an optional prerelease and build: 1.2.3, 1.2.3-rc.1. */
 const EXACT = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u
-const GIT = /^(?:git\+[a-z]+:|git:|github:|gitlab:|bitbucket:|[\w.-]+\/[\w.-]+(?:#|$))/u
+/**
+ * A git spec: git+<protocol>: and git: urls, an http(s) url to a .git repository (https://host/org/repo.git#v1.2.3),
+ * a host shorthand, or org/repo. Any other http(s) url is a tarball.
+ */
+const GIT = /^(?:git\+[a-z]+:|git:|github:|gitlab:|bitbucket:|https?:\/\/[^#]+\.git(?:#|$)|[\w.-]+\/[\w.-]+(?:#|$))/u
 /** A full commit sha: a short one can grow ambiguous, and a branch name moves. */
 const COMMIT_SHA = /^[0-9a-f]{40}$/u
 /** A release tag, v<semver>: #v1.2.3. */
@@ -16,7 +20,7 @@ const VERSION_TAG = /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/u
  * - exact: "1.2.3", or an npm alias at an exact version ("npm:pkg@1.2.3");
  * - workspace: "workspace:…", the package linked from the same repo;
  * - local: "file:…" or "link:…", a path on disk;
- * - git: a git url or a host shorthand (github:org/repo, org/repo);
+ * - git: a git url (git+https://…, https://…/repo.git) or a host shorthand (github:org/repo, org/repo);
  * - range: anything else, such as "^1.2.0", "latest" or a tarball url.
  */
 type SpecKind = "exact" | "workspace" | "local" | "git" | "range"

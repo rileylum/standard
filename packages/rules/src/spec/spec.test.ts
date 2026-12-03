@@ -35,6 +35,20 @@ describe("spec.parse", () => {
     expect(parse("github:org/repo#main")).toEqual({ kind: "git", ref: "main" })
     expect(parse("org/repo#v1.0.0")).toEqual({ kind: "git", ref: "v1.0.0", version: "1.0.0" })
   })
+
+  it("an http(s) url to a .git repository is a git spec, as is git+https; any other https url is a tarball", () => {
+    expect(parse("https://example.com/org/standard.git#v0.1.0")).toEqual({ kind: "git", ref: "v0.1.0", version: "0.1.0" })
+    expect(parse("https://example.com/org/standard.git#v0.1.0&path:packages/rules")).toEqual({
+      kind: "git",
+      ref: "v0.1.0",
+      version: "0.1.0"
+    })
+    expect(parse("git+https://example.com/org/standard.git#v0.1.0")).toEqual({ kind: "git", ref: "v0.1.0", version: "0.1.0" })
+    expect(parse("http://example.com/org/standard.git")).toEqual({ kind: "git" })
+    expect(parse(`https://example.com/org/standard.git#${SHA}`)).toEqual({ kind: "git", ref: SHA })
+    expect(parse("https://example.com/org/standard.git#main")).toEqual({ kind: "git", ref: "main" })
+    expect(parse("https://example.com/org/standard/-/archive/v0.1.0.tgz")).toEqual({ kind: "range" })
+  })
 })
 
 describe("spec refs", () => {

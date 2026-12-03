@@ -56,7 +56,9 @@ describe("pins.check: unpinned-dependency", () => {
       "git+ssh://git@example.com/org/standard.git#v0.1.0&path:packages/rules",
       "git+ssh://git@example.com/org/standard.git#v0.1.0",
       "git+https://example.com/org/standard.git#0123456789abcdef0123456789abcdef01234567",
-      "github:org/repo#v1.0.0"
+      "github:org/repo#v1.0.0",
+      "https://example.com/org/standard.git#v0.1.0",
+      "https://example.com/org/standard.git#v0.1.0&path:packages/rules"
     ]
     const unpinned = [
       "git+ssh://git@example.com/org/standard.git",
@@ -65,7 +67,8 @@ describe("pins.check: unpinned-dependency", () => {
       "github:org/repo#main",
       "git+ssh://git@h/o/r.git#main&path:packages/rules",
       "git+https://example.com/org/repo.git#0123abc",
-      "github:org/repo#release-1"
+      "github:org/repo#release-1",
+      "https://example.com/org/standard.git#main"
     ]
     expect(pinned.filter((spec) => !isPinned(spec))).toEqual([])
     expect(unpinned.filter(isPinned)).toEqual([])

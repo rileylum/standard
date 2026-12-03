@@ -198,6 +198,13 @@ describe("standardVersionAt", () => {
       )
     }))
 
+  it.effect("a plain https url to the .git repository at a v<semver> tag gives that version", () =>
+    Effect.gen(function*() {
+      expect(yield* at(consumer("https://example.invalid/org/standard.git#v0.2.0&path:packages/rules"))).toEqual(
+        Option.some("0.2.0")
+      )
+    }))
+
   it.effect("an exact version, or an npm alias at one, gives that version (R9)", () =>
     Effect.gen(function*() {
       expect(yield* at(consumer("0.1.0"))).toEqual(Option.some("0.1.0"))

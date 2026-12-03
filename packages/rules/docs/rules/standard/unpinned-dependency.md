@@ -16,7 +16,10 @@ branch or a loose tag can move, so the same `package.json` would install differe
 
 **Allowed:** an exact version (`1.2.3`, prereleases included), `workspace:*`, `npm:<name>@<exact>`, `file:` and
 `link:` paths, and a git dependency pinned to a full 40-character commit sha or a `v<semver>` tag:
-`git+ssh://…/standard.git#v0.1.0&path:packages/rules` (the tag may come before or after `path:`).
+`git+ssh://…/standard.git#v0.1.0&path:packages/rules` (the tag may come before or after `path:`). A git dependency
+is a `git+<protocol>:` or `git:` URL, an `http(s)://` URL to a `.git` repository (`https://…/standard.git#v0.1.0`),
+a host shorthand such as `github:org/repo`, or `org/repo`; any other `http(s)://` URL is a tarball, which can't be
+pinned this way.
 `@standard/rules` itself must name a release, because the baseline growth check reads the standard's version from
 its spec: a `v<semver>` tag, an exact version (`0.1.0`) or `npm:@standard/rules@<exact>`. A commit pin or a
 `file:`/`link:` path names no version, so they are reported too; `workspace:*` is allowed, for the standard's own
