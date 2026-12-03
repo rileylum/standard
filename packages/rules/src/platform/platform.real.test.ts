@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Option } from "effect"
 import { copyFixture, realLayer } from "../../test/support/index.ts"
-import { Files, Git, Process } from "./index.ts"
+import { Files, Git, Process, seenFiles } from "./index.ts"
 
 describe("Process", () => {
   it.effect("reports stdout, stderr and a non-zero exit code as a result", () =>
@@ -99,4 +99,14 @@ describe("Git", () => {
       expect([...(yield* git.trackedIgnored(root, "git"))].sort()).toEqual(["src/platform/index.ts"])
       expect(yield* git.trackedIgnored(root, ".ignore")).toEqual(["src/platform/index.ts"])
     }).pipe(Effect.provide(realLayer)))
+
+  it.effect("seenFiles leaves out a tracked file deleted from the tree without staging the deletion", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* FileSystem.FileSystem.use((fs) => fs.remove(`${root}/src/billing/index.ts`))
+      expect(yield* Git.use((git) => git.missing(root))).toEqual(["src/billing/index.ts"])
+      const seen = yield* seenFiles(root)
+      expect(seen).not.toContain("src/billing/index.ts")
+      expect(seen).toContain("src/platform/index.ts")
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })

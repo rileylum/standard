@@ -24,6 +24,8 @@ export class Git extends Context.Service<Git, {
   /** Untracked files that git does not ignore. */
   readonly untracked: (root: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
   readonly tracked: (root: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
+  /** Tracked files that are gone from the working tree: deleted, and the deletion not staged. */
+  readonly missing: (root: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
   /** Tracked files that an ignore rule from source matches, though git still tracks them. */
   readonly trackedIgnored: (root: string, source: IgnoreSource) => Effect.Effect<ReadonlyArray<string>, GitFailed>
   /** The file's content at ref, or none when the file does not exist there. */
@@ -66,6 +68,7 @@ export class Git extends Context.Service<Git, {
           paths(root, ["diff", "--name-only", "-z", "--relative", "--find-renames", "--diff-filter=D", from]),
         untracked: (root) => paths(root, ["ls-files", "-z", "--others", "--exclude-standard"]),
         tracked: (root) => paths(root, ["ls-files", "-z"]),
+        missing: (root) => paths(root, ["ls-files", "-z", "--deleted"]),
         trackedIgnored: (root, source) =>
           paths(root, [
             "ls-files",
@@ -88,10 +91,16 @@ export class Git extends Context.Service<Git, {
   )
 }
 
-/** Every file git sees under root: tracked, or untracked and not ignored, each once. */
+/**
+ * Every file git sees under root that is in the working tree: tracked, or untracked and not ignored, each once. A
+ * tracked file deleted without staging the deletion is left out: git still lists it, but no tool sees it.
+ */
 export const seenFiles = (root: string): Effect.Effect<ReadonlyArray<string>, GitFailed, Git> =>
   Effect.gen(function*() {
     const git = yield* Git
-    const [tracked, untracked] = yield* Effect.all([git.tracked(root), git.untracked(root)], { concurrency: 2 })
-    return [...new Set([...tracked, ...untracked])]
+    const [tracked, untracked, missing] = yield* Effect.all([git.tracked(root), git.untracked(root), git.missing(root)], {
+      concurrency: 3
+    })
+    const gone = new Set(missing)
+    return [...new Set([...tracked, ...untracked])].filter((file) => !gone.has(file))
   })
