@@ -24,7 +24,13 @@ The release script (`pnpm release`) refuses an engine bump with neither.
 
 ## 0.1.1 — 2026-12-03
 
-No rule is new or stricter, and no engine moved, so nothing needs baselining on upgrade.
+One rule is stricter: `standard:forbidden-dependency` now covers tool configs (below). No engine moved. Under the
+meaning above, a stricter rule makes this a minor release; it ships as 0.1.1 because the number was fixed before
+the review that added it.
+
+`standard:forbidden-dependency` can't be baselined. Before upgrading, fix what it now finds: a module that imports
+a tool config (`*.config.*` at the project root or a workspace package's root), or a tool config that imports a
+module. Move the shared code into a module, and import it from there; packages from npm stay allowed in a config.
 
 - effect 4.2.0: the package itself now runs on `effect`, `@effect/platform-node` and `@effect/vitest` 4.2.0
   (which adds `effect/ui`). Consumers stay free to declare any exact 4.x `effect`; `standard:effect-version` asks
@@ -32,7 +38,14 @@ No rule is new or stricter, and no engine moved, so nothing needs baselining on 
 - `standard:unmapped-file` exempts more: in a pnpm workspace, a `*.config.ts` (`.mts`, `.cts`, `.js`, `.mjs`,
   `.cjs`) at the root of each workspace package (a folder with a `package.json` that a `packages:` glob of the root
   `pnpm-workspace.yaml` matches) belongs to no module, like one at the project root. So `apps/ui/vite.config.ts`
-  needs no module; `apps/ui/tools/vite.config.ts` still does.
+  needs no module; `apps/ui/tools/vite.config.ts` still does. `{a,b}` groups in a `packages:` glob are expanded;
+  a glob with syntax check doesn't read (`[ab]`, `@(a|b)`) exempts no package root at all. Under `check --affected`,
+  a change to `pnpm-workspace.yaml` checks the whole project.
+- `standard:forbidden-dependency` is stricter: the exempt tool configs are a zone of their own that no module may
+  import and that may import no module, so a config can't carry code past the map. Its fix says to move the code
+  into a module, not to widen `mayUse`.
+- Changed message: `standard:unmapped-file`'s fix names the exemption: a tool config can move to the project root
+  or a workspace package's root.
 - Changed messages: `standard:effect-version`'s fix, and the hint printed for an unreadable dependency section of a
   `package.json`, give `"4.2.0"` as their example version instead of `"4.1.7"`.
 - Docs: the `effect-v4-only` ADR names effect's real subpaths (`effect/http`, `effect/rpc`, `effect/ui`, …) instead
