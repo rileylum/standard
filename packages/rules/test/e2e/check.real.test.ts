@@ -120,6 +120,16 @@ describe("check on fixture copies", () => {
         /^src\/billing\/\S+:\d+:\d+ {2}error {2}oxlint:eslint\/no-console\n {2}.+\n {2}Fix: .+\n {2}See: node_modules\/@standard\/rules\/docs\/rules\/oxlint\/eslint\/no-console\.md \(ADR: node_modules\/@standard\/rules\/docs\/adr\/platform-boundary\.md\)\n\n1 error, 0 warnings\n$/
       )
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("output longer than a pipe's buffer, with exit 1 → all of it arrives through the pipe", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* write(root, "src/billing/noisy.ts", "console.log(\"noise\")\n".repeat(300))
+      const run = yield* check(root, ["--format", "json"])
+      expect(run.stdout.length).toBeGreaterThan(65_536)
+      expect(findingsOf(run).filter((finding) => finding.rule === "eslint/no-console")).toHaveLength(300)
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
 describe("human output: warnings (R14)", () => {

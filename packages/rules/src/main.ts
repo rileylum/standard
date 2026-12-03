@@ -43,10 +43,23 @@ const run = Effect.gen(function*() {
   })
 })
 
+/**
+ * Waits until everything written to the stream so far has been handed to the system. Output to a pipe is written
+ * asynchronously, and the runtime exits at once on a non-zero code, which would cut the findings off mid-stream.
+ */
+const flushed = (stream: NodeJS.WriteStream) =>
+  Effect.callback<void>((resume) => {
+    stream.write("", () => resume(Effect.void))
+  })
+
 const program = run.pipe(
   // A defect is a bug in check, not a verdict on the project: it stops check like any other failure.
   Effect.catchDefect((defect) => Console.error(`check failed unexpectedly: ${String(defect)}`).pipe(Effect.as(2))),
-  Effect.flatMap((code) => code === 0 ? Effect.void : Effect.fail(new ExitWith({ code }))),
+  Effect.flatMap((code) =>
+    code === 0
+      ? Effect.void
+      : Effect.all([flushed(process.stdout), flushed(process.stderr)]).pipe(Effect.andThen(Effect.fail(new ExitWith({ code }))))
+  ),
   Effect.provide(Layer.mergeAll(platformLayer, NodeServices.layer))
 )
 
