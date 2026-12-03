@@ -112,6 +112,17 @@ export const ruleOfCode = (code: string | undefined): string | undefined => {
 /** oxlint prints this instead of JSON when none of the given paths is lintable. */
 const NO_FILES = "No files found to lint."
 
+/**
+ * oxlint's report of a disable comment that hid nothing (reportUnusedDisableDirectives, from the nkzw base). It has no
+ * rule code, like a parse error, but it isn't one: standard:inline-suppression already reports every such comment,
+ * used or not, so this report is dropped rather than shown as oxlint:parse-error.
+ */
+const UNUSED_DIRECTIVE = /^Unused \S+ directive \(no problems were reported(?: from .+)?\)\.?$/u
+
+/** Whether a diagnostic is oxlint's unused-directive report, which check leaves to standard:inline-suppression. */
+const isUnusedDirective = (diagnostic: Diagnostic): boolean =>
+  diagnostic.code === undefined && UNUSED_DIRECTIVE.test(diagnostic.message)
+
 const toFinding = (diagnostic: Diagnostic, root: string): Effect.Effect<Finding, EngineFailed> => {
   const rule = ruleOfCode(diagnostic.code)
   if (rule === undefined) {
@@ -140,7 +151,10 @@ export const decode = (result: ProcessResult, root: string): Effect.Effect<Reado
     Effect.mapError((error) =>
       failed(`unreadable oxlint output (exit ${result.code}): ${result.stderr.trim() || result.stdout.trim() || error.message}`)
     ),
-    Effect.flatMap((output) => Effect.forEach(output.diagnostics, (diagnostic) => toFinding(diagnostic, root)))
+    Effect.flatMap((output) =>
+      Effect.forEach(output.diagnostics.filter((diagnostic) => !isUnusedDirective(diagnostic)), (diagnostic) =>
+        toFinding(diagnostic, root))
+    )
   )
 }
 

@@ -7,6 +7,20 @@ import { check, commitAll, copyFixture, read, realLayer, rulesOf, write } from "
  * that check reports instead.
  */
 
+describe("a disable comment is reported once, as what it is", () => {
+  it.effect("an oxlint-disable comment that hides nothing → only standard:inline-suppression, not oxlint:parse-error", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const file = "src/billing/index.ts"
+      const text = yield* read(`${root}/${file}`)
+      yield* write(root, file, `// ${["oxlint", "disable-next-line"].join("-")} no-console\n${text}`)
+      yield* commitAll(root, "an unused disable comment")
+      const run = yield* check(root, ["--format", "json"])
+      expect(rulesOf(run)).toEqual(["standard:inline-suppression"])
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
 describe("a JSDoc visibility tag doesn't hide an unused export", () => {
   for (const tag of ["@internal", "@public", "@alpha", "@beta"]) {
     it.effect(`${tag} on the unused export → still fallow:unused-export`, () =>

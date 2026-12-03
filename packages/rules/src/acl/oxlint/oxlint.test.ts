@@ -100,6 +100,20 @@ describe("acl/oxlint decode", () => {
       expect(findings.map((finding) => [finding.rule, finding.line, finding.col])).toEqual([["parse-error", 2, 1]])
     }))
 
+  it.effect("an unused disable comment's report is dropped: standard:inline-suppression reports the comment", () =>
+    Effect.gen(function*() {
+      const at = { labels: [{ span: { offset: 0, length: 38, line: 1, column: 1 } }], severity: "error", filename: "src/a.ts" }
+      const stdout = JSON.stringify({
+        diagnostics: [
+          { ...at, message: "Unused oxlint-disable directive (no problems were reported)." },
+          { ...at, message: "Unused eslint-disable-next-line directive (no problems were reported from no-console)." },
+          { ...at, message: "Unexpected token" }
+        ]
+      })
+      const findings = yield* decode({ stdout, stderr: "", code: 1 }, ROOT)
+      expect(findings.map((finding) => [finding.rule, finding.message])).toEqual([["parse-error", "Unexpected token"]])
+    }))
+
   it.effect("'No files found to lint' is no findings; other text, or an exit above 1, is EngineFailed", () =>
     Effect.gen(function*() {
       const none = "No files found to lint. Please check your paths and ignore patterns.\n{ \"diagnostics\": [] }"
