@@ -17,7 +17,9 @@ Reported by `check --fail-on-baseline-growth` (on by default when `CI` is set), 
 
 Neither is growth for a rule whose `since` is newer than the standard version installed at the base ref: that change
 is the upgrade that brings the rule in, and its existing violations are what the baseline is for. A base ref with no
-baseline file counts as an empty baseline.
+baseline file counts as an empty baseline. The installed version is read from the base ref's `package.json` and its
+pnpm overrides, as pnpm applies them: an override keyed `@standard/rules@<range>` counts only when the declared spec
+is an exact version inside that range, never beside a git spec.
 
 **Fix:** fix the findings the baseline was hiding, then run `check --save-baseline` so the counts drop. Don't
 save a higher count to get past a failing build: that is the erosion this rule exists to stop. If a rule is wrong

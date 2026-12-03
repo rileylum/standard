@@ -220,6 +220,18 @@ describe("standardVersionAt: overrides (R18)", () => {
       const branch = `overrides:\n  "@standard/rules": "git+ssh://git@example.invalid/standard.git#main"\n`
       expect(yield* atWith(JSON.stringify(declared), branch)).toEqual(Option.some("0.3.0"))
     }))
+
+  it.effect("a version-qualified override applies only when pnpm would: never beside a git spec, and to an exact one in range", () =>
+    Effect.gen(function*() {
+      const declared = { name: "app", devDependencies: { "@standard/rules": TAG("0.1.0") } }
+      const decoy = { ...declared, pnpm: { overrides: { "@standard/rules@0.0.9": "0.0.9" } } }
+      expect(yield* atWith(JSON.stringify(decoy), undefined)).toEqual(Option.some("0.1.0"))
+      expect(isNewSince(new Map([["oxlint:x", { since: "0.1.0" }]]), yield* atWith(JSON.stringify(decoy), undefined))("oxlint:x"))
+        .toBe(false)
+      const exact = { name: "app", devDependencies: { "@standard/rules": "0.1.0" } }
+      const inRange = { ...exact, pnpm: { overrides: { "@standard/rules@^0.1.0": "0.2.0", "@standard/rules@0.0.9": "0.0.9" } } }
+      expect(yield* atWith(JSON.stringify(inRange), undefined)).toEqual(Option.some("0.2.0"))
+    }))
 })
 
 describe("standardVersionAt", () => {
