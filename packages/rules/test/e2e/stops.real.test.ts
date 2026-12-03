@@ -200,6 +200,24 @@ describe("check stops with exit 2 and says how to fix it: shallow clones and --s
       expect(run.code).toBe(2)
     }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("a full clone on a branch, with origin/main but no local main → CI and --affected measure from origin/main", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      const fs = yield* FileSystem.FileSystem
+      const clone = `${yield* fs.makeTempDirectoryScoped()}/clone`
+      yield* git(root, ["clone", "--quiet", "--branch", "feature", `file://${root}`, clone])
+      yield* fs.symlink(`${root}/node_modules`, `${clone}/node_modules`)
+      expect(yield* git(clone, ["branch", "--list", "main"])).toBe("")
+
+      const growth = yield* check(clone, [], { ci: true })
+      expect(growth.stderr).toBe("")
+      expect(growth.code).toBe(0)
+      const affected = yield* check(clone, ["--affected"], { ci: true })
+      expect(affected.stderr).toBe("")
+      expect(affected.code).toBe(0)
+    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("CI --save-baseline in a shallow clone → exit 2, and no baseline is written", () =>
     Effect.gen(function*() {
       const root = yield* copyFixture("violations/oxlint-eslint-no-console")

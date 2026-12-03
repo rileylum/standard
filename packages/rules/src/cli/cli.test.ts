@@ -389,6 +389,18 @@ describe("describeFailure", () => {
     expect(message).toContain("without --affected")
   })
 
+  it("puts --base first, says origin/<base> was tried too, and fetches the branch, not origin/<branch>", () => {
+    const lines = describeFailure(new AffectedBaseMissing({ base: "main", message: "fatal: no merge base" })).split("\n")
+    expect(lines[0]).toBe(
+      "--affected compares with the merge-base of HEAD and main (or origin/main, when there's no local main), but git can't find one: fatal: no merge base"
+    )
+    expect(lines[2]).toContain("--base origin/main")
+    expect(lines[3]).toContain("fetch-depth: 0")
+    const remote = describeFailure(new GrowthBaseMissing({ base: "origin/develop", message: "fatal: no merge base" }))
+    expect(remote).toContain("merge-base of HEAD and origin/develop, but")
+    expect(remote).toContain("git fetch --unshallow origin develop")
+  })
+
   it("says check needs a git repository and how to start one", () => {
     const message = describeFailure(new NotAGitRepo({ root: "/work/app", message: "fatal: not a git repository" }))
     expect(message).toContain("check needs a git repository, and /work/app is not inside one")

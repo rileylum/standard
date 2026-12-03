@@ -9,6 +9,8 @@ export class GitFailed extends Schema.TaggedError<GitFailed>()("GitFailed", {
 /** Read-only git queries. Every path in and out is relative to root. */
 export class Git extends Context.Service<Git, {
   readonly mergeBase: (root: string, ref: string) => Effect.Effect<string, GitFailed>
+  /** Whether ref names a commit in this clone: a branch, remote branch, tag or sha it has. */
+  readonly hasCommit: (root: string, ref: string) => Effect.Effect<boolean, GitFailed>
   /** Files that differ between `from` and the working tree; deletions are left out, a rename gives its new path. */
   readonly changedFiles: (root: string, from: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
   /** Files that exist at `from` and are gone from the working tree; a rename isn't a deletion. */
@@ -40,6 +42,16 @@ export class Git extends Context.Service<Git, {
 
       return Git.of({
         mergeBase: (root, ref) => git(root, ["merge-base", "HEAD", ref]).pipe(Effect.map((out) => out.trim())),
+        hasCommit: (root, ref) => {
+          const args = ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]
+          return exec(root, args).pipe(
+            Effect.flatMap((result) =>
+              result.code === 0 || result.code === 1
+                ? Effect.succeed(result.code === 0)
+                : Effect.fail(new GitFailed({ args, message: result.stderr.trim() }))
+            )
+          )
+        },
         changedFiles: (root, from) =>
           paths(root, ["diff", "--name-only", "-z", "--relative", "--find-renames", "--diff-filter=d", from]),
         deletedFiles: (root, from) =>

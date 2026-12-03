@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { GitFailed } from "../platform/index.ts"
 import { gitLayer } from "../platform/testing/index.ts"
-import { changedFiles } from "./index.ts"
+import { changedFiles, mergeBaseOf } from "./index.ts"
 
 const ROOT = "/repo"
 const SHA = "1111111111111111111111111111111111111111"
@@ -48,6 +48,19 @@ describe("affected.changedFiles", () => {
         deleted: [],
         baseRef: SHA
       })
+    }))
+
+  it.effect("no local base but origin/<base> → measures from origin/<base>; a local base or an origin/ base is used as given", () =>
+    Effect.gen(function*() {
+      const layer = (refs: ReadonlyArray<string>) =>
+        gitLayer({
+          hasCommit: (_root, ref) => Effect.succeed(refs.includes(ref)),
+          mergeBase: (_root, ref) => Effect.succeed(`base of ${ref}`)
+        })
+      expect(yield* mergeBaseOf(ROOT, "main").pipe(Effect.provide(layer(["origin/main"])))).toBe("base of origin/main")
+      expect(yield* mergeBaseOf(ROOT, "main").pipe(Effect.provide(layer(["main", "origin/main"])))).toBe("base of main")
+      expect(yield* mergeBaseOf(ROOT, "main").pipe(Effect.provide(layer([])))).toBe("base of main")
+      expect(yield* mergeBaseOf(ROOT, "origin/main").pipe(Effect.provide(layer([])))).toBe("base of origin/main")
     }))
 
   it.effect("a missing repo gives NotAGitRepo", () =>

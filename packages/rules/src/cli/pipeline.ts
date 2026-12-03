@@ -1,5 +1,5 @@
 import { Effect, Option, Schema } from "effect"
-import { asNotAGitRepo, changedFiles } from "../affected/index.ts"
+import { asNotAGitRepo, changedFiles, mergeBaseOf } from "../affected/index.ts"
 import type { NotAGitRepo } from "../affected/index.ts"
 import {
   apply,
@@ -225,7 +225,7 @@ const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
   Effect.gen(function*() {
     const baseRef = Option.isSome(input.knownBaseRef)
       ? input.knownBaseRef.value
-      : yield* (yield* Git).mergeBase(options.root, options.base).pipe(
+      : yield* mergeBaseOf(options.root, options.base).pipe(
         Effect.mapError((error) => new GrowthBaseMissing({ base: options.base, message: error.message }))
       )
     const atBase = yield* readAt(options.root, baseRef)

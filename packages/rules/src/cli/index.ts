@@ -26,15 +26,21 @@ type Failure = PipelineFailure | UsageError
 
 const inFile = (tag: string, file: string, message: string) => `${tag} (${file}): ${message}`
 
-/** What a missing merge-base says: which check needs it, why git can't find it, and the three ways out. */
-const baseMissing = (needs: string, base: string, message: string, lastWay: string): string =>
-  [
-    `${needs} compares with the merge-base of HEAD and ${base}, but git can't find one: ${message}`,
+/**
+ * What a missing merge-base says: which check needs it, why git can't find it, and the three ways out. check already
+ * falls back to origin/<base> when the clone has no local base, so naming the ref the checkout has comes first.
+ */
+const baseMissing = (needs: string, base: string, message: string, lastWay: string): string => {
+  const branch = base.replace(/^origin\//u, "")
+  const tried = base.startsWith("origin/") ? base : `${base} (or origin/${base}, when there's no local ${base})`
+  return [
+    `${needs} compares with the merge-base of HEAD and ${tried}, but git can't find one: ${message}`,
     "Fix it in one of these ways:",
-    `  - fetch the base branch with its history: actions/checkout with fetch-depth: 0, or git fetch --unshallow origin ${base}`,
-    "  - pass --base with a ref this checkout has, such as --base origin/main",
+    "  - pass --base with the base branch as this checkout names it (git branch -a lists them), such as --base origin/main",
+    `  - fetch the base branch with its history: actions/checkout with fetch-depth: 0, or git fetch --unshallow origin ${branch}`,
     `  - ${lastWay}`
   ].join("\n")
+}
 
 /** A readable message for a failure, written to stderr before exit 2. */
 export const describeFailure = (failure: Failure): string =>

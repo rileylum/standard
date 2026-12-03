@@ -175,12 +175,13 @@ themselves (`standard:inline-suppression`). Baseline the finding instead and rec
 ### In CI
 
 With `CI` set, `check` also runs the growth check, which compares `.standard/baseline.json` with the one at the
-merge-base of `HEAD` and `--base` (default `main`). So does `--affected`, for its changed files. Both need that
-merge-base, and a shallow checkout usually doesn't have it: `check` then stops with exit 2 and says so. Give it the
-history in one of these ways:
+merge-base of `HEAD` and `--base` (default `main`). So does `--affected`, for its changed files. A CI checkout of a
+pull request often has `origin/main` but no local `main`; `check` then measures from `origin/main` by itself. When git
+still can't find the merge-base (a shallow checkout, or a base branch with another name), `check` stops with exit 2
+and says so. Fix it in one of these ways:
 
+- name the base branch as the checkout has it (`git branch -a` lists them): `--base origin/main`;
 - check out with full history: `actions/checkout` with `fetch-depth: 0`, or `git fetch --unshallow origin main`;
-- name a ref the checkout has: `--base origin/main`;
 - turn the growth check off for that run: `--no-fail-on-baseline-growth` (only where another job runs it).
 
 ## This repo

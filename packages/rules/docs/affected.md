@@ -12,7 +12,8 @@ The changed set is:
 
 A renamed file counts under its new path. Deleted files aren't in the set, since there's nothing left to lint, but
 `check` notes them: a deletion can change the verdict on files that remain (below). The base branch is `main`;
-`--base <ref>` picks another. Commits that landed on the base after you branched aren't yours, so they
+`--base <ref>` picks another. When the clone has no local branch by that name but has `origin/<base>` (a CI checkout
+of a pull request, usually), `check` measures from `origin/<base>`. Commits that landed on the base after you branched aren't yours, so they
 aren't in the set.
 
 ## What narrows
@@ -37,6 +38,6 @@ unreported until a full run. CI runs `check` on the whole project, so it's caugh
 it stops with exit 2 and says so. Run `git init` and commit, or run `check` from inside the repository.
 
 `--affected` also needs the base branch's history: `git merge-base HEAD <base>` must find a common commit. When it
-can't (a shallow CI checkout, usually), `check` stops with exit 2 and lists the ways out: fetch the base branch with
-its history (`fetch-depth: 0`), pass `--base <ref>` naming a ref the checkout has, or check the whole project
-without `--affected`.
+can't (a shallow CI checkout, usually), `check` stops with exit 2 and lists the ways out: pass `--base <ref>` naming
+the base branch as the checkout has it (`--base origin/main`), fetch the base branch with its history
+(`fetch-depth: 0`), or check the whole project without `--affected`.

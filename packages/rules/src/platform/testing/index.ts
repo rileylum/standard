@@ -88,12 +88,16 @@ export const filesLayer = (
 const unscripted = (method: string) => () =>
   Effect.fail(new GitFailed({ args: [method], message: `gitLayer: ${method} is not scripted` }))
 
-/** A Git whose methods are the given scripts; any other method fails with GitFailed. */
+/**
+ * A Git whose methods are the given scripts; any other method fails with GitFailed, except hasCommit, which by default
+ * says every ref exists.
+ */
 export const gitLayer = (script: Partial<Git["Service"]>): Layer.Layer<Git> =>
   Layer.succeed(
     Git,
     Git.of({
       mergeBase: unscripted("mergeBase"),
+      hasCommit: () => Effect.succeed(true),
       changedFiles: unscripted("changedFiles"),
       deletedFiles: unscripted("deletedFiles"),
       untracked: unscripted("untracked"),

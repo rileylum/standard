@@ -24,8 +24,20 @@ export const asNotAGitRepo = (root: string) => (error: GitFailed): NotAGitRepo |
   notARepo.test(error.message) ? new NotAGitRepo({ root, message: error.message }) : error
 
 /**
- * The files changed since the merge-base of HEAD and base, plus untracked files git doesn't ignore: sorted, without
- * duplicates. Deleted paths are listed apart, in deleted, and a rename counts as its new path.
+ * The merge-base of HEAD and base. When this clone has no base but has origin/<base>, as in a CI checkout of a pull
+ * request (the remote's main, no local main), it measures from origin/<base> instead.
+ */
+export const mergeBaseOf = (root: string, base: string): Effect.Effect<string, GitFailed, Git> =>
+  Effect.gen(function*() {
+    const git = yield* Git
+    const remote = `origin/${base}`
+    const useRemote = !base.startsWith("origin/") && !(yield* git.hasCommit(root, base)) && (yield* git.hasCommit(root, remote))
+    return yield* git.mergeBase(root, useRemote ? remote : base)
+  })
+
+/**
+ * The files changed since the merge-base of HEAD and base (see mergeBaseOf), plus untracked files git doesn't ignore:
+ * sorted, without duplicates. Deleted paths are listed apart, in deleted, and a rename counts as its new path.
  */
 export const changedFiles = (
   root: string,
@@ -33,7 +45,7 @@ export const changedFiles = (
 ): Effect.Effect<Affected, NotAGitRepo | GitFailed, Git> =>
   Effect.gen(function*() {
     const git = yield* Git
-    const baseRef = yield* git.mergeBase(root, base).pipe(Effect.mapError(asNotAGitRepo(root)))
+    const baseRef = yield* mergeBaseOf(root, base).pipe(Effect.mapError(asNotAGitRepo(root)))
     const [changed, deleted, untracked] = yield* Effect.all(
       [git.changedFiles(root, baseRef), git.deletedFiles(root, baseRef), git.untracked(root)],
       { concurrency: 3 }

@@ -90,5 +90,7 @@ describe("Git", () => {
       expect(Option.getOrUndefined(yield* git.show(root, "main", "standard.json"))).toContain("billing")
       expect(yield* git.show(root, "main", "nope.json")).toEqual(Option.none())
       expect((yield* Effect.flip(git.show(root, "no-such-ref", "standard.json")))._tag).toBe("GitFailed")
+      expect([yield* git.hasCommit(root, "main"), yield* git.hasCommit(root, main), yield* git.hasCommit(root, "origin/main")])
+        .toEqual([true, true, false])
     }).pipe(Effect.provide(realLayer)))
 })
