@@ -284,14 +284,17 @@ const perOverride = (pkg: PackageJson, dep: Dependency, typescript: string): Rea
   ]
 }
 
-const unreadableOverride = (pkg: PackageJson, line: number, text: string): Finding => ({
+const unreadableOverride = (pkg: PackageJson, { line, text, scope }: ReturnType<typeof workspaceOverrides>["unreadable"][number]): Finding => ({
   engine: ENGINE,
   rule: "unpinned-dependency",
   file: pkg.file,
   line,
   severity: "error",
-  message: `check can't read this entry of ${pkg.file}'s overrides, so it can't tell what it installs: ${text}`,
-  fix: `Write each override on its own line under overrides:, as name: "1.2.3" (no flow style {…}, nested mapping, anchor or multi-line value), pinned like any dependency.`
+  message: scope === "entry"
+    ? `check can't read this entry of ${pkg.file}'s overrides, so it can't tell what it installs: ${text}`
+    : `check can't tell whether ${pkg.file} overrides any dependency: it reads only a top level of unindented keys, ` +
+      `one per line, that it can name, with overrides at most once, and this line isn't one: ${text}`,
+  fix: `Write overrides: unindented on its own line, in block style, once, and each override on its own line under it, as name: "1.2.3" (no flow style {…}, nested mapping, anchor, merge key or multi-line value), pinned like any dependency.`
 })
 
 /**
@@ -311,7 +314,7 @@ const overrideFindings = (root: PackageJson | undefined, options: PinOptions): R
   return [
     ...fromJson,
     ...asDependencies("overrides", overrides).flatMap((dep) => perOverride(yaml, dep, options.typescript)),
-    ...unreadable.map(({ line, text }) => unreadableOverride(yaml, line, text))
+    ...unreadable.map((entry) => unreadableOverride(yaml, entry))
   ]
 }
 

@@ -192,6 +192,14 @@ describe("pins.check: overrides (R18)", () => {
     )
   })
 
+  it("a pnpm-workspace.yaml whose top level the reader can't see, such as a flow document, is reported, not passed", () => {
+    const findings = check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("{ overrides: { effect: 3.22.6 } }") })
+    expect(findings.map((finding) => [finding.rule, finding.file, finding.line])).toEqual([
+      ["unpinned-dependency", "pnpm-workspace.yaml", 1]
+    ])
+    expect(findings[0]?.message).toContain("check can't tell whether pnpm-workspace.yaml overrides any dependency")
+  })
+
   it("an override of @standard/rules meets R4/R9: a branch is unpinned, a commit or a path names no release", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567"
     expect(standardOverride(`git+ssh://git@example.com/o/standard.git#rules-package/9-release`).map((f) => f.rule)).toEqual([

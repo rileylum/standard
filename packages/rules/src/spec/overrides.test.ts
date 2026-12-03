@@ -57,7 +57,7 @@ describe("spec.workspaceOverrides", () => {
   it("fails closed: flow style, nested mappings, anchors, block scalars and reserved starts are unreadable, with their lines", () => {
     expect(workspaceOverrides("overrides: { foo: ^1.0.0 }\n")).toEqual({
       overrides: [],
-      unreadable: [{ line: 1, text: "overrides: { foo: ^1.0.0 }" }]
+      unreadable: [{ line: 1, text: "overrides: { foo: ^1.0.0 }", scope: "entry" }]
     })
     const text = [
       "overrides:",
@@ -73,6 +73,30 @@ describe("spec.workspaceOverrides", () => {
     const read = workspaceOverrides(text)
     expect(read.overrides).toEqual([{ key: "ok", name: "ok", spec: "1.0.0", line: 9 }])
     expect(read.unreadable.map((entry) => entry.line)).toEqual([2, 3, 4, 5, 6, 7, 8])
+  })
+})
+
+/** The unreadable lines of a pnpm-workspace.yaml made of these lines, with their scope. */
+const unreadableAt = (...lines: ReadonlyArray<string>) =>
+  workspaceOverrides(lines.join("\n")).unreadable.map((entry) => [entry.line, entry.scope])
+
+describe("spec.workspaceOverrides: a top level it can't see every key of fails closed", () => {
+  it("a flow document, an indented one, or a second document, though pnpm reads them all", () => {
+    expect(unreadableAt("{ overrides: { effect: 3.22.6 } }")).toEqual([[1, "document"]])
+    expect(unreadableAt("# workspace", "  packages:", "    - a", "  overrides:", "    effect: 3.22.6")).toEqual([[2, "document"]])
+    expect(unreadableAt("packages:", "  - a", "---", "overrides:", "  effect: 3.22.6")).toEqual([[3, "document"]])
+  })
+
+  it("a key it can't name, such as an escape or a merge key, or overrides twice", () => {
+    expect(unreadableAt(String.raw`"\x6fverrides":`, "  effect: 3.22.6")).toEqual([[1, "document"]])
+    expect(unreadableAt("packages:", "  - a", "<<: { overrides: { effect: 3.22.6 } }")).toEqual([[3, "document"]])
+    expect(unreadableAt("overrides:", "  a: 1.0.0", "overrides:", "  effect: 3.22.6")).toEqual([[3, "document"]])
+  })
+
+  it("overrides holding a sequence is unreadable; unindented sequence items elsewhere, markers and a BOM are fine", () => {
+    expect(unreadableAt("overrides:", "- effect")).toEqual([[2, "entry"]])
+    const text = ["\uFEFF%YAML 1.2", "---", "packages:", "- packages/*", '"\u006fverrides":', "  foo: 1.0.0", "..."].join("\n")
+    expect(workspaceOverrides(text)).toEqual({ overrides: [{ key: "foo", name: "foo", spec: "1.0.0", line: 6 }], unreadable: [] })
   })
 })
 

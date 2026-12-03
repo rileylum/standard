@@ -16,10 +16,14 @@ export interface Override {
   readonly line?: number
 }
 
-/** An overrides entry the YAML reader can't read, so it can't tell what the entry installs. */
+/**
+ * A line the YAML reader can't read: an entry of the overrides block, so it can't tell what the entry installs; or a
+ * line of the document's top level, so it can't tell whether the file overrides anything at all.
+ */
 interface Unreadable {
   readonly line: number
   readonly text: string
+  readonly scope: "entry" | "document"
 }
 
 /**
@@ -66,8 +70,8 @@ const ENTRY = new RegExp(
   `^(?<key>${DOUBLE}|${SINGLE}|${PLAIN_KEY})\\s*:\\s+(?<value>${DOUBLE}|${SINGLE}|${PLAIN_VALUE})\\s*(?:\\s#.*)?$`,
   "u"
 )
-/** The top-level overrides key, and what follows it on its line. */
-const TOP = /^(?<quote>["']?)overrides\k<quote>\s*:(?<rest>.*)$/u
+/** A top-level key, then its colon and what follows it on the line. */
+const TOP_KEY = new RegExp(`^(?<key>${DOUBLE}|${SINGLE}|${PLAIN_KEY})\\s*:(?<rest>(?:\\s.*)?)$`, "u")
 
 /** A double-quoted scalar read as JSON, whose string escapes it shares for the specs and names overrides hold. */
 const doubleQuoted = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.String))
@@ -117,23 +121,96 @@ const readBlock = (lines: ReadonlyArray<string>, first: number): WorkspaceOverri
   }))
   return {
     overrides: read.flatMap(({ entry }) => (entry === undefined ? [] : [entry])),
-    unreadable: read.filter(({ entry }) => entry === undefined).map(({ number, text }) => ({ line: number, text }))
+    unreadable: read.filter(({ entry }) => entry === undefined).map(({ number, text }) => ({ line: number, text, scope: "entry" }))
   }
+}
+
+/** A line that holds nothing: blank, or only a comment. */
+const isBlank = (line: string): boolean => /^\s*(?:#.*)?$/u.test(line)
+
+/** A directive (%YAML), or a document start (---) or end (...), which YAML reads as markers, not content. */
+const isMarker = (line: string): boolean => /^(?:%|(?:---|\.\.\.)(?:\s|$))/u.test(line)
+
+/** A line of the document, with its 1-based number. */
+interface Numbered {
+  readonly line: string
+  readonly number: number
+}
+
+const unreadableLine = ({ line, number }: Numbered, scope: Unreadable["scope"]): WorkspaceOverrides => ({
+  overrides: [],
+  unreadable: [{ line: number, text: line.trim(), scope }]
+})
+
+/**
+ * The document's top-level keys: the unindented lines that aren't sequence items (packages:'s - a may be unindented
+ * too), each with the key named; a key the reader can't name (an escape, a merge key, an alias, a tag) is undefined.
+ */
+const topKeys = (content: ReadonlyArray<Numbered>) =>
+  content.flatMap((numbered) => {
+    if (/^\s/u.test(numbered.line) || /^-(?:\s|$)/u.test(numbered.line)) {
+      return []
+    }
+    const groups = TOP_KEY.exec(numbered.line)?.groups
+    // A merge key (<<) brings in another mapping's keys, which may include overrides.
+    const written = groups?.["key"]
+    return [{ ...numbered, key: written === undefined || written === "<<" ? undefined : scalar(written), rest: groups?.["rest"] ?? "" }]
+  })
+
+/**
+ * Whether the document is one block mapping at column 0 (after any markers and comments), the only top level the
+ * reader can see every key of. A flow document, an indented one, or a second document is unreadable at that line.
+ */
+const notBlockMapping = (lines: ReadonlyArray<Numbered>): Numbered | undefined => {
+  const first = lines.findIndex(({ line }) => !isBlank(line) && !isMarker(line))
+  const head = lines[first]
+  if (head === undefined) {
+    return undefined
+  }
+  if (/^[\s{[]/u.test(head.line)) {
+    return head
+  }
+  return lines.slice(first).find(({ line }) => /^---(?:\s|$)/u.test(line))
+}
+
+/**
+ * What the top-level overrides key holds: nothing ({} or an empty value), a block mapping read entry by entry, or
+ * anything else (a value on its line, a sequence), which is unreadable.
+ */
+const overridesAt = (lines: ReadonlyArray<Numbered>, top: Numbered & { readonly rest: string }): WorkspaceOverrides => {
+  const rest = top.rest.replace(/(?:^|\s)#.*$/u, "").trim()
+  if (rest === "{}") {
+    return NONE
+  }
+  if (rest !== "") {
+    return unreadableLine(top, "entry")
+  }
+  const next = lines.slice(top.number).find(({ line }) => !isBlank(line) && !/^\s/u.test(line))
+  return next !== undefined && /^-(?:\s|$)/u.test(next.line)
+    ? unreadableLine(next, "entry")
+    : readBlock(lines.map(({ line }) => line), top.number)
 }
 
 /**
  * The overrides in a pnpm-workspace.yaml: the block mapping under its top-level overrides key, one `name: spec` per
- * line. It reads only that form and fails closed: any other line in the block (flow style, a nested mapping, an
+ * line. It reads only that form and fails closed: a top level it can't see every key of (flow style, indented, a key
+ * it can't name, overrides twice, a second document) or any other line in the block (flow style, a nested mapping, an
  * anchor, a multi-line value) is unreadable, so the pin check reports it instead of passing it unread.
  */
 export const workspaceOverrides = (text: string): WorkspaceOverrides => {
-  const lines = text.split(/\r?\n/u)
-  const start = lines.findIndex((line) => TOP.test(line))
-  const rest = (TOP.exec(lines[start] ?? "")?.groups?.["rest"] ?? "").replace(/(?:^|\s)#.*$/u, "").trim()
-  if (start === -1 || rest === "{}") {
-    return NONE
+  const lines = text.replace(/^\uFEFF/u, "").split(/\r?\n/u).map((line, index) => ({ line, number: index + 1 }))
+  const odd = notBlockMapping(lines)
+  if (odd !== undefined) {
+    return unreadableLine(odd, "document")
   }
-  return rest === "" ? readBlock(lines, start + 1) : { overrides: [], unreadable: [{ line: start + 1, text: (lines[start] ?? "").trim() }] }
+  const keys = topKeys(lines.filter(({ line }) => !isBlank(line) && !isMarker(line)))
+  const unnamed = keys.find((key) => key.key === undefined)
+  const named = keys.filter((key) => key.key === "overrides")
+  if (unnamed !== undefined || named.length > 1) {
+    return unreadableLine(unnamed ?? named[1] ?? { line: "", number: 1 }, "document")
+  }
+  const top = named[0]
+  return top === undefined ? NONE : overridesAt(lines, top)
 }
 
 /** A root package.json's override fields, as pnpm reads them. */
