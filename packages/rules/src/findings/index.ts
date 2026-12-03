@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import type { Effect } from "effect"
+import type { Effect, Option } from "effect"
 
 const Severity = Schema.Literals(["error", "warning"])
 export type Severity = typeof Severity.Type
@@ -34,6 +34,25 @@ export interface EngineContext {
   readonly deleted?: ReadonlyArray<string>
   /** The ref changes are counted from, for engines that narrow by ref. */
   readonly baseRef?: string
+  /**
+   * With files: the project's tsconfig.json and the configs it extends, relative to the root. A change to one (a paths
+   * alias, say) can change the verdict on files nobody edited, so an engine that resolves imports runs on the whole
+   * project when one is among files.
+   */
+  readonly configs?: ReadonlyArray<string>
+}
+
+/** What the check of the project's tsconfig.json gives, before the engines run. */
+export interface TsconfigReport {
+  /** standard:tsconfig-drift findings. */
+  readonly findings: ReadonlyArray<Finding>
+  /**
+   * The files tsc takes as the project's own (--showConfig's files), relative to the root; none when tsc can't show
+   * the config, and then the tsc engine reports why.
+   */
+  readonly files: Option.Option<ReadonlyArray<string>>
+  /** tsconfig.json and every config it extends that lies under the root outside node_modules, relative to the root. */
+  readonly configs: ReadonlyArray<string>
 }
 
 export class EngineFailed extends Schema.TaggedError<EngineFailed>()("EngineFailed", {

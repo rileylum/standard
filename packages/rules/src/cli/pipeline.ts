@@ -18,7 +18,7 @@ import { load } from "../catalog/index.ts"
 import type { Catalog, CatalogInvalid, MissingCatalogEntry } from "../catalog/index.ts"
 import { check as checkEdges } from "../edges/index.ts"
 import { ruleId } from "../findings/index.ts"
-import type { Engine, EngineContext, EngineFailed, Finding, Unsupported } from "../findings/index.ts"
+import type { Engine, EngineContext, EngineFailed, Finding, TsconfigReport, Unsupported } from "../findings/index.ts"
 import {
   decode as decodeMap,
   MAP_FILE,
@@ -26,7 +26,8 @@ import {
   MapMissing,
   missingEntries,
   missingModules,
-  moduleCycles
+  moduleCycles,
+  untypedFiles
 } from "../map/index.ts"
 import type { StandardMap } from "../map/index.ts"
 import { check as checkPins, read as readPins } from "../pins/index.ts"
@@ -53,10 +54,11 @@ export interface Deps {
   /** The four engines for a map; fallow's needs the map to write its config. */
   readonly engines: (map: StandardMap) => Effect.Effect<ReadonlyArray<Engine>, never, Process | Files>
   /**
-   * The project's tsconfig.json against the package's base: standard:tsconfig-drift findings, or Unsupported (exit 2)
-   * for a config check can't type-check, such as a solution-style one. It runs before the engines.
+   * The project's tsconfig.json against the package's base: standard:tsconfig-drift findings, the files tsc takes as
+   * the project's own and the configs it extends; or Unsupported (exit 2) for a config check can't type-check, such as
+   * a solution-style one. It runs before the engines.
    */
-  readonly tsconfig: (root: string) => Effect.Effect<ReadonlyArray<Finding>, EngineFailed | Unsupported, Process | Files>
+  readonly tsconfig: (root: string) => Effect.Effect<TsconfigReport, EngineFailed | Unsupported, Process | Files>
   /** This package's docs folder, which the catalog reads. */
   readonly docsDir: string
   /** How doc and ADR paths are shown to the consumer. */
@@ -151,11 +153,18 @@ const collect = (options: Options, deps: Deps) =>
     const scope = options.affected ? Option.some(yield* affectedScope(options)) : Option.none()
     const ctx: EngineContext = Option.match(scope, {
       onNone: () => ({ root: options.root }),
-      onSome: ({ baseRef, deleted, files }) => ({ root: options.root, files, deleted, baseRef })
+      onSome: ({ baseRef, deleted, files }) => ({ root: options.root, files, deleted, baseRef, configs: tsconfig.configs })
     })
     const engines = yield* deps.engines(map)
+    const untyped = Option.match(tsconfig.files, { onNone: () => [], onSome: (typed) => untypedFiles(map, seen, typed) })
     const stages = yield* Effect.all([
-      Effect.succeed([...missingModules(map, seen), ...unsupportedFiles(seen), ...moduleCycles(map), ...tsconfig]),
+      Effect.succeed([
+        ...missingModules(map, seen),
+        ...unsupportedFiles(seen),
+        ...moduleCycles(map),
+        ...tsconfig.findings,
+        ...untyped
+      ]),
       Effect.forEach(engines, (engine) => engine.run(ctx), { concurrency: "unbounded" }).pipe(Effect.map((all) => all.flat())),
       checkEdges(map, source, options.root),
       Effect.succeed(checkPins(packageJsons, { typescript: deps.typescript })),

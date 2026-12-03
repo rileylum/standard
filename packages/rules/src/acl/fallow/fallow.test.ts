@@ -254,6 +254,17 @@ describe("acl/fallow engine", () => {
       expect(calls.map((call) => call.args.includes("--changed-since"))).toEqual([false, false])
     }).pipe(Effect.provide(fakes(() => recordings.clean))))
 
+  it.effect("tsconfig.json or a config it extends among ctx.files → the whole project; another JSON file doesn't", () =>
+    Effect.gen(function*() {
+      const engine = yield* make(cleanMap)
+      const configs = ["tsconfig.json", "config/ts.json"]
+      yield* engine.run({ root: ROOT, files: ["tsconfig.json"], baseRef: "abc123", configs })
+      yield* engine.run({ root: ROOT, files: ["config/ts.json"], baseRef: "abc123", configs })
+      yield* engine.run({ root: ROOT, files: ["config/other.json"], baseRef: "abc123", configs })
+      const calls = yield* Ref.get(yield* ProcessCalls)
+      expect(calls.map((call) => call.args.includes("--changed-since"))).toEqual([false, false, true])
+    }).pipe(Effect.provide(fakes(() => recordings.clean))))
+
   it.effect("a deleted file → the whole project, even when no other file changed", () =>
     Effect.gen(function*() {
       const engine = yield* make(cleanMap)

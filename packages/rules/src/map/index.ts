@@ -187,6 +187,43 @@ export const missingModules = (map: StandardMap, files: ReadonlyArray<string>): 
     }]
   })
 
+/** The files TypeScript can check: .ts, .mts, .cts and declaration files, and JavaScript. TSX/JSX is unsupported-file. */
+const TYPEABLE = /\.(?:[cm]?ts|[cm]?js)$/u
+
+/** The module a file belongs to: a file module's own path, or the folder module it lies under. */
+const moduleOf = (map: StandardMap, file: string): string | undefined =>
+  sortedNames(map).find((name) => {
+    const module = map.modules[name]
+    return module !== undefined && (isFileModule(module) ? file === module.path : inside(file, module.path))
+  })
+
+/**
+ * standard:untyped-file (R17) for each TS/JS file in a module that git sees but tsc's own file list (typed, from
+ * --showConfig) leaves out: tsc and the Effect diagnostics don't check it, so its type and Effect errors go unseen.
+ */
+export const untypedFiles = (
+  map: StandardMap,
+  seen: ReadonlyArray<string>,
+  typed: ReadonlyArray<string>
+): ReadonlyArray<Finding> => {
+  const checked = new Set(typed)
+  return seen
+    .filter((file) => TYPEABLE.test(file) && !file.split("/").includes("node_modules") && !checked.has(file))
+    .flatMap((file) => {
+      const name = moduleOf(map, file)
+      return name === undefined ? [] : [{ file, name }]
+    })
+    .sort((a, b) => a.file.localeCompare(b.file))
+    .map(({ file, name }): Finding => ({
+      engine: "standard",
+      rule: "untyped-file",
+      file,
+      severity: "error",
+      message: `${file} is in module ${name}, but tsconfig.json leaves it out, so TypeScript and the Effect ` +
+        `diagnostics don't check it.${/\.[cm]?js$/u.test(file) ? " TypeScript takes JavaScript files only with allowJs." : ""}`
+    }))
+}
+
 /** Every module the given one may use, directly or through others. */
 const reachable = (map: StandardMap, from: string): ReadonlySet<string> => {
   const seen = new Set<string>()

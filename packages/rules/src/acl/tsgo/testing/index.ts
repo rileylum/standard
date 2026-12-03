@@ -6,3 +6,10 @@ export const { recordings, recordingFile } = recordedRuns(import.meta.url, [
   "violations/ts-type-error",
   "violations/effect-floatingEffect"
 ])
+
+/** Real runs of `tsc --showConfig` (showConfigArgs) on fixture copies, for the tsconfig check's decoder. */
+export const { recordings: showConfigRecordings, recordingFile: showConfigRecordingFile } = recordedRuns(
+  import.meta.url,
+  ["clean", "violations/tsconfig-drift", "violations/untyped-file"],
+  "recordings/show-config"
+)

@@ -13,11 +13,13 @@ those diagnostics come only from `@effect/tsgo`; `@effect/language-service` refu
 - Every project extends `@standard/rules/tsconfig/base.json`: strict, `exactOptionalPropertyTypes`,
   `noUncheckedIndexedAccess`, Node ESM module resolution, and the `@effect/language-service` plugin entry with
   @effect/tsgo's default severities. `standard:tsconfig-drift` fails a project whose config doesn't extend it, turns
-  one of its strict flags off, changes its Effect plugin entry, or sets `generateTrace`.
+  one of its strict flags off, changes its Effect plugin entry, or sets `noCheck` or `generateTrace`.
+- `tsconfig.json` takes every TypeScript and JavaScript file in a module: tsc and effect-tsgo check only the files the
+  config takes as its own, so a module file it leaves out is `standard:untyped-file`.
 - A project has one `tsconfig.json` that includes its sources. Solution-style configs (`references` and no files of
   their own) aren't supported yet: `check` stops on one, since it would type-check nothing.
 - `check` runs `tsc` with `--generateTrace null` and its build info in a temporary folder of its own, so a project's
-  config can't make it write files elsewhere.
+  config can't make it write files elsewhere, and with `--noCheck false`, so a config can't skip the type check.
 - `check` runs `tsc --noEmit` and `effect-tsgo diagnostics` on the whole project, also under `--affected`.
 - Every compiler error is one rule, `ts:type-error`. Every Effect diagnostic reported at error or warning severity is
   `effect:<name>`; suggestions are editor hints and are not reported.

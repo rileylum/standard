@@ -243,6 +243,20 @@ describe("the project's tsconfig.json can't switch the gates off", () => {
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
+describe("noCheck can't switch the type check off", () => {
+  it.effect("noCheck: true on a type error → the type error is still reported, with tsconfig-drift", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("violations/ts-type-error")
+      const config = yield* read(`${root}/tsconfig.json`)
+      yield* write(root, "tsconfig.json", config.replace(`"noEmit": true,`, `"noEmit": true, "noCheck": true,`))
+      yield* commitAll(root, "skip the type check")
+
+      const run = yield* check(root, ["--format", "json"])
+      expect(rulesOf(run)).toEqual(["standard:tsconfig-drift", "ts:type-error"])
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
 describe("tsc writes nothing outside check's own folders", () => {
   it.effect("a tsconfig pointing tsBuildInfoFile and generateTrace outside the project → drift, and the files are untouched", () =>
     Effect.gen(function*() {

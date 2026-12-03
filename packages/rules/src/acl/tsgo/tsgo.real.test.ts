@@ -2,8 +2,8 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Schema } from "effect"
 import { Process } from "../../platform/index.ts"
 import { copyFixture, realLayer, RECORDED_ROOT, recording, saveRecording } from "../../../test/support/index.ts"
-import { command, decode, make } from "./index.ts"
-import { recordingFile, recordings } from "./testing/index.ts"
+import { command, decode, decodeShown, make, showConfigArgs } from "./index.ts"
+import { recordingFile, recordings, showConfigRecordingFile, showConfigRecordings } from "./testing/index.ts"
 
 const Recording = Schema.fromJsonString(Schema.Struct({
   fixture: Schema.String,
@@ -27,6 +27,22 @@ describe("real tool on fixture copies", () => {
         const recorded = yield* Schema.decodeUnknownEffect(Recording)(yield* fs.readFileString(recordingFile(fixture)))
         const engine = yield* make
         expect(yield* engine.run({ root })).toEqual(yield* decode(recorded, RECORDED_ROOT))
+      }).pipe(Effect.provide(realLayer)))
+  }
+
+  for (const fixture of Object.keys(showConfigRecordings)) {
+    it.effect(`tsc --showConfig on ${fixture} gives the recorded config`, () =>
+      Effect.gen(function*() {
+        const root = yield* copyFixture(fixture)
+        const process = yield* Process
+        const result = yield* process.runBin({ pkg: "typescript", bin: "tsc" }, showConfigArgs, root)
+        if (recording) {
+          yield* saveRecording(showConfigRecordingFile(fixture), fixture, result, root)
+        }
+        const fs = yield* FileSystem.FileSystem
+        const recorded = yield* Schema.decodeUnknownEffect(Recording)(yield* fs.readFileString(showConfigRecordingFile(fixture)))
+        expect(result.code).toBe(recorded.code)
+        expect(yield* decodeShown(result.stdout)).toEqual(yield* decodeShown(recorded.stdout))
       }).pipe(Effect.provide(realLayer)))
   }
 })

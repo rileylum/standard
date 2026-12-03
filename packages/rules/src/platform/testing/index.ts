@@ -108,20 +108,27 @@ const Recording = Schema.Struct({ fixture: Schema.String, code: Schema.Int, stdo
 type Recording = typeof Recording.Type
 
 /**
- * Where an acl module's testing/ keeps the recording of a fixture run: testing/recordings/<fixture>.json, with the
+ * Where an acl module's testing/ keeps the recording of a fixture run: testing/<folder>/<fixture>.json, with the
  * fixture's "/" spelled "__" (violations/x → violations__x.json). moduleUrl is the testing module's import.meta.url.
  */
-const recordingPath = (moduleUrl: string, fixture: string): string =>
-  fileURLToPath(new URL(`./recordings/${fixture.replace("/", "__")}.json`, moduleUrl))
+const recordingPath = (moduleUrl: string, folder: string, fixture: string): string =>
+  fileURLToPath(new URL(`./${folder}/${fixture.replace("/", "__")}.json`, moduleUrl))
 
 /**
  * An acl module's recordings of real tool runs on the given fixtures, read and checked when the module loads, and
- * the file each lives in, for test:real to rewrite under RECORD=1.
+ * the file each lives in, for test:real to rewrite under RECORD=1. folder, under testing/, defaults to recordings; a
+ * module that records a second command keeps it in a folder of its own.
  */
-export const recordedRuns = <const F extends string>(moduleUrl: string, fixtures: readonly [F, ...ReadonlyArray<F>]) => {
+export const recordedRuns = <const F extends string>(
+  moduleUrl: string,
+  fixtures: readonly [F, ...ReadonlyArray<F>],
+  folder = "recordings"
+) => {
   const decode = Schema.decodeUnknownSync(Schema.Record(Schema.Literals(fixtures), Recording))
   const recordings: Readonly<Record<F, Recording>> = decode(
-    Object.fromEntries(fixtures.map((fixture) => [fixture, JSON.parse(readFileSync(recordingPath(moduleUrl, fixture), "utf8"))]))
+    Object.fromEntries(
+      fixtures.map((fixture) => [fixture, JSON.parse(readFileSync(recordingPath(moduleUrl, folder, fixture), "utf8"))])
+    )
   )
-  return { recordings, recordingFile: (fixture: string): string => recordingPath(moduleUrl, fixture) }
+  return { recordings, recordingFile: (fixture: string): string => recordingPath(moduleUrl, folder, fixture) }
 }

@@ -11,6 +11,7 @@ import {
   renderConfig,
   toEdgesConfig,
   toFallowConfig,
+  untypedFiles,
   zoneOwner
 } from "./index.ts"
 import type { StandardMap } from "./index.ts"
@@ -174,6 +175,48 @@ describe("moduleCycles", () => {
     }
     expect(moduleCycles(map)).toEqual([])
   })
+})
+
+describe("untypedFiles (R17)", () => {
+  it.effect("untyped-file: the excluded billing module's file is untyped; clean's list leaves none out", () =>
+    Effect.gen(function*() {
+      const map = yield* decode(cleanJson)
+      const seen = ["package.json", "src/billing/index.ts", "src/platform/index.ts", "standard.json", "tsconfig.json"]
+      expect(untypedFiles(map, seen, ["src/platform/index.ts"])).toEqual([{
+        engine: "standard",
+        rule: "untyped-file",
+        file: "src/billing/index.ts",
+        severity: "error",
+        message: "src/billing/index.ts is in module billing, but tsconfig.json leaves it out, so TypeScript and the Effect diagnostics don't check it."
+      }])
+      expect(untypedFiles(map, seen, ["src/billing/index.ts", "src/platform/index.ts"])).toEqual([])
+    }))
+
+  it.effect("TS and JS files in modules count, file modules too; TSX, node_modules and files outside modules don't", () =>
+    Effect.gen(function*() {
+      const map = yield* decode(cleanJson)
+      const withMain: StandardMap = { modules: { ...map.modules, main: { path: "src/main.ts", mayUse: ["billing"] } } }
+      const seen = [
+        "src/main.ts",
+        "src/billing/a.mts",
+        "src/billing/b.cjs",
+        "src/billing/types.d.ts",
+        "src/billing/view.tsx",
+        "src/billing/node_modules/x/index.js",
+        "src/billing/README.md",
+        "scripts/build.ts"
+      ]
+      const found = untypedFiles(withMain, seen, [])
+      expect(found.map((finding) => finding.file)).toEqual([
+        "src/billing/a.mts",
+        "src/billing/b.cjs",
+        "src/billing/types.d.ts",
+        "src/main.ts"
+      ])
+      expect(found[1]?.message).toBe(
+        "src/billing/b.cjs is in module billing, but tsconfig.json leaves it out, so TypeScript and the Effect diagnostics don't check it. TypeScript takes JavaScript files only with allowJs."
+      )
+    }))
 })
 
 describe("missingModules", () => {

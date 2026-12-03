@@ -392,11 +392,14 @@ const join = (root: string, path: string) => `${root.replace(/\/+$/, "")}/${path
 /**
  * Whether a narrowed run must still look at the whole project, because the change can alter the verdict on files it
  * didn't touch: standard.json (R1: a map edit can change the verdict on every import), any package.json (it decides
- * entry points and dependencies), or a deleted file (it may have been the last user of an export or a file).
+ * entry points and dependencies), tsconfig.json or a config it extends (a paths alias decides where an import goes),
+ * or a deleted file (it may have been the last user of an export or a file).
  */
 const needsWholeProject = (ctx: EngineContext): boolean =>
   (ctx.deleted ?? []).length > 0 ||
-  (ctx.files ?? []).some((file) => file === MAP_FILE || file === "package.json" || file.endsWith("/package.json"))
+  (ctx.files ?? []).some((file) =>
+    file === MAP_FILE || file === "package.json" || file.endsWith("/package.json") || (ctx.configs ?? []).includes(file)
+  )
 
 /**
  * The fallow engine for a map: writes .standard/fallow.json from it, then runs bare fallow, narrowed to changes since

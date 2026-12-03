@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Cause, Effect, Exit, Layer, Option, Schema } from "effect"
 import { filesLayer, processLayer } from "../../platform/testing/index.ts"
 import { baseTsconfigFile } from "../engine/index.ts"
-import { checkTsconfig, drift, isSolution, SOLUTION_REFUSED, toJson } from "./index.ts"
+import { checkTsconfig, decodeShown, drift, isSolution, rootFiles, Shown, SOLUTION_REFUSED, toJson } from "./index.ts"
 import type { Base, Chain } from "./index.ts"
+import { showConfigRecordings } from "./testing/index.ts"
 
 const ROOT = "/project"
 const PLUGIN = { name: "@effect/language-service", diagnosticSeverity: {} }
@@ -51,6 +52,13 @@ describe("acl/tsgo drift", () => {
       `tsconfig.json's @effect/language-service plugin entry is [{"diagnosticSeverity":{"floatingEffect":"off"},"name":"@effect/language-service"}], not [{"diagnosticSeverity":{},"name":"@effect/language-service"}] as in @standard/rules/tsconfig/base.json, so the Effect diagnostics don't run as the standard sets them.`,
       "tsconfig.json sets generateTrace, which makes tsc write trace files wherever it points. check runs tsc without it."
     ])
+  })
+
+  it("noCheck: true is drift: it turns off type checking and the Effect diagnostics", () => {
+    expect(messages(drift(shown({ strict: true, noUncheckedIndexedAccess: true, noCheck: true }), kept, base))).toEqual([
+      "tsconfig.json sets noCheck, which turns off type checking and the Effect diagnostics. check runs tsc with --noCheck false."
+    ])
+    expect(drift(shown({ strict: true, noUncheckedIndexedAccess: true, noCheck: false }), kept, base)).toEqual([])
   })
 
   it("strict: false and a plugins list without the Effect entry are drift too", () => {
@@ -105,7 +113,11 @@ const showConfig = JSON.stringify(shown({
 describe("acl/tsgo checkTsconfig", () => {
   it.effect("follows extends through a relative config to the package's base under node_modules", () =>
     Effect.gen(function*() {
-      expect(yield* checkTsconfig(ROOT)).toEqual([])
+      expect(yield* checkTsconfig(ROOT)).toEqual({
+        findings: [],
+        files: Option.some(["src/a.ts"]),
+        configs: ["tsconfig.json", "tsconfig.shared.json"]
+      })
     }).pipe(Effect.provide(platform(showConfig, {
       [`${ROOT}/tsconfig.json`]: `{ "extends": "./tsconfig.shared.json", "include": ["src"] }`,
       [`${ROOT}/tsconfig.shared.json`]: `{\n  // the team's settings\n  "extends": "@standard/rules/tsconfig/base.json",\n}`,
@@ -114,7 +126,7 @@ describe("acl/tsgo checkTsconfig", () => {
 
   it.effect("a config that sets its own plugins replaces the base's entry", () =>
     Effect.gen(function*() {
-      const findings = yield* checkTsconfig(ROOT)
+      const { findings } = yield* checkTsconfig(ROOT)
       expect(messages(findings)).toEqual([expect.stringContaining("plugin entry is missing")])
     }).pipe(Effect.provide(platform(showConfig, {
       [`${ROOT}/tsconfig.json`]:
@@ -124,7 +136,7 @@ describe("acl/tsgo checkTsconfig", () => {
 
   it.effect("a config that copies the base instead of extending it → doesn't extend", () =>
     Effect.gen(function*() {
-      expect(messages(yield* checkTsconfig(ROOT))).toEqual([expect.stringContaining("doesn't extend")])
+      expect(messages((yield* checkTsconfig(ROOT)).findings)).toEqual([expect.stringContaining("doesn't extend")])
     }).pipe(Effect.provide(platform(showConfig, { [`${ROOT}/tsconfig.json`]: BASE_TEXT }))))
 
   it.effect("a solution-style config → Unsupported, with R11's message", () =>
@@ -134,8 +146,76 @@ describe("acl/tsgo checkTsconfig", () => {
       expect(error.message).toBe(SOLUTION_REFUSED)
     }).pipe(Effect.provide(platform(JSON.stringify({ compilerOptions: {}, references: [{ path: "./app" }] }), {}))))
 
-  it.effect("when tsc can't show the config → nothing here (the tsc engine reports the error)", () =>
+  it.effect("when tsc can't show the config → no findings and no file list here (the tsc engine reports the error)", () =>
     Effect.gen(function*() {
-      expect(yield* checkTsconfig(ROOT)).toEqual([])
-    }).pipe(Effect.provide(platform("error TS5058: The specified path does not exist", {}, 1))))
+      expect(yield* checkTsconfig(ROOT)).toEqual({ findings: [], files: Option.none(), configs: ["tsconfig.json"] })
+    }).pipe(Effect.provide(platform("error TS5024: Compiler option 'strict' requires a value of type boolean.", {
+      [`${ROOT}/tsconfig.json`]: `{ "compilerOptions": { "strict": "yes" } }`
+    }, 1))))
+
+  it.effect("configs lists the project's own chain, not the package's base under node_modules", () =>
+    Effect.gen(function*() {
+      const { configs } = yield* checkTsconfig(ROOT)
+      expect(configs).toEqual(["tsconfig.json", "config/ts.json"])
+    }).pipe(Effect.provide(platform(showConfig, {
+      [`${ROOT}/tsconfig.json`]: `{ "extends": "./config/ts.json" }`,
+      [`${ROOT}/config/ts.json`]: `{ "extends": "@standard/rules/tsconfig/base.json" }`,
+      [`${ROOT}/config/node_modules/@standard/rules/tsconfig/base.json`]: BASE_TEXT
+    }))))
+})
+
+describe("acl/tsgo --showConfig recordings", () => {
+  it.effect("clean: every file under src, and no drift", () =>
+    Effect.gen(function*() {
+      const shownConfig = yield* decodeShown(showConfigRecordings.clean.stdout)
+      expect(rootFiles(shownConfig)).toEqual(["src/billing/index.ts", "src/platform/index.ts"])
+      const findings = drift(shownConfig, { extendsBase: true, effectPlugin: [PLUGIN] }, {
+        compilerOptions: JSON.parse(toJson(BASE_TEXT)).compilerOptions,
+        effectPlugin: [PLUGIN]
+      })
+      expect(findings).toEqual([])
+    }))
+
+  it.effect("tsconfig-drift: noUncheckedIndexedAccess turned off", () =>
+    Effect.gen(function*() {
+      const shownConfig = yield* decodeShown(showConfigRecordings["violations/tsconfig-drift"].stdout)
+      const findings = drift(shownConfig, { extendsBase: true, effectPlugin: [PLUGIN] }, {
+        compilerOptions: JSON.parse(toJson(BASE_TEXT)).compilerOptions,
+        effectPlugin: [PLUGIN]
+      })
+      expect(messages(findings)).toEqual([
+        "tsconfig.json turns off noUncheckedIndexedAccess, which @standard/rules/tsconfig/base.json turns on."
+      ])
+    }))
+
+  it.effect("untyped-file: the excluded module's files are not among tsc's own", () =>
+    Effect.gen(function*() {
+      expect(rootFiles(yield* decodeShown(showConfigRecordings["violations/untyped-file"].stdout))).toEqual([
+        "src/platform/index.ts"
+      ])
+    }))
+})
+
+const ShownJson = Schema.fromJsonString(Shown)
+
+describe("acl/tsgo --showConfig properties", () => {
+  it.prop("the --showConfig Schema round-trips through JSON", { config: Shown }, ({ config }) => {
+    // Compared as JSON: the arbitrary can generate -0, which JSON writes as 0.
+    const json = Schema.encodeSync(ShownJson)(config)
+    expect(Schema.encodeSync(ShownJson)(Schema.decodeUnknownSync(ShownJson)(json))).toBe(json)
+  })
+
+  it.prop("any output decodes or fails with EngineFailed, never throws or dies", { stdout: Schema.String }, ({ stdout }) => {
+    const exit = Effect.runSyncExit(decodeShown(stdout))
+    if (Exit.isFailure(exit)) {
+      expect(exit.cause.reasons.filter(Cause.isFailReason).map((reason) => reason.error._tag)).toEqual(["EngineFailed"])
+    }
+  })
+
+  it.effect("a list where files should be is EngineFailed, naming --showConfig", () =>
+    Effect.gen(function*() {
+      const error = yield* Effect.flip(decodeShown(`{ "files": "./src/a.ts" }`))
+      expect(error._tag).toBe("EngineFailed")
+      expect(error.message).toContain("unreadable tsc --showConfig output")
+    }))
 })

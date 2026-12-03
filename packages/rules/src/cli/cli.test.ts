@@ -5,7 +5,7 @@ import { BASELINE_FILE, BaselineInvalid, encode } from "../baseline/index.ts"
 import type { Baseline } from "../baseline/index.ts"
 import { MissingCatalogEntry } from "../catalog/index.ts"
 import { EngineFailed } from "../findings/index.ts"
-import type { Engine, EngineContext, Finding } from "../findings/index.ts"
+import type { Engine, EngineContext, Finding, TsconfigReport } from "../findings/index.ts"
 import { MapInvalid, MapMissing } from "../map/index.ts"
 import { NotAGitRepo } from "../affected/index.ts"
 import { PackageJsonMissing } from "../pins/index.ts"
@@ -60,9 +60,16 @@ const options = (overrides: Partial<Options> = {}): Options => ({
   ...overrides
 })
 
-const deps = (engine: Engine): RunDeps => ({
+/** The tsconfig check's report for a project whose tsconfig.json takes every file and extends nothing local. */
+const tsconfigReport: TsconfigReport = {
+  findings: [],
+  files: Option.some(["src/app/index.ts"]),
+  configs: ["tsconfig.json", "tsconfig.base.json"]
+}
+
+const deps = (engine: Engine, tsconfig: TsconfigReport = tsconfigReport): RunDeps => ({
   engines: () => Effect.succeed([engine]),
-  tsconfig: () => Effect.succeed([]),
+  tsconfig: () => Effect.succeed(tsconfig),
   docsDir: DOCS,
   displayDir: "node_modules/@standard/rules/docs",
   version: "0.1.0",
@@ -130,14 +137,34 @@ describe("pipeline: stages", () => {
         expect(Option.isNone(outcome.saved)).toBe(true)
       })).pipe(Effect.provide(platform())))
 
-  it.effect("--affected narrows the engines to the changed files and the merge-base, and names deleted files", () =>
+  it.effect("--affected narrows the engines to the changed files and the merge-base, and names deleted files and the tsconfig chain", () =>
     withEngine([], (d, calls) =>
       Effect.gen(function*() {
         yield* pipeline(options({ affected: true }), d)
         expect(yield* Ref.get(calls)).toEqual([
-          { root: ROOT, files: ["src/app/index.ts"], deleted: [], baseRef: "base-sha" }
+          {
+            root: ROOT,
+            files: ["src/app/index.ts"],
+            deleted: [],
+            baseRef: "base-sha",
+            configs: ["tsconfig.json", "tsconfig.base.json"]
+          }
         ])
       })).pipe(Effect.provide(platform())))
+
+  it.effect("a module file tsc's own file list leaves out → standard:untyped-file (R17)", () =>
+    Effect.gen(function*() {
+      const calls = yield* Ref.make<ReadonlyArray<EngineContext>>([])
+      const outcome = yield* pipeline(options(), deps(fakeEngine(calls, []), { ...tsconfigReport, files: Option.some([]) }))
+      expect(outcome.findings.map((f) => `${f.file} ${f.engine}:${f.rule}`)).toEqual(["src/app/index.ts standard:untyped-file"])
+    }).pipe(Effect.provide(platform({ files: { [`${DOCS}/rules/standard/untyped-file.md`]: doc("standard:untyped-file") } }))))
+
+  it.effect("when tsc can't show the config, no file is untyped: the tsc engine reports why", () =>
+    Effect.gen(function*() {
+      const calls = yield* Ref.make<ReadonlyArray<EngineContext>>([])
+      const outcome = yield* pipeline(options(), deps(fakeEngine(calls, []), { ...tsconfigReport, files: Option.none() }))
+      expect(outcome.findings).toEqual([])
+    }).pipe(Effect.provide(platform())))
 
   it.effect("a module with no folder → standard:missing-module", () =>
     withEngine([], (d) =>

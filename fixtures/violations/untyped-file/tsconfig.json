@@ -1,0 +1,9 @@
+{
+  "extends": "@standard/rules/tsconfig/base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": ["src"],
+  "exclude": ["src/billing"]
+}

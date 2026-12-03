@@ -20,7 +20,7 @@ aren't in the set.
 | Engine | Under --affected |
 | --- | --- |
 | oxlint | only the changed files |
-| fallow | `--changed-since <merge-base commit>`, unless `standard.json` or any `package.json` changed, or a file was deleted: then the whole project. A map edit can change the verdict on every import, a `package.json` decides entry points and dependencies, and a deleted file may have been the last user of an export or a file |
+| fallow | `--changed-since <merge-base commit>`, unless `standard.json`, any `package.json`, `tsconfig.json` or a config it extends changed, or a file was deleted: then the whole project. A map edit can change the verdict on every import, a `package.json` decides entry points and dependencies, a `paths` alias in the TypeScript config decides where an import goes, and a deleted file may have been the last user of an export or a file |
 | tsgo, effect-tsgo | the whole project, always: a changed export can break a file nobody edited |
 | unused-dependency, pins, inline suppressions | the whole project, always |
 

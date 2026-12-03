@@ -81,7 +81,8 @@ const VIOLATIONS = {
   "suppression-ts-expect-error": "standard:inline-suppression",
   "tsconfig-drift": "standard:tsconfig-drift",
   "ts-type-error": "ts:type-error",
-  "unsupported-file": "standard:unsupported-file"
+  "unsupported-file": "standard:unsupported-file",
+  "untyped-file": "standard:untyped-file"
 }
 
 /** The fixtures whose rule is a warning: check reports it and exits 0. */
@@ -335,6 +336,10 @@ describe("--affected", () => {
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
+/** The files of a run's standard:forbidden-dependency findings. */
+const forbiddenFiles = (run: Run): ReadonlyArray<string> =>
+  findingsOf(run).filter((finding) => finding.rule === "forbidden-dependency").map((finding) => finding.file)
+
 describe("--affected: changes that reach files they didn't touch", () => {
   it.effect("a changed export that breaks an unedited file → still reported", () =>
     Effect.gen(function*() {
@@ -383,4 +388,29 @@ describe("--affected: changes that reach files they didn't touch", () => {
       expect(affected.code).toBe(1)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("a tsconfig.json paths edit that sends an import to a forbidden module → reported, as in a full run", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const map = yield* read(`${root}/standard.json`)
+      yield* write(root, "standard.json", map.replace(
+        `"platform": { "path": "src/platform", "mayUse": [] }`,
+        `"platform": { "path": "src/platform", "mayUse": [] },\n    "ledger": { "path": "src/ledger", "mayUse": ["platform"] }`
+      ))
+      yield* write(root, "src/ledger/index.ts", `export { logLine, readEnv } from "../platform/index.ts"\n`)
+      const config = yield* read(`${root}/tsconfig.json`)
+      yield* write(root, "tsconfig.json", config.replace(`"noEmit": true,`, `"noEmit": true, "paths": { "@app/io": ["./src/platform/index.ts"] },`))
+      const entry = yield* read(`${root}/src/billing/index.ts`)
+      yield* write(root, "src/billing/index.ts", entry.replace(`"../platform/index.ts"`, `"@app/io"`))
+      yield* commitAll(root, "billing reaches platform through a paths alias")
+
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      const aliased = yield* read(`${root}/tsconfig.json`)
+      yield* write(root, "tsconfig.json", aliased.replace(`"./src/platform/index.ts"`, `"./src/ledger/index.ts"`))
+      yield* commitAll(root, "point the alias at ledger")
+
+      expect(forbiddenFiles(yield* check(root, ["--format", "json"]))).toEqual(["src/billing/index.ts"])
+      const affected = yield* check(root, ["--affected", "--format", "json"])
+      expect(forbiddenFiles(affected)).toEqual(["src/billing/index.ts"])
+      expect(affected.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })

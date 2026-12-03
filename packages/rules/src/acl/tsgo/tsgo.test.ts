@@ -119,6 +119,8 @@ describe("acl/tsgo engine", () => {
           "-p",
           "tsconfig.json",
           "--noEmit",
+          "--noCheck",
+          "false",
           "--pretty",
           "false",
           "--generateTrace",

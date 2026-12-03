@@ -6,7 +6,7 @@ import { Files, Process } from "../../platform/index.ts"
 import type { ProcessResult } from "../../platform/index.ts"
 import type { Engine } from "../../findings/index.ts"
 
-export { checkTsconfig, drift, isSolution, SOLUTION_REFUSED, toJson } from "./tsconfig.ts"
+export { checkTsconfig, decodeShown, drift, isSolution, rootFiles, Shown, showConfigArgs, SOLUTION_REFUSED, toJson } from "./tsconfig.ts"
 export type { Base, Chain } from "./tsconfig.ts"
 
 const ENGINE = "ts"
@@ -15,10 +15,23 @@ const ENGINE = "ts"
  * TypeScript 7's compiler, from this package's own install; it has no JSON output, so its lines are parsed. tsc writes
  * files even with --noEmit, wherever the project's config points: a trace folder (generateTrace), turned off here, and
  * the build info of an incremental or composite project, which buildInfo sends to a folder of check's own.
+ * --noCheck false keeps type checking on when the project's config sets noCheck (standard:tsconfig-drift reports it).
  */
 export const command = (buildInfo: string): ToolCommand => ({
   bin: { pkg: "typescript", bin: "tsc" },
-  args: ["-p", "tsconfig.json", "--noEmit", "--pretty", "false", "--generateTrace", "null", "--tsBuildInfoFile", buildInfo]
+  args: [
+    "-p",
+    "tsconfig.json",
+    "--noEmit",
+    "--noCheck",
+    "false",
+    "--pretty",
+    "false",
+    "--generateTrace",
+    "null",
+    "--tsBuildInfoFile",
+    buildInfo
+  ]
 })
 
 const located = /^(.+?)\((\d+),(\d+)\): (error|warning) (TS\d+): (.*)$/

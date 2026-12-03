@@ -19,13 +19,15 @@ resolves it (`tsc --showConfig`) and the chain of files it extends, and reports 
   `strictNullChecks` or `noImplicitAny`;
 - the `@effect/language-service` plugin entry differs from the base's, for example a `diagnosticSeverity` that turns
   an Effect diagnostic off, or a `plugins` list that leaves the entry out;
+- `noCheck` is set. It turns off type checking and the Effect diagnostics; `check` runs `tsc` with `--noCheck false`.
 - `generateTrace` is set. `tsc` would write trace files wherever it points; `check` runs `tsc` without it.
 
 **Example:** `tsconfig.json's @effect/language-service plugin entry is [{"diagnosticSeverity":{"floatingEffect":"off"},"name":"@effect/language-service"}], not [{"diagnosticSeverity":{},"name":"@effect/language-service"}] as in @standard/rules/tsconfig/base.json, so the Effect diagnostics don't run as the standard sets them.`
 
 **Fix:** extend `@standard/rules/tsconfig/base.json` and remove the override. Other compiler options (`types`,
-`include`, `paths`, a stricter flag the base leaves off) are yours to set. If the project really needs an exception,
-record it in an ADR and change the standard, so every project gets the same rule.
+`paths`, a stricter flag the base leaves off) are yours to set. `include`, `exclude` and `files` are too, as long as
+they take every file in a module: one they leave out is `standard:untyped-file`. If the project really needs an
+exception, record it in an ADR and change the standard, so every project gets the same rule.
 
 **Baselinable:** No: `standard:*` rules are never baselined.
 

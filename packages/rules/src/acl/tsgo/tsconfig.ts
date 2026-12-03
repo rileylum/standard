@@ -1,10 +1,10 @@
 import { dirname, resolve } from "node:path"
 import { Effect, Option, Schema } from "effect"
 import { Unsupported } from "../../findings/index.ts"
-import type { EngineFailed, Finding } from "../../findings/index.ts"
+import type { EngineFailed, Finding, TsconfigReport } from "../../findings/index.ts"
 import { Files, Process } from "../../platform/index.ts"
 import type { PackageBin } from "../../platform/index.ts"
-import { baseTsconfigFile, failure } from "../engine/index.ts"
+import { baseTsconfigFile, failure, relativeTo } from "../engine/index.ts"
 
 /**
  * standard:tsconfig-drift (R10) and the refusal of solution-style configs (R11). tsc --showConfig gives the project's
@@ -18,7 +18,7 @@ const EFFECT_PLUGIN = "@effect/language-service"
 const TSC: PackageBin = { pkg: "typescript", bin: "tsc" }
 
 /** The arguments that print the project's config as tsc resolves it. */
-const showConfigArgs: ReadonlyArray<string> = ["-p", CONFIG, "--showConfig"]
+export const showConfigArgs: ReadonlyArray<string> = ["-p", CONFIG, "--showConfig"]
 
 /** R11's message: one tsconfig.json must hold the project's sources. */
 export const SOLUTION_REFUSED = "check needs one tsconfig.json that includes the project's sources; solution-style " +
@@ -50,11 +50,15 @@ const STRICT_FAMILY: ReadonlyArray<string> = [
 const Options = Schema.JsonObject
 type Options = Schema.JsonObject
 
-/** The fields of `tsc --showConfig` the check reads. */
-const Shown = Schema.Struct({
+/**
+ * The fields of `tsc --showConfig` the check reads. files is the project's own file list after include, exclude and
+ * files, as "./src/a.ts": the root files tsc and effect-tsgo check (a file only imported isn't among them, and
+ * effect-tsgo doesn't check it).
+ */
+export const Shown = Schema.Struct({
   compilerOptions: Schema.optionalKey(Options),
   files: Schema.optionalKey(Schema.Array(Schema.String)),
-  references: Schema.optionalKey(Schema.Array(Schema.Unknown))
+  references: Schema.optionalKey(Schema.Array(Schema.Json))
 })
 type Shown = typeof Shown.Type
 
@@ -65,7 +69,7 @@ const ConfigFile = Schema.Struct({
 })
 type ConfigFile = typeof ConfigFile.Type
 
-const decodeShown = Schema.decodeUnknownEffect(Schema.fromJsonString(Shown))
+const decodeShownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Shown))
 const decodeConfigOption = Schema.decodeUnknownOption(Schema.fromJsonString(ConfigFile))
 /** A tsconfig file's text as tsc reads it; one that can't be read gives nothing (tsc reports it). */
 const decodeConfig = (text: string): ConfigFile => Option.getOrElse(decodeConfigOption(toJson(text)), (): ConfigFile => ({}))
@@ -177,6 +181,9 @@ export const drift = (shown: Shown, chain: Chain, base: Base): ReadonlyArray<Fin
         } as in ${BASE_SPEC}, so the Effect diagnostics don't run as the standard sets them.`
       )
     ]),
+    ...(options["noCheck"] === true ? [
+      drifted(`${CONFIG} sets noCheck, which turns off type checking and the Effect diagnostics. check runs tsc with --noCheck false.`)
+    ] : []),
     ...(options["generateTrace"] === undefined ? [] : [
       drifted(`${CONFIG} sets generateTrace, which makes tsc write trace files wherever it points. check runs tsc without it.`)
     ])
@@ -230,6 +237,8 @@ interface Walked {
   readonly extendsBase: boolean
   /** The plugins list in force at this config, if any config up to here sets one. */
   readonly plugins: Option.Option<Schema.Json>
+  /** Every config file read on the way, this one first. */
+  readonly paths: ReadonlyArray<string>
 }
 
 /**
@@ -241,32 +250,48 @@ const walk = (node: Node, base: string, seen: ReadonlySet<string>): Effect.Effec
     const files = yield* Files
     const real = yield* files.realPath(node.path).pipe(Effect.orElseSucceed(() => node.path))
     if (seen.has(real)) {
-      return { extendsBase: false, plugins: Option.none() }
+      return { extendsBase: false, plugins: Option.none(), paths: [] }
     }
     let extendsBase = real === base
     let plugins: Option.Option<Schema.Json> = Option.none()
+    const paths = [node.path]
     for (const spec of extendsOf(node.config)) {
       const parent = yield* locate(node.path, spec)
       if (Option.isSome(parent)) {
         const walked = yield* walk(parent.value, base, new Set([...seen, real]))
         extendsBase ||= walked.extendsBase
         plugins = Option.isSome(walked.plugins) ? walked.plugins : plugins
+        paths.push(...walked.paths)
       }
     }
     const own = node.config.compilerOptions?.["plugins"]
-    return { extendsBase, plugins: own === undefined ? plugins : Option.some(own) }
+    return { extendsBase, plugins: own === undefined ? plugins : Option.some(own), paths }
   })
 
 /** The project's extends chain from its tsconfig.json, judged against the package's base config. */
-const chainOf = (root: string, base: string): Effect.Effect<Chain, never, Files> =>
+interface Walk {
+  readonly chain: Chain
+  /** The configs read, relative to the root, that lie under it outside node_modules; tsconfig.json always. */
+  readonly configs: ReadonlyArray<string>
+}
+
+/** Whether a config path read on the walk is the project's own: under the root, outside node_modules. */
+const ownConfig = (root: string) => (path: string): boolean =>
+  relativeTo(root, path) !== path && !relativeTo(root, path).split("/").includes("node_modules")
+
+/** The project's extends chain from its tsconfig.json, judged against the package's base config. */
+const chainOf = (root: string, base: string): Effect.Effect<Walk, never, Files> =>
   locate(`${root}/${CONFIG}`, `./${CONFIG}`).pipe(
     Effect.flatMap(Option.match({
-      onNone: () => Effect.succeed<Chain>({ extendsBase: false, effectPlugin: [] }),
+      onNone: () => Effect.succeed<Walk>({ chain: { extendsBase: false, effectPlugin: [] }, configs: [CONFIG] }),
       onSome: (node) =>
         walk(node, base, new Set()).pipe(
-          Effect.map((walked): Chain => ({
-            extendsBase: walked.extendsBase,
-            effectPlugin: effectEntries(Option.getOrUndefined(walked.plugins))
+          Effect.map((walked): Walk => ({
+            chain: {
+              extendsBase: walked.extendsBase,
+              effectPlugin: effectEntries(Option.getOrUndefined(walked.plugins))
+            },
+            configs: [...new Set([CONFIG, ...walked.paths.filter(ownConfig(root)).map((path) => relativeTo(root, path))])]
           }))
         )
     }))
@@ -286,24 +311,32 @@ const readBase = Effect.gen(function*() {
   return { path, base }
 }).pipe(Effect.mapError((error) => failed(`cannot read ${BASE_SPEC}: ${error.message}`)))
 
+/** Reads `tsc --showConfig` output; output it can't read is EngineFailed, never a defect. */
+export const decodeShown = (stdout: string): Effect.Effect<Shown, EngineFailed> =>
+  decodeShownJson(stdout).pipe(Effect.mapError((error) => failed(`unreadable tsc --showConfig output: ${error.message}`)))
+
+/** --showConfig's files, relative to the root: "./src/a.ts" is src/a.ts. */
+export const rootFiles = (shown: Shown): ReadonlyArray<string> =>
+  (shown.files ?? []).map((file) => file.replace(/^\.\//u, ""))
+
 /**
- * Checks the project's tsconfig.json against the package's base: standard:tsconfig-drift findings, or Unsupported
- * for a solution-style config. When tsc can't show the config (no tsconfig.json, say), there's nothing to compare:
- * the tsc engine reports that error itself.
+ * Checks the project's tsconfig.json against the package's base: standard:tsconfig-drift findings, the files tsc
+ * takes as the project's own, and the configs in its extends chain; or Unsupported for a solution-style config. When
+ * tsc can't show the config (no tsconfig.json, say), there's nothing to compare: the tsc engine reports that error.
  */
-export const checkTsconfig = (root: string): Effect.Effect<ReadonlyArray<Finding>, EngineFailed | Unsupported, Process | Files> =>
+export const checkTsconfig = (root: string): Effect.Effect<TsconfigReport, EngineFailed | Unsupported, Process | Files> =>
   Effect.gen(function*() {
     const process = yield* Process
     const result = yield* process.runBin(TSC, showConfigArgs, root).pipe(Effect.mapError((error) => failed(error.message)))
-    if (result.code !== 0) {
-      return []
-    }
-    const shown = yield* decodeShown(result.stdout).pipe(
-      Effect.mapError((error) => failed(`unreadable tsc --showConfig output: ${error.message}`))
-    )
-    if (isSolution(shown)) {
+    const shown = result.code === 0 ? Option.some(yield* decodeShown(result.stdout)) : Option.none<Shown>()
+    if (Option.isSome(shown) && isSolution(shown.value)) {
       return yield* new Unsupported({ message: SOLUTION_REFUSED })
     }
     const { path, base } = yield* readBase
-    return drift(shown, yield* chainOf(root, path), base)
+    const walked = yield* chainOf(root, path)
+    return {
+      findings: Option.match(shown, { onNone: () => [], onSome: (config) => drift(config, walked.chain, base) }),
+      files: Option.map(shown, rootFiles),
+      configs: walked.configs
+    }
   })
