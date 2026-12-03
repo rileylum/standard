@@ -34,7 +34,7 @@ import { check as checkPins, read as readPins } from "../pins/index.ts"
 import type { PackageJsonInvalid, PackageJsonMissing } from "../pins/index.ts"
 import { Files, Git, seenFiles } from "../platform/index.ts"
 import type { FileError, GitFailed, Process } from "../platform/index.ts"
-import { scan, unsupportedFiles } from "../suppressions/index.ts"
+import { ignoredFiles, scan, unsupportedFiles } from "../suppressions/index.ts"
 
 /** What one run of check is asked to do, after flags and defaults are resolved. */
 export interface Options {
@@ -168,7 +168,8 @@ const collect = (options: Options, deps: Deps) =>
       Effect.forEach(engines, (engine) => engine.run(ctx), { concurrency: "unbounded" }).pipe(Effect.map((all) => all.flat())),
       checkEdges(map, source, options.root),
       Effect.succeed(checkPins(packageJsons, { typescript: deps.typescript })),
-      scan(options.root)
+      scan(options.root),
+      ignoredFiles(options.root)
     ], { concurrency: "unbounded" })
     return { findings: stages.flat(), baseRef: Option.map(scope, (affected) => affected.baseRef) }
   })

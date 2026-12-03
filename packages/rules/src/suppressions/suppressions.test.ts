@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { Effect, Layer } from "effect"
 import { filesLayer, gitLayer } from "../platform/testing/index.ts"
 import { comments } from "./comments.ts"
-import { scan, scanText, unsupportedFiles } from "./index.ts"
+import { ignoredFiles, scan, scanText, unsupportedFiles } from "./index.ts"
 
 // Marker text is built by concatenation, so the repo's own scan never finds a marker in this file.
 const OXLINT = "oxlint-" + "disable"
@@ -134,6 +134,42 @@ describe("suppressions fixture", () => {
       expect(scanText(file, readFileSync(url, "utf8"))).toEqual([])
     }
   })
+})
+
+describe("ignoredFiles (R16)", () => {
+  it.effect("one standard:ignored-file per tracked file an ignore rule matches, sorted, each once, naming the rule", () =>
+    Effect.gen(function*() {
+      const findings = yield* ignoredFiles("/repo").pipe(Effect.provide(gitLayer({
+        trackedIgnored: (root, source) =>
+          Effect.succeed(
+            root !== "/repo" ? [] : source === "git" ? ["src/z.ts", "src/both.ts"] : ["src/both.ts", "src/a.ts"]
+          )
+      })))
+      const tail = "fallow doesn't see it: its imports aren't checked against standard.json, and its unused code isn't reported."
+      expect(findings).toEqual([
+        {
+          engine: "standard",
+          rule: "ignored-file",
+          file: "src/a.ts",
+          severity: "error",
+          message: `src/a.ts is committed, but a .ignore file matches it, so ${tail}`
+        },
+        {
+          engine: "standard",
+          rule: "ignored-file",
+          file: "src/both.ts",
+          severity: "error",
+          message: "src/both.ts is committed, but a git ignore rule (.gitignore, .git/info/exclude or the global " +
+            `excludes file) matches it, so ${tail}`
+        },
+        expect.objectContaining({ file: "src/z.ts", message: expect.stringContaining("a git ignore rule") })
+      ])
+    }))
+
+  it.effect("no tracked file ignored → none", () =>
+    Effect.gen(function*() {
+      expect(yield* ignoredFiles("/repo").pipe(Effect.provide(gitLayer({})))).toEqual([])
+    }))
 })
 
 describe("unsupportedFiles", () => {

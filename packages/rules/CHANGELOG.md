@@ -38,9 +38,9 @@ Known limits:
 - Solution-style TypeScript configs aren't supported. A root `tsconfig.json` with `references` and no files of its
   own would type-check nothing, so `check` stops on it (exit 2). Use one `tsconfig.json` that includes the project's
   sources.
-- oxlint and fallow skip files that `.gitignore` matches, even committed ones, and neither has a flag to stop it.
-  Don't ignore source files in `.gitignore`. A committed `.eslintignore` has no effect: `check` gives oxlint the
-  package's own, empty ignore file.
+- A committed `.eslintignore` has no effect: `check` gives oxlint the package's own, empty ignore file. fallow skips
+  files that `.gitignore` and `.ignore` match, with no flag to stop it, so a committed file they match is reported as
+  `standard:ignored-file` instead.
 
 Every rule below is new in 0.1.0 (`since: 0.1.0`).
 
@@ -119,6 +119,7 @@ TypeScript errors, Effect diagnostics at error severity, and the standard's own 
 - `standard:baseline-growth`: Fix the new findings instead of baselining them, then save the baseline again so the count goes back down. Only the change that upgrades the standard past a rule's since may add that rule's counts.
 - `standard:effect-version`: Declare effect at an exact 4.x version (e.g. "4.1.7"), and move any Effect 3 code to the v4 APIs.
 - `standard:forbidden-dependency`: Depend on an allowed module instead; if the module really needs the other, add the edge to standard.json's mayUse, which is a reviewed change to the map.
+- `standard:ignored-file`: This file is committed but an ignore file hides it from the checks; remove it from git or from the ignore file.
 - `standard:inline-suppression`: Remove the comment and fix the finding it hides. If the rule is baselinable, baseline it instead (check --save-baseline --rule <id>) and record why in an ADR; if the rule is wrong for this code, change the rule in the standard.
 - `standard:missing-module`: Remove the module from standard.json, or restore its folder.
 - `standard:module-cycle`: Merge the modules, or move what they share into a third module both may use; use an event only to break a cycle.

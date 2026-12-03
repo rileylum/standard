@@ -90,7 +90,7 @@ const unscripted = (method: string) => () =>
 
 /**
  * A Git whose methods are the given scripts; any other method fails with GitFailed, except hasCommit, which by default
- * says every ref exists.
+ * says every ref exists, and trackedIgnored, which by default finds no tracked file ignored.
  */
 export const gitLayer = (script: Partial<Git["Service"]>): Layer.Layer<Git> =>
   Layer.succeed(
@@ -102,6 +102,7 @@ export const gitLayer = (script: Partial<Git["Service"]>): Layer.Layer<Git> =>
       deletedFiles: unscripted("deletedFiles"),
       untracked: unscripted("untracked"),
       tracked: unscripted("tracked"),
+      trackedIgnored: () => Effect.succeed([]),
       show: unscripted("show"),
       ...script
     })

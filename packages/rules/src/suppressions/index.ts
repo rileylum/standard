@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import type { Finding } from "../findings/index.ts"
-import { Files, seenFiles } from "../platform/index.ts"
-import type { FileError, Git, GitFailed } from "../platform/index.ts"
+import { Files, Git, seenFiles } from "../platform/index.ts"
+import type { FileError, GitFailed } from "../platform/index.ts"
 import { comments } from "./comments.ts"
 
 /**
@@ -76,6 +76,35 @@ export const unsupportedFiles = (paths: ReadonlyArray<string>): ReadonlyArray<Fi
       severity: "error",
       message: `${file} is TSX/JSX, which this version of the standard doesn't check.`
     }))
+
+/** What matched an ignored file, as its finding names it. */
+const IGNORED_BY = {
+  git: "a git ignore rule (.gitignore, .git/info/exclude or the global excludes file)",
+  ignore: "a .ignore file"
+} as const
+
+/**
+ * One standard:ignored-file per tracked file that an ignore rule matches (R16), whole tree, also under --affected.
+ * fallow walks the tree through .gitignore and .ignore and has no flag to stop it, so such a file is committed but
+ * unchecked: a forbidden import or a module cycle in it would go unreported.
+ */
+export const ignoredFiles = (root: string): Effect.Effect<ReadonlyArray<Finding>, GitFailed, Git> =>
+  Effect.gen(function*() {
+    const git = yield* Git
+    const [byGit, byIgnore] = yield* Effect.all(
+      [git.trackedIgnored(root, "git"), git.trackedIgnored(root, ".ignore")],
+      { concurrency: 2 }
+    )
+    const gitMatched = new Set(byGit)
+    return [...new Set([...byGit, ...byIgnore])].sort().map((file): Finding => ({
+      engine: "standard",
+      rule: "ignored-file",
+      file,
+      severity: "error",
+      message: `${file} is committed, but ${gitMatched.has(file) ? IGNORED_BY.git : IGNORED_BY.ignore} matches it, so ` +
+        "fallow doesn't see it: its imports aren't checked against standard.json, and its unused code isn't reported."
+    }))
+  })
 
 /**
  * Scans every JS/TS file git sees under the root (tracked, or untracked and not ignored) for suppression comments.

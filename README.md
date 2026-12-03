@@ -84,7 +84,8 @@ own) isn't supported yet, so `check` stops on it.
 `"types": ["node"]` needs `@types/node` in your devDependencies, as in the install example above; without it tsc
 stops with TS2688. Drop both if your code doesn't use Node's APIs.
 
-Add `check`'s generated files to `.gitignore`. Commit `.standard/baseline.json`.
+Add `check`'s generated files to `.gitignore` by name, not the whole `.standard/` folder: commit
+`.standard/baseline.json`, and a committed file that an ignore rule matches is `standard:ignored-file`.
 
 ```
 .standard/fallow.json

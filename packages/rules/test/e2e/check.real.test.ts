@@ -49,6 +49,7 @@ const VIOLATIONS = {
   "fallow-duplicate-export-alias": "fallow:duplicate-export-alias",
   "fallow-high-cognitive-complexity": "fallow:high-cognitive-complexity",
   "fallow-unused-export": "fallow:unused-export",
+  "ignored-file": "standard:ignored-file",
   "map-forbidden-import": "standard:forbidden-dependency",
   "map-missing-module": "standard:missing-module",
   "map-module-cycle": "standard:module-cycle",

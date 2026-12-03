@@ -34,6 +34,35 @@ describe("a file name can't drive the reader's terminal", () => {
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
+/** A platform file that imports billing, which standard.json doesn't let platform use. */
+const SNEAKY = [
+  `import { Effect } from "effect"`,
+  `import { greet } from "../billing/index.ts"`,
+  "",
+  "/** Greets twice. */",
+  "export const greetTwice: Effect.Effect<void> = Effect.andThen(greet, greet)",
+  ""
+].join("\n")
+
+describe("an ignore file can't hide committed code (R16)", () => {
+  for (const [ignoreFile, pattern] of [[".ignore", "/src/platform/sneaky.ts"], [".gitignore", "sneaky.ts"]] as const) {
+    it.effect(`a forbidden import in a committed file that ${ignoreFile} matches → standard:ignored-file`, () =>
+      Effect.gen(function*() {
+        const root = yield* copyFixture("clean")
+        yield* write(root, "src/platform/sneaky.ts", SNEAKY)
+        yield* commitAll(root, "platform imports billing")
+        expect(rulesOf(yield* check(root, ["--format", "json"]))).toContain("standard:forbidden-dependency")
+
+        const existing = ignoreFile === ".gitignore" ? yield* read(`${root}/.gitignore`) : ""
+        yield* write(root, ignoreFile, `${existing}${pattern}\n`)
+        yield* commitAll(root, `${ignoreFile} hides it`)
+        const run = yield* check(root, ["--format", "json"])
+        expect(rulesOf(run)).toEqual(["standard:ignored-file"])
+        expect(run.code).toBe(1)
+      }).pipe(Effect.scoped, Effect.provide(realLayer)))
+  }
+})
+
 describe("a JSDoc visibility tag doesn't hide an unused export", () => {
   for (const tag of ["@internal", "@public", "@alpha", "@beta"]) {
     it.effect(`${tag} on the unused export → still fallow:unused-export`, () =>

@@ -41,6 +41,8 @@ unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-al
 - Inline suppressions are not allowed; `standard:inline-suppression` reports them. `fallow/base.json` sets
   `keepExportTags` to `[]`, so a JSDoc visibility tag (`@internal`, `@public`, `@alpha`, `@beta`) can't keep an
   unused export out of `fallow:unused-export` either.
+- Ignore files can't hide committed code either: fallow skips what `.gitignore` and `.ignore` files match, and has no
+  flag to stop it, so every tracked file that an ignore rule matches is `standard:ignored-file`.
 - TSX and JSX are out of scope for this version: every `.tsx` or `.jsx` file is `standard:unsupported-file`, so UI
   code fails loudly instead of passing half-checked (the suppression scanner reads only TS/JS syntax).
 

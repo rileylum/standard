@@ -92,5 +92,11 @@ describe("Git", () => {
       expect((yield* Effect.flip(git.show(root, "no-such-ref", "standard.json")))._tag).toBe("GitFailed")
       expect([yield* git.hasCommit(root, "main"), yield* git.hasCommit(root, main), yield* git.hasCommit(root, "origin/main")])
         .toEqual([true, true, false])
+
+      expect(yield* git.trackedIgnored(root, "git")).toEqual([])
+      yield* files.write(`${root}/.gitignore`, "node_modules/\nindex.ts\n")
+      yield* files.write(`${root}/src/.ignore`, "platform/\n")
+      expect([...(yield* git.trackedIgnored(root, "git"))].sort()).toEqual(["src/platform/index.ts"])
+      expect(yield* git.trackedIgnored(root, ".ignore")).toEqual(["src/platform/index.ts"])
     }).pipe(Effect.provide(realLayer)))
 })
