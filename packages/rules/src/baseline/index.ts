@@ -1,6 +1,6 @@
 import { Effect, Option, Schema } from "effect"
 import { ruleId } from "../findings/index.ts"
-import type { Finding } from "../findings/index.ts"
+import type { Finding, Slack } from "../findings/index.ts"
 import { Files, Git } from "../platform/index.ts"
 import type { FileError, GitFailed } from "../platform/index.ts"
 import { effectiveOverrides, installedSpec, parse as parseSpec, workspaceOverrides } from "../spec/index.ts"
@@ -75,6 +75,23 @@ const tally = (findings: ReadonlyArray<Finding>): Counts => {
     byFile[finding.file] = (byFile[finding.file] ?? 0) + 1
   }
   return counts
+}
+
+/**
+ * The pairs the baseline allows more of than the findings have (R21), by file then rule: each could be tightened by
+ * saving the baseline again. Only a run over the whole project can tell: a scoped run finds nothing in the files it
+ * skips.
+ */
+export const slack = (findings: ReadonlyArray<Finding>, baseline: Baseline): ReadonlyArray<Slack> => {
+  const found = tally(findings)
+  return Object.entries(baseline.counts)
+    .flatMap(([rule, byFile]) =>
+      Object.entries(byFile).flatMap(([file, allowed]) => {
+        const count = countOf(found, rule, file)
+        return count < allowed ? [{ rule, file, allowed, found: count }] : []
+      })
+    )
+    .sort((a, b) => a.file.localeCompare(b.file) || a.rule.localeCompare(b.rule))
 }
 
 const normalise = (counts: Counts): Counts =>

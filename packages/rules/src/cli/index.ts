@@ -133,7 +133,7 @@ const flags = {
   ),
   format: Flag.Literals("format", ["human", "json"]).pipe(
     Flag.withDefault("human"),
-    Flag.withDescription("human: one block per error, warnings one line per rule; json: { \"findings\": [...] }, every finding.")
+    Flag.withDescription("human: one block per error, warnings one line per rule; json: { \"findings\": [...], \"slack\": [...] }, every finding.")
   ),
   warnings: Flag.Boolean("warnings").pipe(
     Flag.withDefault(false),
@@ -189,8 +189,8 @@ const toOptions = (parsed: Parsed, ci: boolean): Effect.Effect<Options, UsageErr
 const checkOnce = (parsed: Parsed, deps: RunDeps): Effect.Effect<ExitCode, never, Process | Files | Git> =>
   toOptions(parsed, deps.ci).pipe(
     Effect.flatMap((options) => pipeline(options, deps)),
-    Effect.flatMap(({ findings, saved }) =>
-      Console.log(render(findings, parsed.format, { warnings: parsed.warnings }).trimEnd()).pipe(
+    Effect.flatMap(({ findings, saved, slack }) =>
+      Console.log(render(findings, parsed.format, { warnings: parsed.warnings, slack }).trimEnd()).pipe(
         Effect.andThen(Option.match(saved, {
           onNone: () => Effect.void,
           onSome: (baseline) => Console.error(describeSave(baseline, parsed.rule))

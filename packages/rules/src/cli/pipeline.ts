@@ -7,6 +7,7 @@ import {
   read as readBaseline,
   readAt,
   save,
+  slack as slackOf,
   standardVersionAt,
   write as writeBaseline,
   growth as growthAgainst,
@@ -23,6 +24,7 @@ import type {
   EngineContext,
   EngineFailed,
   Finding,
+  Slack,
   TsconfigInvalid,
   TsconfigMissing,
   TsconfigReport,
@@ -87,6 +89,8 @@ interface Outcome {
   readonly findings: ReadonlyArray<Finding>
   /** Set when --save-baseline wrote a baseline. */
   readonly saved: Option.Option<Baseline>
+  /** The pairs the applied baseline allows more of than this run found (R21); none under --affected. */
+  readonly slack: ReadonlyArray<Slack>
 }
 
 /** The growth check has no merge-base to compare with: usually a shallow checkout or a base branch it doesn't have. */
@@ -277,5 +281,7 @@ export const pipeline = (
     if (Option.isSome(saved)) {
       yield* writeBaseline(options.root, saved.value)
     }
-    return { findings: sorted([...left, ...growth]), saved }
+    // A scoped run finds nothing in the files it skips, so only a whole run can tell slack from skipped files.
+    const slack = options.affected ? [] : slackOf(enriched, baseline)
+    return { findings: sorted([...left, ...growth]), saved, slack }
   })

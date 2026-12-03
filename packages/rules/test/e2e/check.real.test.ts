@@ -278,6 +278,27 @@ export const settle = (amount: number): Effect.Effect<number, Error> =>
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
+describe("baseline slack (R21)", () => {
+  it.effect("one of two baselined findings fixed → a note after the summary, slack in json, the same exit code", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("baseline")
+      const legacy = yield* read(`${root}/src/billing/legacy.ts`)
+      yield* write(root, "src/billing/legacy.ts", legacy.replace(`Effect.fail(new Error("refund must be positive"))`, "Effect.succeed(-amount)"))
+      yield* commitAll(root, "fix one of the baselined findings")
+      const human = yield* check(root)
+      expect(human.stdout.trimEnd().split("\n").at(-1)).toBe(
+        "baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 — run check --save-baseline to tighten it"
+      )
+      expect(human.code).toBe(0)
+      const json = yield* check(root, ["--format", "json"])
+      expect(JSON.parse(json.stdout).slack).toEqual([
+        { rule: "effect:globalErrorInEffectFailure", file: "src/billing/legacy.ts", allowed: 2, found: 1 }
+      ])
+      // --affected sees only changed files, so it can't tell slack from a file it skipped.
+      expect((yield* check(root, ["--affected"])).stdout).not.toContain("baseline allows")
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
 /** The oxlint findings of a run, as "rule file". */
 const oxlintFindings = (run: Run): ReadonlyArray<string> =>
   findingsOf(run)

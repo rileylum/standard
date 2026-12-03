@@ -154,7 +154,7 @@ pnpm exec check --affected         # lint and analyse only what this branch chan
 | Flag | Meaning |
 | --- | --- |
 | `--root <dir>` | the project to check (default `.`) |
-| `--format human\|json` | `human`: one block per error, then the warnings as one line per rule with its count and fix; `json`: `{ "findings": [...] }` with every finding (default `human`) |
+| `--format human\|json` | `human`: one block per error, then the warnings as one line per rule with its count and fix; `json`: `{ "findings": [...], "slack": [...] }` with every finding and the baseline's slack (default `human`) |
 | `--warnings` | with human output: list each warning in full, as errors are |
 | `--affected` | oxlint gets only the files changed since the merge-base with `--base`, plus untracked files, and fallow gets `--changed-since` (the whole project when `standard.json` or a `package.json` changed, or a file was deleted). tsc, effect-tsgo, unused edges, pins and suppressions always cover the whole project. |
 | `--base <ref>` | the branch `--affected` and the growth check measure from (default `main`) |
@@ -171,7 +171,11 @@ because it lists the project's files through git: in a new project, run `git ini
 
 `.standard/baseline.json` counts known findings per rule and file, so a project can adopt the standard, or a new rule,
 without fixing everything first. A run subtracts the counts. If a file has more findings for a rule than its count,
-all of them are reported. In CI the growth check fails if any count rises. A rule's count may grow only in the
+all of them are reported. If it has fewer, the count has slack: after the summary, `check` prints one note per
+(rule, file) pair, such as `baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 —
+run check --save-baseline to tighten it` (`--format json` lists them under `slack`). Slack isn't an error and doesn't
+change the exit code, but until the baseline is saved again it lets that many new findings in unseen. `--affected`
+doesn't report slack, since it doesn't look at every file. In CI the growth check fails if any count rises. A rule's count may grow only in the
 change that upgrades the standard past that rule's `since`. The package's changelog
 (`node_modules/@standard/rules/CHANGELOG.md`) gives the command for each new rule.
 

@@ -25,7 +25,9 @@ Consumers declare `typescript` 7.0.2 and an exact `effect` 4.x themselves (`stan
 `standard:effect-version`).
 
 Output: human output lists each error in full, then the warnings as one line per rule with a count and the fix;
-`--warnings` lists each warning in full. `--format json` always has every finding.
+`--warnings` lists each warning in full. `--format json` always has every finding. When the baseline allows more of
+a (rule, file) pair than a run finds, a note after the summary says so (`slack` in JSON), so counts can be
+tightened with `check --save-baseline`; it doesn't change the exit code.
 
 Adopting on an existing project: write `standard.json`, run `pnpm exec check`, then either baseline every
 baselinable finding at once with `pnpm exec check --save-baseline` (this counts warnings too) or rule by rule with

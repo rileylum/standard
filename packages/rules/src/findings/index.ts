@@ -164,27 +164,52 @@ const warningLines = (warnings: ReadonlyArray<Finding>): ReadonlyArray<string> =
   })
 }
 
-const encodeFindings = Schema.encodeSync(Schema.Struct({ findings: Schema.Array(Finding) }))
+/**
+ * A (rule, file) pair the baseline allows more of than check found (R21): a count that could be tightened. It isn't
+ * a finding and doesn't change the exit code, but left alone it lets that many new findings in unseen.
+ */
+const Slack = Schema.Struct({
+  rule: Schema.String,
+  file: Schema.String,
+  allowed: Schema.Int,
+  found: Schema.Int
+})
+export type Slack = typeof Slack.Type
+
+const encodeOutput = Schema.encodeSync(Schema.Struct({ findings: Schema.Array(Finding), slack: Schema.Array(Slack) }))
 
 interface RenderOptions {
   /** Human output: list each warning in full, as errors are. Without it, warnings are one line per rule (R14). */
   readonly warnings?: boolean
+  /** The baseline's slack, printed after the summary as one note per pair. */
+  readonly slack?: ReadonlyArray<Slack>
 }
 
-/**
- * Human output is one block per error, then the warnings as one line per rule (or one block each, with warnings),
- * then a count; json is `{ "findings": [...] }`, every finding in full.
- */
-export const render = (findings: ReadonlyArray<Finding>, format: "human" | "json", options: RenderOptions = {}): string => {
-  if (format === "json") {
-    return `${JSON.stringify(encodeFindings({ findings }), null, 2)}\n`
-  }
+const slackLine = ({ allowed, file, found, rule }: Slack): string =>
+  `baseline allows ${allowed} ${printable(rule, false)} in ${printable(file, false)}, found ${found} — run check ` +
+  "--save-baseline to tighten it"
+
+const humanBlocks = (findings: ReadonlyArray<Finding>, options: RenderOptions): ReadonlyArray<string> => {
   const errors = findings.filter((finding) => finding.severity === "error")
   const warnings = findings.filter((finding) => finding.severity === "warning")
   const summary = `${plural(errors.length, "error")}, ${plural(warnings.length, "warning")}`
   if (options.warnings === true || warnings.length === 0) {
-    return [...findings.map(renderOne), summary].join("\n\n") + "\n"
+    return [...findings.map(renderOne), summary]
   }
   const grouped = ["Warnings, by rule (--warnings lists each one):", ...warningLines(warnings)].join("\n")
-  return [...errors.map(renderOne), grouped, summary].join("\n\n") + "\n"
+  return [...errors.map(renderOne), grouped, summary]
+}
+
+/**
+ * Human output is one block per error, then the warnings as one line per rule (or one block each, with warnings),
+ * then a count, then a note per pair of baseline slack; json is `{ "findings": [...], "slack": [...] }`, every
+ * finding in full.
+ */
+export const render = (findings: ReadonlyArray<Finding>, format: "human" | "json", options: RenderOptions = {}): string => {
+  const slack = options.slack ?? []
+  if (format === "json") {
+    return `${JSON.stringify(encodeOutput({ findings, slack }), null, 2)}\n`
+  }
+  const notes = slack.length === 0 ? [] : [slack.map(slackLine).join("\n")]
+  return [...humanBlocks(findings, options), ...notes].join("\n\n") + "\n"
 }

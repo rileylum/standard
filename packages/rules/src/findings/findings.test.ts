@@ -147,13 +147,30 @@ describe("render human: warnings (R14)", () => {
   })
 
   it("json always has every finding in full, whatever the option", () => {
-    expect(JSON.parse(render([warning], "json"))).toEqual({ findings: [warning] })
+    expect(JSON.parse(render([warning], "json"))).toEqual({ findings: [warning], slack: [] })
     expect(render([warning, restricted], "json", { warnings: false })).toBe(render([warning, restricted], "json"))
   })
 })
 
 describe("render json", () => {
-  it("is the findings array under findings", () => {
-    expect(JSON.parse(render([restricted, warning], "json"))).toEqual({ findings: [restricted, warning] })
+  it("is the findings array under findings, and the baseline's slack under slack", () => {
+    expect(JSON.parse(render([restricted, warning], "json"))).toEqual({ findings: [restricted, warning], slack: [] })
+    expect(JSON.parse(render([], "json", { slack: [slackPair] }))).toEqual({ findings: [], slack: [slackPair] })
+  })
+})
+
+const slackPair = { rule: "effect:globalErrorInEffectFailure", file: "src/billing/legacy.ts", allowed: 2, found: 1 }
+
+describe("render human: baseline slack (R21)", () => {
+  it("prints one note per pair after the summary", () => {
+    expect(render([], "human", { slack: [slackPair, { ...slackPair, file: "src/b.ts", allowed: 1, found: 0 }] })).toBe(
+      "0 errors, 0 warnings\n\n" +
+        "baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 — run check --save-baseline to tighten it\n" +
+        "baseline allows 1 effect:globalErrorInEffectFailure in src/b.ts, found 0 — run check --save-baseline to tighten it\n"
+    )
+  })
+
+  it("prints nothing more when there is none", () => {
+    expect(render([], "human", { slack: [] })).toBe("0 errors, 0 warnings\n")
   })
 })

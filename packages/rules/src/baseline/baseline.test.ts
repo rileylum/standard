@@ -13,6 +13,7 @@ import {
   read,
   readAt,
   save,
+  slack,
   standardVersionAt,
   write
 } from "./index.ts"
@@ -65,6 +66,22 @@ describe("apply", () => {
     expect(baselinable({ engine: "effect", severity: "warning" })).toBe(true)
     expect(baselinable({ engine: "oxlint", severity: "error" })).toBe(true)
     expect(baselinable({ engine: "fallow", severity: "warning" })).toBe(true)
+  })
+})
+
+describe("slack (R21)", () => {
+  it("names each pair the baseline allows more of than the findings have, a pair with none found too", () => {
+    const counts = baseline({ [MAX_LINES]: { "a.ts": 2, "b.ts": 1, "c.ts": 1 } })
+    expect(slack([maxLines("a.ts", 1), maxLines("c.ts", 1)], counts)).toEqual([
+      { rule: MAX_LINES, file: "a.ts", allowed: 2, found: 1 },
+      { rule: MAX_LINES, file: "b.ts", allowed: 1, found: 0 }
+    ])
+  })
+
+  it("is empty when every count is used, or exceeded", () => {
+    const counts = baseline({ [MAX_LINES]: { "a.ts": 1 } })
+    expect(slack([maxLines("a.ts", 1)], counts)).toEqual([])
+    expect(slack([maxLines("a.ts", 1), maxLines("a.ts", 2)], counts)).toEqual([])
   })
 })
 
