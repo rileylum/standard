@@ -49,6 +49,12 @@ interface FallowConfig {
 /** The package's fallow base config, as the generated config extends it. */
 const BASE_CONFIG = "npm:@standard/rules/fallow/base.json"
 
+/**
+ * A module's test files: Vitest's default names (*.test.* and *.spec.*) with every extension check type-checks. A test
+ * named either way is in the module's test zone, so it reaches the module only through its index.ts.
+ */
+const testFiles = (path: string): string => `${path}/**/*.{test,spec}.{ts,mts,cts,js,mjs,cjs}`
+
 /** Where the shared test-support module lives: every module's tests may use it (P15). */
 const TEST_SUPPORT_PATH = "test/support"
 
@@ -81,10 +87,10 @@ const moduleZones = (map: StandardMap, name: string, module: Module): ModuleConf
   const support = testSupportModules(map).filter((other) => other !== name)
   return {
     // Tests are entries, and so are the files a tool loads by path, which nothing imports.
-    entry: [`${module.path}/**/*.test.ts`, ...(module.entries ?? [])],
+    entry: [testFiles(module.path), ...(module.entries ?? [])],
     // Test zones come before the module's zone: fallow puts a file in the first zone that matches.
     zones: [
-      { name: test, patterns: [`${module.path}/**/*.test.ts`] },
+      { name: test, patterns: [testFiles(module.path)] },
       { name: testing, patterns: [`${module.path}/testing/**`] },
       // Entries are entry points only, never public (R2): other modules still reach the module through its index.ts.
       // A JavaScript module's entry is index.js (oxlint/, whose files Node must load without type stripping).

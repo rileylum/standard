@@ -16,8 +16,8 @@ An import crosses a module boundary that `standard.json` doesn't allow. Each fin
 - **An allowed module, but not its public entry:** `billing imports src/ledger/internal.ts, which is internal to
   ledger; only src/ledger/index.ts is public.` Import from the module's `index.ts`; if it lacks what you need, the
   owning module exports it there.
-- **A test reaches past its module's entry:** a module's tests may import only its own `index.ts`, its own
-  `testing/` folder, and the `testing/` test layers of the modules it may use. Test through `index.ts`, and substitute
+- **A test reaches past its module's entry:** a module's tests (its `*.test.*` and `*.spec.*` files) may import only
+  its own `index.ts`, its own `testing/` folder, and the `testing/` test layers of the modules it may use. Test through `index.ts`, and substitute
   other modules only through test layers.
 - **Production code imports another module's `testing/`:** test helpers are for that module's own tests.
 

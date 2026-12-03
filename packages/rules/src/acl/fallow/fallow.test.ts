@@ -93,6 +93,14 @@ describe("acl/fallow decode on recordings", () => {
       expect(findings[0]?.message).toBe("A test in billing imports src/billing/internal.ts, which is internal to billing.")
     }))
 
+  it.effect("map-spec-reaches-internal: a *.spec.ts test is in the test zone too, so the same finding", () =>
+    Effect.gen(function*() {
+      const findings = yield* decode(recordings["violations/map-spec-reaches-internal"])
+      expect(rulesOf(findings)).toEqual(["standard:forbidden-dependency"])
+      expect(findings[0]?.file).toBe("src/billing/billing.spec.ts")
+      expect(findings[0]?.message).toBe("A test in billing imports src/billing/internal.ts, which is internal to billing.")
+    }))
+
   it.effect("each fallow fixture gives exactly its rule", () =>
     Effect.gen(function*() {
       expect(rulesOf(yield* decode(recordings["violations/fallow-high-cognitive-complexity"]))).toEqual([

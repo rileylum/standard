@@ -11,7 +11,8 @@ url: https://fallow.tools/docs/rules/unused-file/
 File is not reachable from any entry point. Reported by fallow, which `check` runs with `fallow/base.json` and the
 config it generates from standard.json.
 
-**Entry points:** fallow starts from your `package.json`'s `main`, `bin` and `exports`, plus every test file, every
+**Entry points:** fallow starts from your `package.json`'s `main`, `bin` and `exports`, plus every test file
+(`*.test.*` or `*.spec.*`), every
 module whose path is a single file (such as `src/main.ts`), and each module's `entries` in `standard.json`. A
 project with none of `main`, `bin` or `exports` has no entry point but its tests, so all of its live code is
 reported here.

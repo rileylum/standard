@@ -168,13 +168,13 @@ describe("missingModules", () => {
 /** The config P1 and the fallow-boundaries spike call for, written out for clean's map. */
 const cleanConfig = {
   extends: ["npm:@standard/rules/fallow/base.json"],
-  entry: ["src/billing/**/*.test.ts", "src/platform/**/*.test.ts"],
+  entry: ["src/billing/**/*.{test,spec}.{ts,mts,cts,js,mjs,cjs}", "src/platform/**/*.{test,spec}.{ts,mts,cts,js,mjs,cjs}"],
   boundaries: {
     zones: [
-      { name: "billing~test", patterns: ["src/billing/**/*.test.ts"] },
+      { name: "billing~test", patterns: ["src/billing/**/*.{test,spec}.{ts,mts,cts,js,mjs,cjs}"] },
       { name: "billing~testing", patterns: ["src/billing/testing/**"] },
       { name: "billing", patterns: ["src/billing/**"], publicFiles: ["src/billing/index.ts", "src/billing/index.js"] },
-      { name: "platform~test", patterns: ["src/platform/**/*.test.ts"] },
+      { name: "platform~test", patterns: ["src/platform/**/*.{test,spec}.{ts,mts,cts,js,mjs,cjs}"] },
       { name: "platform~testing", patterns: ["src/platform/testing/**"] },
       { name: "platform", patterns: ["src/platform/**"], publicFiles: ["src/platform/index.ts", "src/platform/index.js"] }
     ],
@@ -262,10 +262,10 @@ describe("toFallowConfig: zones, entries and lifted folders", () => {
       modules: { ...bigger.modules, oxlint: { path: "oxlint", mayUse: [], entries: ["oxlint/plugins/standard/index.js", "oxlint/gen.ts"] } }
     }
     expect(toFallowConfig(withEntries).entry).toEqual([
-      "src/billing/**/*.test.ts",
-      "src/ledger/**/*.test.ts",
+      "src/billing/**/*.{test,spec}.{ts,mts,cts,js,mjs,cjs}",
+      "src/ledger/**/*.{test,spec}.{ts,mts,cts,js,mjs,cjs}",
       "src/main.ts",
-      "oxlint/**/*.test.ts",
+      "oxlint/**/*.{test,spec}.{ts,mts,cts,js,mjs,cjs}",
       "oxlint/plugins/standard/index.js",
       "oxlint/gen.ts"
     ])
