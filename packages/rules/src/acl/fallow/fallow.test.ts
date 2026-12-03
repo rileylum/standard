@@ -66,7 +66,8 @@ describe("acl/fallow decode on recordings", () => {
         file: "src/reports/summary.ts",
         severity: "error",
         message: "src/reports/ is in no module.",
-        fix: "Move it into an existing module, or declare a new module for it in standard.json, which is a reviewed change to the map."
+        fix:
+          "Move it into an existing module; if it is a tool config (*.config.*), to the project root or a workspace package's root, where it is exempt; or declare a new module for it in standard.json, which is a reviewed change to the map."
       }])
     }))
 
@@ -270,6 +271,15 @@ describe("acl/fallow engine", () => {
       expect(calls.map((call) => call.args.includes("--changed-since"))).toEqual([false, false])
     }).pipe(Effect.provide(fakes(() => recordings.clean))))
 
+  it.effect("pnpm-workspace.yaml among ctx.files → the whole project: no --changed-since", () =>
+    Effect.gen(function*() {
+      const engine = yield* make(cleanMap)
+      yield* engine.run({ root: ROOT, files: ["pnpm-workspace.yaml"], baseRef: "abc123" })
+      yield* engine.run({ root: ROOT, files: ["apps/web/pnpm-workspace.yaml"], baseRef: "abc123" })
+      const calls = yield* Ref.get(yield* ProcessCalls)
+      expect(calls.map((call) => call.args.includes("--changed-since"))).toEqual([false, true])
+    }).pipe(Effect.provide(fakes(() => recordings.clean))))
+
   it.effect("tsconfig.json or a config it extends among ctx.files → the whole project; another JSON file doesn't", () =>
     Effect.gen(function*() {
       const engine = yield* make(cleanMap)
@@ -306,6 +316,50 @@ describe("acl/fallow engine", () => {
       const written = Schema.decodeUnknownSync(EdgesConfig)(yield* (yield* Files).read(`${ROOT}/.standard/fallow-edges.json`))
       expect(written.boundaries.rules.every((rule) => rule.allow.length === 0)).toBe(true)
     }).pipe(Effect.provide(fakes(() => edgesRecordings.clean))))
+})
+
+/** A fallow output with one boundary violation between the given zones. */
+const boundaryOutput = (from: [string, string], to: [string, string]) => ({
+  stdout: JSON.stringify({
+    kind: "combined",
+    check: {
+      boundary_violations: [{ from_path: from[1], to_path: to[1], from_zone: from[0], to_zone: to[0], line: 1, col: 0 }]
+    }
+  }),
+  stderr: "",
+  code: 0
+})
+
+/** An edges-pass output (fallow architecture) with the same one violation. */
+const edgesBetween = (from: [string, string], to: [string, string]) =>
+  decodeEdges({ ...boundaryOutput(from, to), stdout: JSON.stringify(JSON.parse(boundaryOutput(from, to).stdout).check) })
+
+describe("acl/fallow: the tool-config zone (P12)", () => {
+  it.effect("a module importing a tool config → forbidden-dependency whose fix moves the code into a module, not mayUse", () =>
+    Effect.gen(function*() {
+      const [finding] = yield* decode(
+        boundaryOutput(["web", "apps/web/src/index.ts"], ["~tool-configs", "apps/web/glue.config.ts"])
+      )
+      expect(finding?.rule).toBe("forbidden-dependency")
+      expect(finding?.message).toBe("web imports apps/web/glue.config.ts, a tool config, which no module may import.")
+      expect(finding?.fix).not.toContain("mayUse")
+    }))
+
+  it.effect("a tool config importing a module → forbidden-dependency on the config, whose fix doesn't widen mayUse", () =>
+    Effect.gen(function*() {
+      const [finding] = yield* decode(
+        boundaryOutput(["~tool-configs", "apps/web/glue.config.ts"], ["platform", "src/platform/index.ts"])
+      )
+      expect(finding?.rule).toBe("forbidden-dependency")
+      expect(finding?.file).toBe("apps/web/glue.config.ts")
+      expect(finding?.fix).not.toContain("mayUse")
+    }))
+
+  it.effect("imports into or out of the tool-config zone are no edges of the map", () =>
+    Effect.gen(function*() {
+      expect(yield* edgesBetween(["web", "apps/web/src/index.ts"], ["~tool-configs", "apps/web/glue.config.ts"])).toEqual([])
+      expect(yield* edgesBetween(["~tool-configs", "apps/web/glue.config.ts"], ["platform", "src/platform/index.ts"])).toEqual([])
+    }))
 })
 
 describe("fallow's base config", () => {

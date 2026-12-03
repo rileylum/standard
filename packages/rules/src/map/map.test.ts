@@ -198,7 +198,8 @@ const cleanConfig = {
       { name: "billing", patterns: ["src/billing/**"], publicFiles: ["src/billing/index.ts", "src/billing/index.js"] },
       { name: "platform~test", patterns: ["src/platform/**/*.{test,spec}.{ts,mts,cts,js,mjs,cjs}"] },
       { name: "platform~testing", patterns: ["src/platform/testing/**"] },
-      { name: "platform", patterns: ["src/platform/**"], publicFiles: ["src/platform/index.ts", "src/platform/index.js"] }
+      { name: "platform", patterns: ["src/platform/**"], publicFiles: ["src/platform/index.ts", "src/platform/index.js"] },
+      { name: "~tool-configs", patterns: ["*.config.{ts,mts,cts,js,mjs,cjs}"] }
     ],
     rules: [
       { from: "billing~test", allow: ["billing", "billing~testing", "platform", "platform~testing"] },
@@ -206,7 +207,8 @@ const cleanConfig = {
       { from: "billing", allow: ["platform"] },
       { from: "platform~test", allow: ["platform", "platform~testing"] },
       { from: "platform~testing", allow: ["platform"] },
-      { from: "platform", allow: [] }
+      { from: "platform", allow: [] },
+      { from: "~tool-configs", allow: [] }
     ],
     coverage: { requireAllFiles: true, allowUnmatched: ["*.config.{ts,mts,cts,js,mjs,cjs}"] }
   }
@@ -245,6 +247,17 @@ describe("toFallowConfig", () => {
       ])
       expect(toFallowConfig(map).boundaries.coverage.allowUnmatched).toEqual(["*.config.{ts,mts,cts,js,mjs,cjs}"])
       expect(toFallowConfig(map, []).boundaries.coverage.allowUnmatched).toEqual(["*.config.{ts,mts,cts,js,mjs,cjs}"])
+    }))
+
+  it.effect("the exempt tool configs are one zone, last, whose rule allows nothing (P12)", () =>
+    Effect.gen(function*() {
+      const { rules, zones } = toFallowConfig(yield* decode(cleanJson), ["apps/ui"]).boundaries
+      expect(zones.at(-1)).toEqual({
+        name: "~tool-configs",
+        patterns: ["*.config.{ts,mts,cts,js,mjs,cjs}", "apps/ui/*.config.{ts,mts,cts,js,mjs,cjs}"]
+      })
+      expect(rules.at(-1)).toEqual({ from: "~tool-configs", allow: [] })
+      expect(rules.some((rule) => rule.allow.includes("~tool-configs"))).toBe(false)
     }))
 
   it.effect("package roots come in name order whatever order they're given in, and never as **", () =>
@@ -354,6 +367,7 @@ describe("toFallowConfig: zones, entries and lifted folders", () => {
     expect(zoneOwner("billing")).toEqual({ module: "billing", part: "module" })
     expect(zoneOwner("billing~test")).toEqual({ module: "billing", part: "test" })
     expect(zoneOwner("acl/fallow~testing")).toEqual({ module: "acl/fallow", part: "testing" })
+    expect(zoneOwner("~tool-configs")).toEqual({ module: "~tool-configs", part: "config" })
   })
 })
 

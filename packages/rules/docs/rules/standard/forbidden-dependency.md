@@ -20,6 +20,9 @@ An import crosses a module boundary that `standard.json` doesn't allow. Each fin
   its own `index.ts`, its own `testing/` folder, and the `testing/` test layers of the modules it may use. Test through `index.ts`, and substitute
   other modules only through test layers.
 - **Production code imports another module's `testing/`:** test helpers are for that module's own tests.
+- **A tool config is on either side:** an exempt `*.config.*` (at the project root or a workspace package's root) is
+  in no module and no `mayUse` can name it. A module may not import one, and one may not import a module; packages
+  from npm are fine. Move the shared code into a module, and import it from there; don't widen the map for it.
 
 **Baselinable:** No. Widening the map is a reviewed change to `standard.json`, not a debt to carry.
 

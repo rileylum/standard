@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem } from "effect"
-import { check, copyFixture, findingsOf, realLayer, write } from "../support/index.ts"
+import { append, check, commitAll, copyFixture, findingsOf, git, realLayer, write } from "../support/index.ts"
 import type { Run } from "../support/index.ts"
 
 /**
@@ -10,6 +10,8 @@ import type { Run } from "../support/index.ts"
 
 /** Each finding as its rule id and file. */
 const placed = (run: Run) => findingsOf(run).map((finding) => [`${finding.engine}:${finding.rule}`, finding.file])
+
+const UNMAPPED_WEB_CONFIG = [["standard:unmapped-file", "apps/web/vite.config.ts"]]
 
 describe("tool configs at a workspace package's root (R23)", () => {
   it.effect("workspace-configs: apps/web/vite.config.ts under packages: [apps/*] → exit 0, no findings", () =>
@@ -50,5 +52,81 @@ describe("tool configs at a workspace package's root (R23)", () => {
         ["standard:unmapped-file", "apps/web/vite.config.ts"]
       ])
       expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("packages: [apps/*, \"!apps/{web,mobile}\"] → the brace exclusion holds: apps/web/vite.config.ts is unmapped", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("workspace-configs")
+      yield* write(root, "pnpm-workspace.yaml", "packages:\n  - apps/*\n  - \"!apps/{web,mobile}\"\n")
+      const run = yield* check(root, ["--format", "json"])
+      expect(placed(run)).toEqual(UNMAPPED_WEB_CONFIG)
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("packages: [\"apps/{web,mobile}\"] → a brace group includes apps/web: exempt", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("workspace-configs")
+      yield* write(root, "pnpm-workspace.yaml", "packages: [\"apps/{web,mobile}\"]\n")
+      const run = yield* check(root, ["--format", "json"])
+      expect(findingsOf(run)).toEqual([])
+      expect(run.code).toBe(0)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("a glob the matcher can't read (\"!apps/[w]eb\") → no package root is exempt: fails closed", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("workspace-configs")
+      yield* write(root, "pnpm-workspace.yaml", "packages:\n  - apps/*\n  - \"!apps/[w]eb\"\n")
+      const run = yield* check(root, ["--format", "json"])
+      expect(placed(run)).toEqual(UNMAPPED_WEB_CONFIG)
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("--affected, only pnpm-workspace.yaml changed (apps/web dropped) → the whole project: the config is reported", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("workspace-configs")
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      yield* write(root, "pnpm-workspace.yaml", "packages: [apps/*, \"!apps/web\"]\n")
+      yield* commitAll(root, "drop apps/web from the workspace")
+      const run = yield* check(root, ["--affected", "--format", "json"])
+      expect(placed(run)).toEqual(UNMAPPED_WEB_CONFIG)
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("a printed unmapped-file fix names the package-root exemption for tool configs", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("workspace-configs")
+      yield* write(root, "apps/web/tools/vite.config.ts", "export default {}\n")
+      const [finding] = findingsOf(yield* check(root, ["--format", "json"]))
+      expect(finding?.fix).toContain("a workspace package's root")
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
+/**
+ * P12: the exempt tool configs are a zone of their own that no module may use and that may use no module. The probe
+ * from review: a config at a package root re-exports a module the importer may not use.
+ */
+describe("the tool-config zone (P12)", () => {
+  it.effect("apps/web/glue.config.ts re-exports src/platform, and web imports it → standard:forbidden-dependency both ways", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("workspace-configs")
+      yield* write(root, "apps/web/glue.config.ts", "export { readEnv } from \"../../src/platform/index.ts\"\n")
+      yield* append(root, "apps/web/src/index.ts", "export { readEnv } from \"../glue.config.ts\"\n")
+      const run = yield* check(root, ["--format", "json"])
+      const forbidden = findingsOf(run).filter((finding) => finding.rule === "forbidden-dependency")
+      expect(forbidden.map((finding) => finding.file).sort()).toEqual(["apps/web/glue.config.ts", "apps/web/src/index.ts"])
+      for (const finding of forbidden) {
+        expect(finding.engine).toBe("standard")
+        expect(finding.fix).not.toContain("mayUse")
+      }
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("a tool config importing a package from npm (effect) → still clean", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("workspace-configs")
+      yield* write(root, "apps/web/vite.config.ts", "import { Effect } from \"effect\"\n\nexport default { run: Effect.void }\n")
+      const run = yield* check(root, ["--format", "json"])
+      expect(findingsOf(run)).toEqual([])
+      expect(run.code).toBe(0)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })

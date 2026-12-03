@@ -149,6 +149,28 @@ const readMap = (root: string) =>
 /** A YAML scalar as written in a packages: list: quotes and a trailing comment taken off. */
 const scalar = (text: string): string => text.replace(/(?:^|\s)#.*$/u, "").trim().replace(/^(["'])(.*)\1$/u, "$2")
 
+/** A flow list's items: split at each comma outside quotes and outside a {a,b} group. */
+const flowItems = (text: string): ReadonlyArray<string> => {
+  const items: Array<string> = []
+  let quote: string | undefined
+  let depth = 0
+  let start = 0
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]
+    if (quote !== undefined) {
+      quote = char === quote ? undefined : quote
+    } else if (char === "\"" || char === "'") {
+      quote = char
+    } else if (char === "{" || char === "}") {
+      depth += char === "{" ? 1 : -1
+    } else if (char === "," && depth === 0) {
+      items.push(text.slice(start, at))
+      start = at + 1
+    }
+  }
+  return [...items, text.slice(start)]
+}
+
 /**
  * The globs under pnpm-workspace.yaml's top-level packages: key, in flow style ([apps/*, protocol]) or as a block
  * sequence (one `- glob` per line). Any other shape gives none, so check exempts no package root: the rule stays as
@@ -163,7 +185,7 @@ const workspaceGlobs = (text: string): ReadonlyArray<string> => {
   const rest = scalar(lines[at]?.replace(/^packages\s*:/u, "") ?? "")
   if (rest !== "") {
     const flow = /^\[(.*)\]$/u.exec(rest)
-    return flow === null ? [] : (flow[1] ?? "").split(",").map(scalar).filter((glob) => glob !== "")
+    return flow === null ? [] : flowItems(flow[1] ?? "").map(scalar).filter((glob) => glob !== "")
   }
   const block: Array<string> = []
   for (const line of lines.slice(at + 1)) {
@@ -179,9 +201,34 @@ const workspaceGlobs = (text: string): ReadonlyArray<string> => {
   return block.filter((glob) => glob !== "")
 }
 
+/**
+ * A glob with its {a,b} groups expanded, innermost first (apps/{web,mobile} → apps/web, apps/mobile), or undefined when
+ * a brace is unbalanced or a group has no comma: syntax the matcher doesn't support.
+ */
+const expandBraces = (glob: string): ReadonlyArray<string> | undefined => {
+  const group = /\{([^{}]*)\}/u.exec(glob)
+  if (group === null) {
+    return /[{}]/u.test(glob) ? undefined : [glob]
+  }
+  const options = (group[1] ?? "").split(",")
+  if (options.length < 2) {
+    return undefined
+  }
+  const before = glob.slice(0, group.index)
+  const after = glob.slice(group.index + group[0].length)
+  const expanded = options.map((option) => expandBraces(`${before}${option}${after}`))
+  return expanded.some((each) => each === undefined) ? undefined : expanded.flatMap((each) => each ?? [])
+}
+
+/**
+ * Glob syntax the matcher reads: *, ? and ** (and {a,b}, expanded before this). Classes ([ab]), extglobs (@(a|b)),
+ * escapes and a ! that isn't the leading exclusion are not, and pnpm would read them differently.
+ */
+const SUPPORTED_GLOB = /^[^[\]()|\\!{}]*$/u
+
 /** One glob segment as a RegExp: * and ? match within the segment, never across a /. */
 const segmentPattern = (segment: string): RegExp =>
-  new RegExp(`^${segment.replaceAll(/[.+^${}()|[\]\\]/gu, String.raw`\$&`).replaceAll("*", ".*").replaceAll("?", ".")}$`, "u")
+  new RegExp(`^${segment.replaceAll(/[.+^$]/gu, String.raw`\$&`).replaceAll("*", ".*").replaceAll("?", ".")}$`, "u")
 
 /** Whether a folder's segments match a pnpm packages glob's: ** matches any number of segments, none included. */
 const matchesGlob = (glob: ReadonlyArray<string>, folder: ReadonlyArray<string>): boolean => {
@@ -204,13 +251,22 @@ const matches = (folder: string) => (glob: ReadonlyArray<string>): boolean => ma
 
 /**
  * The workspace packages' folders, relative to the root: each folder in git's file list that holds a package.json and
- * matches one of pnpm-workspace.yaml's packages: globs and none of its ! exclusions. The root itself is left out (its
- * tool configs are exempt anyway), and so is anything under node_modules.
+ * matches one of pnpm-workspace.yaml's packages: globs and none of its ! exclusions, {a,b} groups expanded. The root
+ * itself is left out (its tool configs are exempt anyway), and so is anything under node_modules. A glob with syntax
+ * the matcher doesn't read gives no roots at all: guessing could exempt a folder pnpm doesn't treat as a package.
  */
 const packageRootsOf = (workspace: string | undefined, seen: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const globs = workspace === undefined ? [] : workspaceGlobs(workspace)
-  const include = globs.filter((glob) => !glob.startsWith("!")).map(globSegments)
-  const exclude = globs.filter((glob) => glob.startsWith("!")).map((glob) => globSegments(glob.slice(1)))
+  const globs = (workspace === undefined ? [] : workspaceGlobs(workspace)).map((glob) => {
+    const negated = glob.startsWith("!")
+    const expanded = expandBraces(negated ? glob.slice(1) : glob)
+    return expanded?.every((each) => SUPPORTED_GLOB.test(each)) === true ? { negated, expanded } : undefined
+  })
+  if (globs.some((glob) => glob === undefined)) {
+    return []
+  }
+  const parsed = globs.flatMap((glob) => glob === undefined ? [] : [glob])
+  const include = parsed.filter((glob) => !glob.negated).flatMap((glob) => glob.expanded.map(globSegments))
+  const exclude = parsed.filter((glob) => glob.negated).flatMap((glob) => glob.expanded.map(globSegments))
   const folders = seen.flatMap((file) =>
     file.endsWith("/package.json") && !file.split("/").includes("node_modules")
       ? [file.slice(0, -"/package.json".length)]

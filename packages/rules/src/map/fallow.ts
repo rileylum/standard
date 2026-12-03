@@ -10,14 +10,23 @@ import type { Module, StandardMap } from "./schema.ts"
 const TEST_SUFFIX = "~test"
 const TESTING_SUFFIX = "~testing"
 
+/**
+ * The generated zone of the exempt tool configs (P12). '~' can't start a module name, so no mayUse can name it: no
+ * module may import a config, and its rule allows nothing, so a config may import no module (packages from npm stay
+ * allowed: boundaries only see project files).
+ */
+const TOOL_CONFIGS_ZONE = "~tool-configs"
+
 interface ZoneOwner {
   readonly module: string
-  readonly part: "module" | "test" | "testing"
+  readonly part: "module" | "test" | "testing" | "config"
 }
 
-/** Which module a generated zone belongs to, and which part of it. */
+/** Which module a generated zone belongs to, and which part of it; the tool-config zone belongs to no module. */
 export const zoneOwner = (zone: string): ZoneOwner =>
-  zone.endsWith(TEST_SUFFIX)
+  zone === TOOL_CONFIGS_ZONE
+    ? { module: zone, part: "config" }
+    : zone.endsWith(TEST_SUFFIX)
     ? { module: zone.slice(0, -TEST_SUFFIX.length), part: "test" }
     : zone.endsWith(TESTING_SUFFIX)
     ? { module: zone.slice(0, -TESTING_SUFFIX.length), part: "testing" }
@@ -141,7 +150,8 @@ const liftedPatterns = (map: StandardMap): ReadonlyArray<string> =>
  * use, plus their testing/); a rule for every zone; and requireAllFiles. Tests, file modules (such as src/main.ts) and
  * each module's entries are entry points. A module under a folder fallow skips by default (coverage/, dist/, build/)
  * is brought back into the analysis. Tool configs at the root, and at the root of each of packageRoots (the workspace
- * packages' folders, relative to the root), are exempt from requireAllFiles.
+ * packages' folders, relative to the root), are exempt from requireAllFiles, and sit in the tool-config zone, after
+ * every module's zones (so a module whose folder holds a config keeps it), whose rule allows nothing.
  * Modules and roots come in name order, so the output depends only on the map's content and the roots.
  */
 export const toFallowConfig = (map: StandardMap, packageRoots: ReadonlyArray<string> = []): FallowConfig => {
@@ -149,13 +159,14 @@ export const toFallowConfig = (map: StandardMap, packageRoots: ReadonlyArray<str
     const module = map.modules[name]
     return module === undefined ? [] : [moduleZones(map, name, module)]
   })
+  const configs = [...ROOT_CONFIGS, ...packageConfigs(packageRoots)]
   const config: FallowConfig = {
     extends: [BASE_CONFIG],
     entry: parts.flatMap((part) => part.entry),
     boundaries: {
-      zones: parts.flatMap((part) => part.zones),
-      rules: parts.flatMap((part) => part.rules),
-      coverage: { requireAllFiles: true, allowUnmatched: [...ROOT_CONFIGS, ...packageConfigs(packageRoots)] }
+      zones: [...parts.flatMap((part) => part.zones), { name: TOOL_CONFIGS_ZONE, patterns: configs }],
+      rules: [...parts.flatMap((part) => part.rules), { from: TOOL_CONFIGS_ZONE, allow: [] }],
+      coverage: { requireAllFiles: true, allowUnmatched: configs }
     }
   }
   const lifted = liftedPatterns(map)

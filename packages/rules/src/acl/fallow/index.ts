@@ -160,9 +160,38 @@ const describeTestImport = (violation: BoundaryViolation, module: string, target
       fix: `Test ${module} through its index.ts, and give it fakes for ${target} through ${module}/testing/.`
     }
 
+/** How a finding names the side of an import that a generated zone stands for. */
+const IMPORTER = {
+  module: (module: string) => module,
+  test: (module: string) => `${module}'s tests`,
+  testing: (module: string) => `${module}/testing/`,
+  config: (module: string) => module
+} satisfies { readonly [part in ReturnType<typeof zoneOwner>["part"]]: (module: string) => string }
+
+/**
+ * An import into or out of the tool-config zone (P12). No mayUse can name the zone, so the fix moves the shared code
+ * into a module rather than widening the map.
+ */
+const describeConfigImport = (violation: BoundaryViolation, from: string, to: string, intoConfig: boolean): Described =>
+  intoConfig
+    ? {
+      message: `${from} imports ${violation.to_path}, a tool config, which no module may import.`,
+      fix: `Move what ${from} needs out of the config into a module ${from} may use, and import it from there.`
+    }
+    : {
+      message: `The tool config ${violation.from_path} imports ${violation.to_path}, in ${to}; a tool config may import no module.`,
+      fix: "Keep the config to its tool's settings and packages from npm; code a module needs belongs in that module."
+    }
+
 const describeBoundary = (violation: BoundaryViolation): Described => {
   const from = zoneOwner(violation.from_zone)
   const to = zoneOwner(violation.to_zone)
+  if (to.part === "config") {
+    return describeConfigImport(violation, IMPORTER[from.part](from.module), to.module, true)
+  }
+  if (from.part === "config") {
+    return describeConfigImport(violation, violation.from_path, to.module, false)
+  }
   if (from.part === "test") {
     return describeTestImport(violation, from.module, to.module)
   }
@@ -205,7 +234,8 @@ const coverageFinding = (violation: typeof CoverageViolation.Type): Finding => (
   file: violation.path,
   severity: severityOf(violation.effective_severity),
   message: `${folderOf(violation.path)} is in no module.`,
-  fix: "Move it into an existing module, or declare a new module for it in standard.json, which is a reviewed change to the map."
+  fix:
+    "Move it into an existing module; if it is a tool config (*.config.*), to the project root or a workspace package's root, where it is exempt; or declare a new module for it in standard.json, which is a reviewed change to the map."
 })
 
 // Every other check.* kind becomes fallow:<issue id>.
@@ -362,16 +392,19 @@ export interface Edge {
   readonly to: string
 }
 
-/** The module-to-module edges in an edges-pass output; imports from tests and testing/ are not uses. */
+/**
+ * The module-to-module edges in an edges-pass output; imports from tests and testing/ are not uses, and imports to or
+ * from the tool-config zone aren't edges of the map (the main pass reports them).
+ */
 const edgesOf = (output: ArchitectureOutput): ReadonlyArray<Edge> => {
   const seen = new Map<string, Edge>()
   for (const violation of output.boundary_violations ?? []) {
     const from = zoneOwner(violation.from_zone)
-    const to = zoneOwner(violation.to_zone).module
-    if (from.part !== "module" || to === from.module) {
+    const to = zoneOwner(violation.to_zone)
+    if (from.part !== "module" || to.part === "config" || to.module === from.module) {
       continue
     }
-    seen.set(JSON.stringify([from.module, to]), { from: from.module, to })
+    seen.set(JSON.stringify([from.module, to.module]), { from: from.module, to: to.module })
   }
   return [...seen.values()].sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to))
 }
@@ -389,16 +422,20 @@ export const decodeEdges = (result: ProcessResult): Effect.Effect<ReadonlyArray<
 
 const join = (root: string, path: string) => `${root.replace(/\/+$/, "")}/${path}`
 
+/** The root pnpm workspace file: its packages: globs decide which package roots' tool configs are exempt. */
+const WORKSPACE_FILE = "pnpm-workspace.yaml"
+
 /**
  * Whether a narrowed run must still look at the whole project, because the change can alter the verdict on files it
  * didn't touch: standard.json (R1: a map edit can change the verdict on every import), any package.json (it decides
- * entry points and dependencies), tsconfig.json or a config it extends (a paths alias decides where an import goes),
- * or a deleted file (it may have been the last user of an export or a file).
+ * entry points and dependencies), pnpm-workspace.yaml (its packages: decide which tool configs are exempt), tsconfig.json
+ * or a config it extends (a paths alias decides where an import goes), or a deleted file (it may have been the last user of an export or a file).
  */
 const needsWholeProject = (ctx: EngineContext): boolean =>
   (ctx.deleted ?? []).length > 0 ||
   (ctx.files ?? []).some((file) =>
-    file === MAP_FILE || file === "package.json" || file.endsWith("/package.json") || (ctx.configs ?? []).includes(file)
+    file === MAP_FILE || file === WORKSPACE_FILE || file === "package.json" || file.endsWith("/package.json") ||
+    (ctx.configs ?? []).includes(file)
   )
 
 /**
