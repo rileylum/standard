@@ -44,15 +44,22 @@ const build = Effect.gen(function*() {
 /** Builds the package once per test run, with the caller's Process; every check waits for it. */
 export const built = Effect.runSync(Effect.cached(build))
 
+interface CheckOptions {
+  readonly ci?: boolean
+  readonly bin?: string
+  /** Environment variables to unset as well, such as NODE_PATH, which pnpm's bin shims set for the test runner. */
+  readonly unset?: ReadonlyArray<string>
+}
+
 /**
  * Runs check in root with CI unset (or set, with ci), so the growth default doesn't follow the test runner's
  * environment.
  */
-export const check = (root: string, args: ReadonlyArray<string> = [], options: { readonly ci?: boolean; readonly bin?: string } = {}) =>
+export const check = (root: string, args: ReadonlyArray<string> = [], options: CheckOptions = {}) =>
   Effect.gen(function*() {
     yield* built
     const proc = yield* Process
-    const env = options.ci === true ? ["CI=true"] : ["-u", "CI"]
+    const env = [...(options.ci === true ? ["CI=true"] : ["-u", "CI"]), ...(options.unset ?? []).flatMap((name) => ["-u", name])]
     const run: Run = yield* proc.run("env", [...env, process.execPath, options.bin ?? BIN, ...args], root)
     return run
   }).pipe(Effect.orDie)

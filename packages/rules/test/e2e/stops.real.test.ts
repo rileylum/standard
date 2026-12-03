@@ -58,6 +58,17 @@ describe("check stops with exit 2 when it can't give a verdict", () => {
       expect(run.code).toBe(2)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("no TypeScript installed in the project → exit 2, saying to install the pinned version", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* FileSystem.FileSystem.use((fs) => fs.remove(`${root}/node_modules/typescript`))
+      // The test runner's NODE_PATH (set by pnpm's bin shim) would lead effect-tsgo to this repo's TypeScript.
+      const run = yield* check(root, [], { unset: ["NODE_PATH"] })
+      expect(run.stderr).toContain("effect-tsgo can't find TypeScript in this project")
+      expect(run.stderr).toContain("pnpm add -D --save-exact typescript@7.0.2")
+      expect(run.code).toBe(2)
+    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("an unknown flag → exit 2", () =>
     Effect.gen(function*() {
       const run = yield* check(yield* copyFixture("clean"), ["--no-such-flag"])

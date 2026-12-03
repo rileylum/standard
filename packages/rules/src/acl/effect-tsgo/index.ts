@@ -1,5 +1,5 @@
 import { createRequire } from "node:module"
-import { Effect, Schema } from "effect"
+import { Effect, Option, Schema } from "effect"
 import type { Engine, EngineFailed, Finding } from "../../findings/index.ts"
 import { FileError, Files } from "../../platform/index.ts"
 import type { Process, ProcessResult } from "../../platform/index.ts"
@@ -35,14 +35,42 @@ const decodeOutput = Schema.decodeUnknownEffect(Schema.fromJsonString(Output))
 
 const failed = failure(ENGINE)
 
+/** The TypeScript version this package pins, from its own install: the version a project must declare. */
+const pinnedTypescript = (): string =>
+  Schema.decodeUnknownOption(Schema.Struct({ version: Schema.String }))(createRequire(import.meta.url)("typescript/package.json")).pipe(
+    Option.match({ onNone: () => "the version @standard/rules pins", onSome: (manifest) => manifest.version })
+  )
+
+/** effect-tsgo prints this (on stdout) when the project has no TypeScript install it can use. */
+const NO_TYPESCRIPT = /Unable to discover an installed typescript/u
+
+/** What effect-tsgo said when it printed no JSON: stderr, else stdout, where it writes its own errors. */
+const toolMessage = (result: ProcessResult): string => result.stderr.trim() || result.stdout.trim()
+
+/** Why effect-tsgo couldn't run, said as what to do: a missing TypeScript install gets its own message. */
+const notRun = (result: ProcessResult, fallback: string): EngineFailed => {
+  const said = toolMessage(result)
+  if (NO_TYPESCRIPT.test(said)) {
+    const version = pinnedTypescript()
+    return failed(
+      "effect-tsgo can't find TypeScript in this project, so the Effect diagnostics can't run: it uses the project's " +
+        `own TypeScript. Declare "typescript": "${version}" in the root package.json's devDependencies and install it ` +
+        `(pnpm add -D --save-exact typescript@${version}).`
+    )
+  }
+  return failed(`${fallback}: ${said || "no output"}`)
+}
+
 /** Turns the tool's JSON into effect:<name> findings; anything else it prints is EngineFailed. */
 export const decode = (result: ProcessResult, root: string): Effect.Effect<ReadonlyArray<Finding>, EngineFailed> => {
   if (result.code !== 0 && result.code !== 1) {
-    return Effect.fail(failed(`effect-tsgo exited ${result.code}: ${result.stderr.trim() || result.stdout.trim()}`))
+    return Effect.fail(notRun(result, `effect-tsgo exited ${result.code}`))
   }
   return decodeOutput(result.stdout).pipe(
     Effect.mapError((error) =>
-      failed(`unreadable effect-tsgo output (exit ${result.code}): ${result.stderr.trim() || error.message}`)
+      result.stderr.trim() === "" && result.stdout.trim() === ""
+        ? failed(`unreadable effect-tsgo output (exit ${result.code}): ${error.message}`)
+        : notRun(result, `unreadable effect-tsgo output (exit ${result.code})`)
     ),
     Effect.map((output) =>
       output.diagnostics.flatMap((diagnostic): ReadonlyArray<Finding> =>

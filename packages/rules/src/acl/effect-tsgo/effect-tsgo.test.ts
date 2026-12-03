@@ -46,6 +46,28 @@ describe("acl/effect-tsgo decode", () => {
       expect(error._tag).toBe("EngineFailed")
       expect(error.message).toContain("DiscoveryError")
     }))
+
+  it.effect("no TypeScript in the project (DiscoveryError on stdout, exit 1) → EngineFailed saying to install it", () =>
+    Effect.gen(function*() {
+      const stdout = [
+        "[10:44:40.112] ERROR (#1): DiscoveryError: Unable to discover an installed typescript binary.",
+        "    at /pkg/node_modules/@effect/tsgo/dist/effect-tsgo.cjs:61272:116",
+        ""
+      ].join("\n")
+      const error = yield* Effect.flip(decode({ stdout, stderr: "", code: 1 }, ROOT))
+      expect(error._tag).toBe("EngineFailed")
+      expect(error.message).toBe(
+        "effect-tsgo can't find TypeScript in this project, so the Effect diagnostics can't run: it uses the project's own " +
+          "TypeScript. Declare \"typescript\": \"7.0.2\" in the root package.json's devDependencies and install it " +
+          "(pnpm add -D --save-exact typescript@7.0.2)."
+      )
+    }))
+
+  it.effect("other output that isn't JSON is quoted from stdout when stderr is empty", () =>
+    Effect.gen(function*() {
+      const error = yield* Effect.flip(decode({ stdout: "panic: something broke\n", stderr: "", code: 1 }, ROOT))
+      expect(error.message).toBe("unreadable effect-tsgo output (exit 1): panic: something broke")
+    }))
 })
 
 const OutputJson = Schema.fromJsonString(Output)
