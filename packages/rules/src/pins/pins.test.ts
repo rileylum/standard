@@ -45,7 +45,7 @@ describe("pins.check: unpinned-dependency", () => {
     })
   }
 
-  for (const spec of ["4.1.7", "workspace:*"]) {
+  for (const spec of ["4.2.0", "workspace:*"]) {
     it(`"${spec}" gives none`, () => {
       expect(check([root({ left: spec })], { typescript: TYPESCRIPT })).toEqual([])
     })
@@ -236,13 +236,13 @@ describe("pins.check: effect-version", () => {
     ])
   })
 
-  it(`effect: "4.1.7" gives none, in any package.json`, () => {
-    const nested = pkg("packages/a/package.json", { devDependencies: { effect: "4.1.7" } })
-    expect(check([root({ effect: "4.1.7" }), nested], { typescript: TYPESCRIPT })).toEqual([])
+  it(`effect: "4.2.0" gives none, in any package.json`, () => {
+    const nested = pkg("packages/a/package.json", { devDependencies: { effect: "4.2.0" } })
+    expect(check([root({ effect: "4.2.0" }), nested], { typescript: TYPESCRIPT })).toEqual([])
   })
 
   it("effect at a range is unpinned and not an exact 4.x version", () => {
-    const nested = pkg("packages/a/package.json", { dependencies: { effect: "^4.1.7" } })
+    const nested = pkg("packages/a/package.json", { dependencies: { effect: "^4.2.0" } })
     expect(check([root({}), nested], { typescript: TYPESCRIPT }).map((f) => [f.rule, f.file])).toEqual([
       ["unpinned-dependency", "packages/a/package.json"],
       ["effect-version", "packages/a/package.json"]
@@ -258,7 +258,7 @@ describe("pins.check: typescript-version", () => {
   })
 
   it("no typescript gives one, on package.json", () => {
-    const findings = check([pkg("package.json", { dependencies: { effect: "4.1.7" } })], { typescript: "7.0.2" })
+    const findings = check([pkg("package.json", { dependencies: { effect: "4.2.0" } })], { typescript: "7.0.2" })
     expect(ruleIds(findings)).toEqual(["standard:typescript-version"])
     expect(findings[0]?.file).toBe("package.json")
     expect(findings[0]?.line).toBeUndefined()
@@ -294,7 +294,7 @@ describe("pins.parse and pins.read", () => {
     Effect.gen(function*() {
       const error = yield* Effect.flip(parse("package.json", `{ "dependencies": { "effect": 4 } }`))
       expect(error.message).toContain("package.json: dependencies.effect: ")
-      expect(error.message).toContain(`"effect": "4.1.7"`)
+      expect(error.message).toContain(`"effect": "4.2.0"`)
     }))
 
   it.effect("no package.json at the root gives PackageJsonMissing", () =>

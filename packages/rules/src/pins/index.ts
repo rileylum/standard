@@ -47,7 +47,7 @@ const readable = (file: string, message: string): string => {
   const where = [...(located?.at ?? "").matchAll(/\["((?:[^"\\]|\\.)*)"\]/gu)].map((match) => match[1] ?? "").join(".")
   return located?.what === undefined || where === ""
     ? `${file}: ${message}`
-    : `${file}: ${where}: ${located.what}. Each dependency section maps a package name to a version string, e.g. "effect": "4.1.7".`
+    : `${file}: ${where}: ${located.what}. Each dependency section maps a package name to a version string, e.g. "effect": "4.2.0".`
 }
 
 /** Parses one package.json's text. */
@@ -223,7 +223,7 @@ const effectVersion = (pkg: PackageJson, dep: Dependency): Finding =>
     dep,
     rule: "effect-version",
     message: `effect is ${said(dep)}; the standard needs an exact Effect 4.x version.`,
-    fix: `Declare effect at an exact 4.x version (e.g. "4.1.7"), and move any Effect 3 code to the v4 APIs.`
+    fix: `Declare effect at an exact 4.x version (e.g. "4.2.0"), and move any Effect 3 code to the v4 APIs.`
   })
 
 const typescriptVersion = (pkg: PackageJson, dep: Dependency | undefined, typescript: string): Finding =>
