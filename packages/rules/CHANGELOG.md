@@ -22,6 +22,22 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.1.1 — 2026-12-03
+
+No rule is new or stricter, and no engine moved, so nothing needs baselining on upgrade.
+
+- effect 4.2.0: the package itself now runs on `effect`, `@effect/platform-node` and `@effect/vitest` 4.2.0
+  (which adds `effect/ui`). Consumers stay free to declare any exact 4.x `effect`; `standard:effect-version` asks
+  only for an exact 4.x, as before.
+- `standard:unmapped-file` exempts more: in a pnpm workspace, a `*.config.ts` (`.mts`, `.cts`, `.js`, `.mjs`,
+  `.cjs`) at the root of each workspace package (a folder with a `package.json` that a `packages:` glob of the root
+  `pnpm-workspace.yaml` matches) belongs to no module, like one at the project root. So `apps/ui/vite.config.ts`
+  needs no module; `apps/ui/tools/vite.config.ts` still does.
+- Changed messages: `standard:effect-version`'s fix, and the hint printed for an unreadable dependency section of a
+  `package.json`, give `"4.2.0"` as their example version instead of `"4.1.7"`.
+- Docs: the `effect-v4-only` ADR names effect's real subpaths (`effect/http`, `effect/rpc`, `effect/ui`, …) instead
+  of `effect/unstable/*`.
+
 ## 0.1.0 — 2026-12-03
 
 First release: `check` and `check --affected` over four engines, one finding format, one baseline.
