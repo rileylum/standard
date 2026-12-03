@@ -6,10 +6,12 @@ import {
   findingsOf,
   freePort,
   git,
+  postStatus,
   read,
   realLayer,
   renderSkeleton,
   rulesOf,
+  runOnce,
   runUntilOk,
   SKELETON_NAME,
   skeletonTag,
@@ -47,6 +49,21 @@ await Effect.runPromise(program.pipe(Effect.scoped, Effect.provide(Protocol)))
 /** The client sits at apps/server's package root, outside every module, where effect and the protocol resolve. */
 const CLIENT_FILE = "apps/server/hello-client.ts"
 
+/**
+ * Writes the client, starts the rendered server on a free port and waits until the client gets its greeting (its
+ * retries cover the server's start); returns the port. The client file goes when the scope closes, and the server too.
+ */
+const serveWithClient = (root: string) =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const port = String(yield* freePort)
+    yield* write(root, CLIENT_FILE, CLIENT)
+    yield* Effect.addFinalizer(() => fs.remove(`${root}/${CLIENT_FILE}`).pipe(Effect.orDie))
+    yield* startProcess("node", ["apps/server/src/main.ts"], root, { PORT: port })
+    expect(yield* runUntilOk("node", [CLIENT_FILE], root, { PORT: port })).toBe("Hello, probe!\n")
+    return port
+  })
+
 layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excludeTestServices: true })("the template's server", (it) => {
   it.effect("the project pins @standard/rules at the tag it was rendered from", () =>
     Effect.gen(function*() {
@@ -68,22 +85,37 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
       expect(run.code).toBe(0)
     }), 120_000)
 
-  it.effect("pnpm test → exit 0", () =>
+  it.effect("pnpm test → exit 0, run once", () =>
     Effect.gen(function*() {
-      const output = yield* runUntilOk("pnpm", ["test"], yield* Project, {})
-      expect(output).toContain("passed")
+      const run = yield* runOnce("pnpm", ["test"], yield* Project)
+      expect(run.stdout).toContain("passed")
+      expect(run.code).toBe(0)
     }), 120_000)
 
   it.effect("the server answers Hello over /rpc: Hello, probe!", () =>
     Effect.gen(function*() {
+      yield* serveWithClient(yield* Project)
+    }), 60_000)
+
+  it.effect("the server's request policy (P11): 415, 403 and a body limit on /rpc, while the client still gets its greeting", () =>
+    Effect.gen(function*() {
       const root = yield* Project
-      const fs = yield* FileSystem.FileSystem
-      const port = String(yield* freePort)
-      yield* write(root, CLIENT_FILE, CLIENT)
-      yield* Effect.addFinalizer(() => fs.remove(`${root}/${CLIENT_FILE}`).pipe(Effect.orDie))
-      yield* startProcess("node", ["apps/server/src/main.ts"], root, { PORT: port })
-      const stdout = yield* runUntilOk("node", [CLIENT_FILE], root, { PORT: port })
-      expect(stdout).toBe("Hello, probe!\n")
+      // Every call below runs on a server that is up.
+      const port = yield* serveWithClient(root)
+
+      const json = { "content-type": "application/json" }
+      // Refused before the body is read, so any body will do.
+      const call = JSON.stringify({ name: "probe" })
+      expect(yield* postStatus(port, { path: "/rpc", headers: { "content-type": "text/plain" }, body: call })).toBe(415)
+      expect(yield* postStatus(port, { path: "/rpc", headers: { ...json, origin: "https://evil.example" }, body: call })).toBe(403)
+
+      const big = JSON.stringify({ padding: "x".repeat(2 * 1024 * 1024) })
+      expect(yield* postStatus(port, { path: "/rpc", headers: json, body: big })).toBe(413)
+      // Without a Content-Length the size shows only while reading: refused, never answered as a success.
+      const chunked = yield* postStatus(port, { path: "/rpc", headers: json, body: big, chunked: true })
+      expect(chunked === "closed" || chunked >= 400).toBe(true)
+
+      expect(yield* runOnce("node", [CLIENT_FILE], root, { PORT: port })).toMatchObject({ code: 0, stdout: "Hello, probe!\n" })
     }), 60_000)
 
   it.effect("server/hello importing server/main → standard:forbidden-dependency", () =>
@@ -94,6 +126,24 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
       yield* append(root, file, "import \"../main.ts\"\n")
       const run = yield* check(root, ["--format", "json"])
       expect(rulesOf(run)).toContain("standard:forbidden-dependency")
+      expect(run.code).toBe(1)
+    }), 120_000)
+
+  it.effect("the review's probe: apps/server/glue.config.ts re-exports server/platform to server/hello → standard:forbidden-dependency (P12)", () =>
+    Effect.gen(function*() {
+      const root = yield* Project
+      const fs = yield* FileSystem.FileSystem
+      const glue = "apps/server/glue.config.ts"
+      const file = "apps/server/src/hello/index.ts"
+      yield* Effect.addFinalizer(() =>
+        fs.remove(`${root}/${glue}`).pipe(Effect.orDie, Effect.andThen(git(root, ["checkout", "--", file])), Effect.asVoid)
+      )
+      yield* write(root, glue, "export { layer } from \"./src/platform/index.ts\"\n")
+      yield* append(root, file, "export { layer } from \"../../glue.config.ts\"\n")
+      const run = yield* check(root, ["--format", "json"])
+      const forbidden = findingsOf(run).filter((finding) => finding.rule === "forbidden-dependency")
+      expect(forbidden.map((finding) => finding.file).sort()).toEqual([glue, file])
+      expect(forbidden.every((finding) => finding.fix?.includes("mayUse") === false)).toBe(true)
       expect(run.code).toBe(1)
     }), 120_000)
 })

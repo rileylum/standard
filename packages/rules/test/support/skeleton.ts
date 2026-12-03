@@ -1,3 +1,4 @@
+import { request } from "node:http"
 import { createServer } from "node:net"
 import { Effect, FileSystem, Path, Schedule, Schema } from "effect"
 import type { Scope } from "effect"
@@ -111,7 +112,40 @@ export const startProcess = (
     yield* spawner.spawn(ChildProcess.make(cmd, args, { cwd, env, extendEnv: true }))
   }).pipe(Effect.orDie)
 
-/** Runs a command with extra environment variables until it exits 0 (for a server still starting); returns stdout. */
+/** Runs a command once with extra environment variables and returns how it ended: the exit code and its output. */
+export const runOnce = (cmd: string, args: ReadonlyArray<string>, cwd: string, env: Record<string, string> = {}) =>
+  Effect.gen(function*() {
+    const process = yield* Process
+    const vars = Object.entries(env).map(([name, value]) => `${name}=${value}`)
+    return yield* process.run("env", [...vars, cmd, ...args], cwd)
+  }).pipe(Effect.orDie)
+
+/** A raw request to a local server: its status, or "closed" when the server closed the connection without one. */
+interface RawPost {
+  readonly path: string
+  readonly headers: Record<string, string>
+  readonly body: string
+  /** Sent in two chunks with no Content-Length. */
+  readonly chunked?: boolean
+}
+
+export const postStatus = (port: string, { body, chunked, headers, path }: RawPost): Effect.Effect<number | "closed"> =>
+  Effect.callback<number | "closed">((resume) => {
+    const req = request({ host: "127.0.0.1", port, path, method: "POST", headers }, (response) => {
+      response.resume()
+      resume(Effect.succeed(response.statusCode ?? 0))
+    })
+    req.on("error", () => resume(Effect.succeed("closed")))
+    if (chunked === true) {
+      // Two writes and no Content-Length: sent chunked, so the server can only find the size by reading.
+      req.write(body.slice(0, body.length / 2))
+      req.end(body.slice(body.length / 2))
+    } else {
+      req.end(body)
+    }
+  })
+
+/** Runs a command with extra environment variables until it exits 0, for a client while its server starts; returns stdout. */
 export const runUntilOk = (cmd: string, args: ReadonlyArray<string>, cwd: string, env: Record<string, string>) =>
   Effect.gen(function*() {
     const process = yield* Process
