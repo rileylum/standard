@@ -1,6 +1,6 @@
 import { expect, layer } from "@effect/vitest"
 import { Context, Effect, FileSystem, Layer } from "effect"
-import { append, check, findingsOf, git, realLayer, renderSkeleton, rulesOf, runUntilOk, SKELETON_NAME } from "../support/index.ts"
+import { append, check, findingsOf, git, realLayer, renderSkeleton, rulesOf, runOnce, SKELETON_NAME } from "../support/index.ts"
 
 /**
  * The template's apps/ui, end to end: one project rendered from a tagged clone and installed for real, then checked
@@ -24,17 +24,18 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
       expect(run.code).toBe(0)
     }), 120_000)
 
-  it.effect("pnpm test → exit 0", () =>
+  it.effect("pnpm test → exit 0, run once", () =>
     Effect.gen(function*() {
-      const output = yield* runUntilOk("pnpm", ["test"], yield* Project, {})
-      expect(output).toContain("passed")
+      const run = yield* runOnce("pnpm", ["test"], yield* Project)
+      expect(run.stdout).toContain("passed")
+      expect(run.code).toBe(0)
     }), 120_000)
 
-  it.effect("pnpm build → apps/ui/dist/index.html", () =>
+  it.effect("pnpm build → exit 0, run once, and apps/ui/dist/index.html", () =>
     Effect.gen(function*() {
       const root = yield* Project
       const fs = yield* FileSystem.FileSystem
-      yield* runUntilOk("pnpm", ["build"], root, {})
+      expect((yield* runOnce("pnpm", ["build"], root)).code).toBe(0)
       expect(yield* fs.exists(`${root}/apps/ui/dist/index.html`)).toBe(true)
     }), 120_000)
 
@@ -46,6 +47,18 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
       yield* append(root, file, `import "@${SKELETON_NAME}/server"\n`)
       const run = yield* check(root, ["--format", "json"])
       expect(rulesOf(run)).toContain("fallow:unresolved-import")
+      expect(run.code).toBe(1)
+    }), 120_000)
+
+  it.effect(`ui/hello importing @${SKELETON_NAME}/protocol (not in its mayUse) → standard:forbidden-dependency, by package name`, () =>
+    Effect.gen(function*() {
+      const root = yield* Project
+      const file = "apps/ui/src/hello/index.ts"
+      yield* Effect.addFinalizer(() => git(root, ["checkout", "--", file]).pipe(Effect.asVoid))
+      yield* append(root, file, `import "@${SKELETON_NAME}/protocol"\n`)
+      const run = yield* check(root, ["--format", "json"])
+      expect(findingsOf(run).filter((finding) => finding.rule === "forbidden-dependency").map((finding) => finding.file))
+        .toEqual([file])
       expect(run.code).toBe(1)
     }), 120_000)
 })

@@ -35,7 +35,11 @@ export const Hello = Html.component({
   init: () => ({ name: "", greeting: null, error: null }),
   update: {
     UpdatedName: ($, { name }) => $.evolve({ name }),
-    SubmittedGreetForm: ($) => $.evolve({ error: null }).run(Greet.make({ name: $.model.name })),
+    // A blank name never reaches the server; each Greet clears the last outcome, so only the new one shows.
+    SubmittedGreetForm: ($) =>
+      $.model.name.trim() === ""
+        ? $.evolve({ greeting: null, error: "Enter a name." })
+        : $.evolve({ greeting: null, error: null }).run(Greet.make({ name: $.model.name })),
     SucceededGreet: ($, { greeting }) => $.evolve({ greeting }),
     FailedGreet: ($, { reason }) => $.evolve({ error: reason })
   },
