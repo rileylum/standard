@@ -153,6 +153,14 @@ describe("fix text", () => {
       ])
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("unsupported-file's fix says to keep UI code out of the project, not out of a module", () =>
+    Effect.gen(function*() {
+      const run = yield* check(yield* copyFixture("violations/unsupported-file"), ["--format", "json"])
+      expect(findingsOf(run).map((finding) => finding.fix)).toEqual([
+        expect.stringContaining("keep UI code out of the project check runs on (e.g. a separate package")
+      ])
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("a fallow finding's See: is the doc the package ships, not fallow's site", () =>
     Effect.gen(function*() {
       const run = yield* check(yield* copyFixture("violations/fallow-unused-export"))
