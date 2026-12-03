@@ -23,7 +23,7 @@ pinned this way.
 `@standard/rules` itself must name a release, because the baseline growth check reads the standard's version from
 its spec: a `v<semver>` tag, an exact version (`0.1.0`) or `npm:@standard/rules@<exact>`. A commit pin or a
 `file:`/`link:` path names no version, so they are reported too; `workspace:*` is allowed, for the standard's own
-repo.
+repo. For `@standard/rules` the finding's fix names a release tag only, never a commit sha.
 `peerDependencies` are not checked: a peer range states what a package works with, not what gets installed.
 
 **Overrides:** an override replaces a dependency's spec for the whole install, so `check` holds every override pnpm

@@ -120,6 +120,16 @@ describe("pins.check: unpinned-dependency", () => {
   })
 })
 
+describe("pins.check: @standard/rules's fix", () => {
+  it("unpinned → the fix names a release tag and never suggests a commit sha, which is itself an error", () => {
+    for (const findings of [standardAt("main"), standardSpec("^0.1.0")]) {
+      expect(findings.map((finding) => finding.rule)).toEqual(["unpinned-dependency"])
+      expect(findings[0]?.fix).toContain("#v0.1.0")
+      expect(findings[0]?.fix).not.toMatch(/\bsha\b/u)
+    }
+  })
+})
+
 interface OverrideFields {
   readonly pnpm?: { readonly overrides: Readonly<Record<string, string>> }
   readonly resolutions?: Readonly<Record<string, string>>

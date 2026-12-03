@@ -106,9 +106,6 @@ export const readWorkspace = (root: string): Effect.Effect<Workspace | undefined
  */
 const gitPinned = (ref: string | undefined): boolean => ref !== undefined && (isCommitSha(ref) || isVersionTag(ref))
 
-/** The standard itself, which the growth check reads its version from. */
-const STANDARD = "@standard/rules"
-
 /** Exact versions, workspace:* (or an exact workspace: version), local paths, npm aliases at an exact version, and git commits or v<semver> tags. */
 export const isPinned = (spec: string): boolean => {
   const parsed = parseSpec(spec)
@@ -171,13 +168,22 @@ const finding = ({ pkg, dep, rule, message, fix }: Problem): Finding => {
   return line === undefined ? result : { ...result, line }
 }
 
+/** The standard itself, which the growth check reads its version from. */
+const STANDARD = "@standard/rules"
+
+/** How to pin the standard: only a release names the version the growth check reads, so a commit sha won't do. */
+const STANDARD_FIX =
+  `Pin ${STANDARD} to a release tag, e.g. "…/standard.git#v0.1.0&path:packages/rules", or an exact version such as "0.1.0"; not a commit, branch or local path.`
+
 const unpinned = (pkg: PackageJson, dep: Dependency): Finding =>
   finding({
     pkg,
     dep,
     rule: "unpinned-dependency",
     message: `${dep.name} is ${said(dep)}, which is not an exact version.`,
-    fix: `Pin ${dep.name} to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a v<semver> tag (#v1.2.3) or a full 40-character commit sha.`
+    fix: dep.name === STANDARD
+      ? STANDARD_FIX
+      : `Pin ${dep.name} to the exact version you have installed (e.g. "1.2.3", no ^ or ~), or a git dependency to a v<semver> tag (#v1.2.3) or a full 40-character commit sha.`
   })
 
 /**
@@ -200,7 +206,7 @@ const standardUnversioned = (pkg: PackageJson, dep: Dependency, why: string): Fi
     rule: "unpinned-dependency",
     message: `${STANDARD} is ${said(dep)}: ${why}. The standard must be pinned to a ` +
       "release, because the baseline growth check reads the standard's version from it.",
-    fix: `Pin ${STANDARD} to a release tag, e.g. "…/standard.git#v0.1.0&path:packages/rules", or an exact version such as "0.1.0"; not a commit, branch or local path.`
+    fix: STANDARD_FIX
   })
 
 /** The standard-specific finding for a dependency, if it is @standard/rules at a spec the growth check can't read. */
