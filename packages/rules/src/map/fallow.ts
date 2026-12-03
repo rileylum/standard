@@ -42,7 +42,7 @@ interface FallowConfig {
   readonly boundaries: {
     readonly zones: ReadonlyArray<FallowZone>
     readonly rules: ReadonlyArray<FallowRule>
-    readonly coverage: { readonly requireAllFiles: true }
+    readonly coverage: { readonly requireAllFiles: true; readonly allowUnmatched: ReadonlyArray<string> }
   }
 }
 
@@ -106,6 +106,13 @@ const moduleZones = (map: StandardMap, name: string, module: Module): ModuleConf
 }
 
 /**
+ * Tool configs at the project root (vitest.config.ts, vite.config.ts and so on) belong to no module, and need none:
+ * they may stay out of every zone. A single * stays within one path segment, so a config in a subfolder still must be
+ * in a module.
+ */
+const ROOT_CONFIGS: ReadonlyArray<string> = ["*.config.{ts,mts,cts,js,mjs,cjs}"]
+
+/**
  * Folders fallow leaves out of analysis by default (its ignorePatterns defaults that are folders it can lift). A
  * declared module under one would pass every check unseen, so the config brings it back with a `!` exception.
  */
@@ -140,7 +147,7 @@ export const toFallowConfig = (map: StandardMap): FallowConfig => {
     boundaries: {
       zones: parts.flatMap((part) => part.zones),
       rules: parts.flatMap((part) => part.rules),
-      coverage: { requireAllFiles: true }
+      coverage: { requireAllFiles: true, allowUnmatched: [...ROOT_CONFIGS] }
     }
   }
   const lifted = liftedPatterns(map)

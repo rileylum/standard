@@ -12,6 +12,10 @@ A source file that fallow analyses sits in no module of `standard.json`.
 **What it catches:** code added outside the context map. Every file fallow sees must belong to a module, so a new
 folder can't quietly escape the boundary rules (fallow's `boundaries.coverage.requireAllFiles`).
 
+**Root tool configs are exempt:** a file at the project root named `*.config.ts`, `.mts`, `.cts`, `.js`, `.mjs` or
+`.cjs` (`vitest.config.ts`, `vite.config.ts`, `eslint.config.mjs` and so on) belongs to no module and isn't
+reported. A config file in a subfolder, such as `tools/vite.config.ts`, still has to be in a module.
+
 **Example:** `src/reports/ is in no module.`
 
 **Fix:** move the file into an existing module. If it really is a new module, that is a widening of the map: declare

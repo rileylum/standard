@@ -130,7 +130,7 @@ every run. Every way the map and the tree can disagree is a finding:
 
 | Drift | Rule |
 | --- | --- |
-| a file in no module | `standard:unmapped-file` |
+| a file in no module (a tool config at the root, such as `vitest.config.ts`, is exempt) | `standard:unmapped-file` |
 | a module whose folder is gone | `standard:missing-module` |
 | an allowed edge no import uses | `standard:unused-dependency` |
 | an import the map doesn't allow | `standard:forbidden-dependency` |

@@ -101,6 +101,14 @@ describe("acl/fallow decode on recordings", () => {
       expect(findings[0]?.message).toBe("A test in billing imports src/billing/internal.ts, which is internal to billing.")
     }))
 
+  it.effect("map-unmapped-config: root tool configs are in no module and pass; one in a subfolder is unmapped (R23)", () =>
+    Effect.gen(function*() {
+      const findings = yield* decode(recordings["violations/map-unmapped-config"])
+      expect(findings.map((finding) => `${finding.engine}:${finding.rule} ${finding.file}`)).toEqual([
+        "standard:unmapped-file tools/vite.config.ts"
+      ])
+    }))
+
   it.effect("each fallow fixture gives exactly its rule", () =>
     Effect.gen(function*() {
       expect(rulesOf(yield* decode(recordings["violations/fallow-high-cognitive-complexity"]))).toEqual([
@@ -233,7 +241,7 @@ describe("acl/fallow engine", () => {
         bin: { pkg: "fallow", bin: "fallow" }
       }])
       const written = JSON.parse(yield* (yield* Files).read(`${ROOT}/.standard/fallow.json`))
-      expect(written.boundaries.coverage).toEqual({ requireAllFiles: true })
+      expect(written.boundaries.coverage).toEqual({ requireAllFiles: true, allowUnmatched: ["*.config.{ts,mts,cts,js,mjs,cjs}"] })
       expect(written.boundaries.rules).toContainEqual({ from: "billing", allow: ["platform"] })
     }).pipe(Effect.provide(fakes(() => recordings.clean))))
 

@@ -11,6 +11,7 @@ import fallowUnusedExport from "./recordings/violations__fallow-unused-export.js
 import mapForbiddenImport from "./recordings/violations__map-forbidden-import.json" with { type: "json" }
 import mapMissingModule from "./recordings/violations__map-missing-module.json" with { type: "json" }
 import mapSpecReachesInternal from "./recordings/violations__map-spec-reaches-internal.json" with { type: "json" }
+import mapUnmappedConfig from "./recordings/violations__map-unmapped-config.json" with { type: "json" }
 import mapTestReachesInternal from "./recordings/violations__map-test-reaches-internal.json" with { type: "json" }
 import mapUnmappedFolder from "./recordings/violations__map-unmapped-folder.json" with { type: "json" }
 
@@ -19,6 +20,7 @@ export const recordings = {
   clean,
   "violations/map-missing-module": mapMissingModule,
   "violations/map-unmapped-folder": mapUnmappedFolder,
+  "violations/map-unmapped-config": mapUnmappedConfig,
   "violations/map-forbidden-import": mapForbiddenImport,
   "violations/map-test-reaches-internal": mapTestReachesInternal,
   "violations/map-spec-reaches-internal": mapSpecReachesInternal,

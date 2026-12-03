@@ -55,6 +55,7 @@ const VIOLATIONS = {
   "map-module-cycle": "standard:module-cycle",
   "map-spec-reaches-internal": "standard:forbidden-dependency",
   "map-test-reaches-internal": "standard:forbidden-dependency",
+  "map-unmapped-config": "standard:unmapped-file",
   "map-unmapped-folder": "standard:unmapped-file",
   "oxlint-anti-slop-effect-no-manual-effect-error-tag": "oxlint:anti-slop-effect/no-manual-effect-error-tag",
   "oxlint-anti-slop-effect-no-manual-tag-comparison": "oxlint:anti-slop-effect/no-manual-tag-comparison",

@@ -17,7 +17,8 @@ unrestricted unless `requireAllFiles` is on, and a zone with no rule is allow-al
   `@standard/rules/fallow/base.json` and holds, per folder module: a zone whose only public file is `index.ts`, a test
   zone (its tests may use only the module's own `index.ts` and `testing/`, and the `testing/` test layers of the
   modules it may use) and a `testing/` zone, both listed before the module's own zone; a rule for every zone; and
-  `requireAllFiles`. A module's test files are the ones Vitest finds by default, `*.test.*` and `*.spec.*` (in every
+  `requireAllFiles`, which exempts only tool configs at the project root (`*.config.{ts,mts,cts,js,mjs,cjs}`). A
+  module's test files are the ones Vitest finds by default, `*.test.*` and `*.spec.*` (in every
   extension `check` type-checks), so neither name lets a test past the module's `index.ts`. Test files and
   entry-file modules are fallow entry points.
 - A module's optional `entries` are the files a tool loads by path (plugins, scripts), each named on its own: an

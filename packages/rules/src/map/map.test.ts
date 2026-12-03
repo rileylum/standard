@@ -186,7 +186,7 @@ const cleanConfig = {
       { from: "platform~testing", allow: ["platform"] },
       { from: "platform", allow: [] }
     ],
-    coverage: { requireAllFiles: true }
+    coverage: { requireAllFiles: true, allowUnmatched: ["*.config.{ts,mts,cts,js,mjs,cjs}"] }
   }
 }
 
