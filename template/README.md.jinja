@@ -3,7 +3,8 @@
 Two apps and the protocol between them:
 
 - `apps/server`: the server, on Node with Effect (RPC over HTTP on `/rpc`, on `HOST` or 127.0.0.1 and `PORT` or
-  3000). It takes JSON from its own origin only, with bodies up to 1 MiB.
+  3000). It answers only requests addressed to this machine (`localhost`, `127.0.0.1`, `[::1]` or `HOST`), takes
+  POSTs only as JSON, and reads bodies up to 1 MiB.
 - `apps/ui`: the UI, on Effect UI and Vite.
 - `protocol`: the RPCs both apps share.
 
@@ -24,7 +25,7 @@ lists files through git, so commit before the first `pnpm check`.
 ## Develop
 
 ```sh
-pnpm dev       # the server on :3000 and the UI on Vite's port; Vite sends /rpc to the server's HOST and PORT
+pnpm dev       # the server on :3000 and the UI on Vite's port; Vite sends /rpc to the server's HOST (127.0.0.1) and PORT
 pnpm test      # every module's tests
 pnpm check     # the standard's rules: types, Effect diagnostics, lint, module boundaries
 ```

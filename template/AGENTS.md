@@ -22,6 +22,9 @@ Run `pnpm check` and fix every error it reports. Each error says what's wrong, h
 explains the rule. Then run `pnpm test`. Don't add inline suppressions (`oxlint-disable`, `@ts-expect-error`,
 `fallow-ignore`, …): `check` reports them as errors of their own.
 
+`check` also prints `effect:unstableApiUsage` warnings. They are expected: this project uses Effect's unstable APIs on
+purpose, as `docs/adr/effect-unstable-apis.md` records. Leave them; don't try to replace those APIs.
+
 ## The rules
 
 - The module map is `standard.json`. Every source file belongs to one module, and a module imports only the modules
@@ -46,8 +49,20 @@ explains the rule. Then run `pnpm test`. Don't add inline suppressions (`oxlint-
   the kit in `apps/ui/src/shared/ui/`. Its test uses `HelloClientTest` from `apps/ui/src/platform/testing/`.
 - `apps/server/src/main.ts` and `apps/ui/src/shell/main.ts` wire it in.
 
-A new feature `<name>` gets the folders `apps/server/src/<name>/` and `apps/ui/src/<name>/`, the modules
-`server/<name>` and `ui/<name>` in `standard.json` (with the edges they need), and one line in each `main.ts`.
+A new feature `<name>` gets the folders `apps/server/src/<name>/` and `apps/ui/src/<name>/`, its RPCs in
+`protocol/src/`, and the modules `server/<name>` and `ui/<name>` in `standard.json` (with the edges they need). Then
+wire it in:
+
+- Server, in `apps/server/src/main.ts`: serve one group made of every feature's RPCs, and provide every feature's
+  handlers: `RpcServer.layer(HelloRpcs.merge(<Name>Rpcs))` with `Layer.provide([HelloLive, <Name>Live])`.
+  `RpcServer.layer` takes one group, so a second `RpcServer.layer` for the new group isn't the way.
+- UI, in `apps/ui/src/shell/`: `BrowserHost.mount` puts one component on `#app`, so don't mount a second one there.
+  Either add a parent component in `ui/shell` that declares `Hello(h, {})` and `<Name>(h, {})` in its view and mount
+  that, or add a second element to `index.html` and mount the new feature on it. The feature's client goes in
+  `apps/ui/src/platform/` next to `HelloClient`, and `main.ts` provides its layer too:
+  `Layer.provide([HelloClient.layer, <Name>Client.layer])`.
+- Map edges in `standard.json`: `server/main` gains `server/<name>` in its `mayUse`, and `ui/shell` gains
+  `ui/<name>`.
 
 ## Deleting hello
 
@@ -56,10 +71,13 @@ Once your first feature works, delete hello:
 1. Delete the folders `apps/server/src/hello/` and `apps/ui/src/hello/`, and `protocol/src/hello.test.ts`.
 2. Delete `Hello`, `HelloPayload`, `HelloSuccess` and `HelloRpcs` from `protocol/src/index.ts`, and `HelloClient`
    from `apps/ui/src/platform/` (its `index.ts` and `testing/`), or replace them with your feature's own.
-3. In `standard.json`, delete the modules `server/hello` and `ui/hello`, and every `mayUse` entry naming them.
-4. In `apps/server/src/main.ts`, drop `HelloLive` and `HelloRpcs`; in `apps/ui/src/shell/main.ts`, drop the
-   `BrowserHost.mount(Hello, …)` call.
-5. Run `pnpm check`. It names whatever is left unused (an edge, an export, a file): delete it.
+3. `apps/ui/src/platform/platform.test.ts` tests `HelloClient`: point it at your feature's client. Keep its cases
+   for no server ("Can't reach the server.") and for a refused request: they test the platform's error messages,
+   which stay when hello goes.
+4. In `standard.json`, delete the modules `server/hello` and `ui/hello`, and every `mayUse` entry naming them.
+5. In `apps/server/src/main.ts`, drop `HelloLive` and `HelloRpcs`; in `apps/ui/src/shell/main.ts`, drop the
+   `BrowserHost.mount(Hello, …)` call and `HelloClient.layer`.
+6. Run `pnpm check`. It names whatever is left unused (an edge, an export, a file): delete it.
 
 ## Updates
 
