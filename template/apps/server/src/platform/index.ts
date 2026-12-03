@@ -30,45 +30,55 @@ export const layer = Layer.unwrap(
 /** The largest request body the server reads: 1 MiB. */
 const MAX_BODY_BYTES = 1024 * 1024
 
-/** Where the RPC endpoint is served. */
-const RPC_PATH = "/rpc"
-
-const pathOf = (url: string): string => url.split("?")[0] ?? url
-
 /** The media type of a Content-Type header, without its parameters (application/json; charset=utf-8 → application/json). */
 const mediaType = (contentType: string | undefined): string =>
   (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? ""
 
-/** Whether an Origin header names another site than the Host the request was sent to. An absent Origin is not foreign. */
-const isForeignOrigin = (origin: string | undefined, host: string | undefined): boolean => {
-  if (origin === undefined) {
-    return false
+/** A host name as it appears in a Host header: lower case, and an IPv6 address in brackets (::1 → [::1]). */
+const hostName = (host: string): string => {
+  const name = host.trim().toLowerCase()
+  return name.includes(":") && !name.startsWith("[") ? `[${name}]` : name
+}
+
+/** The name in a Host header, without its port (localhost:3000 → localhost, [::1]:3000 → [::1]). */
+const nameOfHost = (header: string | undefined): string | undefined => {
+  if (header === undefined) {
+    return undefined
   }
-  try {
-    return new URL(origin).host !== host
-  } catch {
-    return true
+  const host = header.trim().toLowerCase()
+  if (host.startsWith("[")) {
+    return host.slice(0, host.indexOf("]") + 1)
   }
+  return host.split(":")[0]
 }
 
 /**
- * The server's request policy, for every route: a body is read up to 1 MiB (a larger Content-Length is 413 before
- * the body is read). On /rpc, a Content-Type other than application/json is 415, and an Origin from another site is
- * 403, so a page on another site can't call the server through the browser.
+ * The server's request policy, for every route and every path:
+ * - a Host other than localhost, 127.0.0.1, [::1] or the configured HOST (any port) is 403, so a page that rebinds its
+ *   own name to this machine (DNS rebinding) can't reach the server;
+ * - a POST whose Content-Type isn't application/json is 415, so a page on another site can't send one: a browser
+ *   sends that type across sites only after a preflight, which this server never grants;
+ * - a body is read up to 1 MiB, and a larger Content-Length is 413 before the body is read.
  */
-export const requestPolicy = HttpRouter.middleware((app) =>
+export const requestPolicy = HttpRouter.middleware(
   Effect.gen(function*() {
-    const request = yield* HttpServerRequest.HttpServerRequest
-    if (Number(request.headers["content-length"] ?? 0) > MAX_BODY_BYTES) {
-      return HttpServerResponse.empty({ status: 413 })
-    }
-    if (pathOf(request.url) === RPC_PATH) {
-      if (isForeignOrigin(request.headers.origin, request.headers.host)) {
-        return HttpServerResponse.empty({ status: 403 })
-      }
-      if (mediaType(request.headers["content-type"]) !== "application/json") {
-        return HttpServerResponse.empty({ status: 415 })
-      }
-    }
-    return yield* app.pipe(Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_BODY_BYTES)))
-  }), { global: true })
+    const { host } = yield* ServerConfig
+    const allowedHosts = new Set(["localhost", "127.0.0.1", "[::1]", hostName(host)])
+    return (app) =>
+      Effect.gen(function*() {
+        const request = yield* HttpServerRequest.HttpServerRequest
+        const name = nameOfHost(request.headers.host)
+        if (name === undefined || !allowedHosts.has(name)) {
+          return HttpServerResponse.empty({ status: 403 })
+        }
+        if (Number(request.headers["content-length"] ?? 0) > MAX_BODY_BYTES) {
+          return HttpServerResponse.empty({ status: 413 })
+        }
+        if (request.method === "POST" && mediaType(request.headers["content-type"]) !== "application/json") {
+          return HttpServerResponse.empty({ status: 415 })
+        }
+        return yield* app.pipe(Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(MAX_BODY_BYTES)))
+      })
+  }),
+  { global: true }
+).pipe(Layer.provide(ServerConfig.layer))

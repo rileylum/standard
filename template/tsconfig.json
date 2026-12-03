@@ -6,5 +6,5 @@
     "types": ["node"],
     "erasableSyntaxOnly": true
   },
-  "include": ["apps/*/src", "protocol/src"]
+  "include": ["apps/*/src", "protocol/src", "*.config.ts", "apps/*/*.config.ts"]
 }

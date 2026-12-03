@@ -97,7 +97,7 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
       yield* serveWithClient(yield* Project)
     }), 60_000)
 
-  it.effect("the server's request policy (P11): 415, 403 and a body limit on /rpc, while the client still gets its greeting", () =>
+  it.effect("the server's request policy (P11): 415 on any path, 403 for a foreign Host, and a body limit, while the client still gets its greeting", () =>
     Effect.gen(function*() {
       const root = yield* Project
       // Every call below runs on a server that is up.
@@ -106,8 +106,15 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
       const json = { "content-type": "application/json" }
       // Refused before the body is read, so any body will do.
       const call = JSON.stringify({ name: "probe" })
-      expect(yield* postStatus(port, { path: "/rpc", headers: { "content-type": "text/plain" }, body: call })).toBe(415)
-      expect(yield* postStatus(port, { path: "/rpc", headers: { ...json, origin: "https://evil.example" }, body: call })).toBe(403)
+      // What a page on another site can send without a preflight: text/plain, with its own Origin. The router serves
+      // the RPC on more than one spelling of its path, so each one is refused.
+      const crossSite = { "content-type": "text/plain", origin: "https://evil.example" }
+      for (const path of ["/rpc", "/rpc/", "/RPC"]) {
+        expect({ path, status: yield* postStatus(port, { path, headers: crossSite, body: call }) }).toEqual({ path, status: 415 })
+      }
+      // DNS rebinding: the page's own name now points at this machine, so the browser sends it as Host.
+      const rebound = { ...json, host: `evil.example:${port}`, origin: `http://evil.example:${port}` }
+      expect(yield* postStatus(port, { path: "/rpc/", headers: rebound, body: call })).toBe(403)
 
       const big = JSON.stringify({ padding: "x".repeat(2 * 1024 * 1024) })
       expect(yield* postStatus(port, { path: "/rpc", headers: json, body: big })).toBe(413)
