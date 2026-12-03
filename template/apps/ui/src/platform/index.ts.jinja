@@ -1,0 +1,28 @@
+import { HelloRpcs } from "@{{ project_name }}/protocol"
+import { Context, Effect, Layer } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { RpcClient, RpcSerialization } from "effect/rpc"
+
+/** The server's Hello, as the UI calls it. platform/ is the only module that reaches the network. */
+export class HelloClient extends Context.Service<HelloClient, {
+  /** The server's greeting for a name; fails with a message when the server can't be reached. */
+  greet(name: string): Effect.Effect<string, string>
+}>()("ui/platform/HelloClient") {
+  /** HelloRpcs over fetch, POST /rpc with JSON on the wire. */
+  static readonly layer = Layer.effect(
+    HelloClient,
+    Effect.gen(function*() {
+      const client = yield* RpcClient.make(HelloRpcs)
+      return HelloClient.of({
+        greet: (name) =>
+          client.Hello({ name }).pipe(
+            Effect.map(({ greeting }) => greeting),
+            Effect.mapError((error) => error.message)
+          )
+      })
+    })
+  ).pipe(
+    Layer.provide(RpcClient.layerProtocolHttp({ url: "/rpc" })),
+    Layer.provide([FetchHttpClient.layer, RpcSerialization.layerJson])
+  )
+}

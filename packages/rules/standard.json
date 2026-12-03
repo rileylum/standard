@@ -50,6 +50,7 @@
     "e2e-hiding": { "path": "test/e2e/hiding.real.test.ts", "mayUse": ["test-support"] },
     "e2e-workspace": { "path": "test/e2e/workspace.real.test.ts", "mayUse": ["test-support"] },
     "skeleton-server": { "path": "test/skeleton/server.real.test.ts", "mayUse": ["test-support"] },
+    "skeleton-ui": { "path": "test/skeleton/ui.real.test.ts", "mayUse": ["test-support"] },
     "release": { "path": "scripts", "mayUse": ["platform"], "entries": ["scripts/release.ts"] },
     "release-test": { "path": "test/release/release.test.ts", "mayUse": ["platform"] }
   }

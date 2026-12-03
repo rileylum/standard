@@ -3,6 +3,10 @@
     "protocol": { "path": "protocol/src", "mayUse": [] },
     "server/main": { "path": "apps/server/src/main.ts", "mayUse": ["protocol", "server/hello", "server/platform"] },
     "server/platform": { "path": "apps/server/src/platform", "mayUse": [] },
-    "server/hello": { "path": "apps/server/src/hello", "mayUse": ["protocol"] }
+    "server/hello": { "path": "apps/server/src/hello", "mayUse": ["protocol"] },
+    "ui/shell": { "path": "apps/ui/src/shell", "mayUse": ["ui/hello", "ui/platform"], "entries": ["apps/ui/src/shell/main.ts"] },
+    "ui/platform": { "path": "apps/ui/src/platform", "mayUse": ["protocol"] },
+    "ui/hello": { "path": "apps/ui/src/hello", "mayUse": ["ui/platform", "ui/shared-ui"] },
+    "ui/shared-ui": { "path": "apps/ui/src/shared/ui", "mayUse": [] }
   }
 }
