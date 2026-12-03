@@ -43,19 +43,24 @@ export const Hello = Html.component({
     SucceededGreet: ($, { greeting }) => $.evolve({ greeting }),
     FailedGreet: ($, { reason }) => $.evolve({ error: reason })
   },
-  view: (h, model) =>
-    Card(h, {
+  view: (h, model) => {
+    // While Greet runs, the button stays focusable (aria-disabled, not disabled, which would drop keyboard focus),
+    // and a press sends nothing.
+    const running = h.isRunning(Greet)
+    return Card(h, {
       title: "Hello",
       children: [
-        h.form.on("submit", HelloMessage.SubmittedGreetForm()).children(
+        h.form.on("submit", () => running ? undefined : HelloMessage.SubmittedGreetForm()).children(
           h.label.children(
             "Name",
             h.input.value(model.name).on("input", ({ value }) => HelloMessage.UpdatedName({ name: value }))
           ),
-          h.button.disabled(h.isRunning(Greet)).children("Greet")
+          h.button.attr("aria-disabled", running ? "true" : undefined).children("Greet")
         ),
-        model.greeting !== null && h.p.attr("role", "status").children(model.greeting),
-        model.error !== null && h.p.attr("role", "alert").children(model.error)
+        // Live regions are always there, so a screen reader is already watching when their text changes.
+        h.p.attr("role", "status").children(model.greeting ?? ""),
+        h.p.attr("role", "alert").children(model.error ?? "")
       ]
     })
+  }
 }).pipe(Component.provide(Greet.layer))

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
+import { createServer as createHttpServer } from "node:http"
 import { createServer } from "node:net"
 import { HelloClient } from "./index.ts"
 
@@ -14,6 +15,22 @@ const deadPort = Effect.callback<number>((resume) => {
   })
 })
 
+/** A server that answers every request with status and an empty body, until the scope closes; returns its port. */
+const answeringWith = (status: number) =>
+  Effect.acquireRelease(
+    Effect.callback<{ readonly port: number; readonly close: () => void }>((resume) => {
+      const server = createHttpServer((_request, response) => {
+        response.statusCode = status
+        response.end()
+      })
+      server.listen(0, "127.0.0.1", () => {
+        const { port } = decodePort(server.address())
+        resume(Effect.succeed({ port, close: () => server.close() }))
+      })
+    }),
+    ({ close }) => Effect.sync(close)
+  ).pipe(Effect.map(({ port }) => port))
+
 const greetAt = (url: string) =>
   Effect.gen(function*() {
     const client = yield* HelloClient
@@ -26,11 +43,24 @@ describe("ui/platform", () => {
       expect(yield* greetAt(`http://127.0.0.1:${yield* deadPort}/rpc`)).toBe("Can't reach the server.")
     }))
 
+  it.effect("a server that answers 413 → \"The server refused the request (413).\"", () =>
+    Effect.gen(function*() {
+      const port = yield* answeringWith(413)
+      expect(yield* greetAt(`http://127.0.0.1:${port}/rpc`)).toBe("The server refused the request (413).")
+    }).pipe(Effect.scoped))
+
+  it.effect("a proxy's 502 (Vite's, when the server is down) → \"Can't reach the server.\"", () =>
+    Effect.gen(function*() {
+      const port = yield* answeringWith(502)
+      expect(yield* greetAt(`http://127.0.0.1:${port}/rpc`)).toBe("Can't reach the server.")
+    }).pipe(Effect.scoped))
+
   it.effect("any other failure keeps its own message", () =>
     Effect.gen(function*() {
       // Outside a page, a relative URL can't be sent: the request never leaves, so no server is to blame.
       const message = yield* greetAt("/rpc")
       expect(message).not.toBe("Can't reach the server.")
+      expect(message).not.toMatch(/^The server refused/)
       expect(message).not.toBe("")
     }))
 })

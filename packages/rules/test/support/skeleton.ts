@@ -189,6 +189,22 @@ export const postStatus = (port: string, { address, body, chunked, headers, path
     }
   })
 
+/**
+ * A POST to localhost, as a browser on the page's URL sends it (either address family), with its status and body;
+ * fails when nothing answers, so it can be retried while the server starts.
+ */
+export const postText = (port: string, { body, headers, path }: RawPost) =>
+  Effect.callback<{ readonly status: number; readonly body: string }, string>((resume) => {
+    const req = request({ host: "localhost", port, path, method: "POST", headers }, (response) => {
+      const chunks: Array<Buffer> = []
+      response.on("data", (chunk: Buffer) => chunks.push(chunk))
+      response.on("end", () =>
+        resume(Effect.succeed({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") })))
+    })
+    req.on("error", (error) => resume(Effect.fail(`POST ${path} on ${port}: ${error.message}`)))
+    req.end(body)
+  })
+
 /** Runs a command with extra environment variables until it exits 0, for a client while its server starts; returns stdout. */
 export const runUntilOk = (cmd: string, args: ReadonlyArray<string>, cwd: string, env: Record<string, string>) =>
   Effect.gen(function*() {
