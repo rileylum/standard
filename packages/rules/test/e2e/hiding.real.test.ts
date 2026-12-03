@@ -21,6 +21,19 @@ describe("a disable comment is reported once, as what it is", () => {
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
+describe("a file name can't drive the reader's terminal", () => {
+  it.effect("a committed file named with an escape sequence → printed as \\x1b in human output", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* write(root, "src/billing/a\u001b[8mhiddenx.ts", "export const hidden = 1\n")
+      yield* commitAll(root, "a file name with an escape sequence")
+      const run = yield* check(root)
+      expect(run.stdout).toContain("src/billing/a\\x1b[8mhiddenx.ts")
+      expect(run.stdout).not.toContain("\u001b")
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
 describe("a JSDoc visibility tag doesn't hide an unused export", () => {
   for (const tag of ["@internal", "@public", "@alpha", "@beta"]) {
     it.effect(`${tag} on the unused export → still fallow:unused-export`, () =>

@@ -77,6 +77,30 @@ describe("render human", () => {
   })
 })
 
+describe("render human: text from the project can't drive the terminal", () => {
+  it("control characters in a file name, message or fix print as \\xNN; messages keep their newlines; json is as given", () => {
+    const hidden: Finding = {
+      ...restricted,
+      file: "src/billing/a\u001b[8mhiddenx.ts",
+      message: "line one\r\nline \u009btwo",
+      fix: "Rename\u0007 it."
+    }
+    const out = render([hidden], "human")
+    expect(out).toContain("src/billing/a\\x1b[8mhiddenx.ts:14:3  error  oxlint:eslint/no-restricted-properties\n")
+    expect(out).toContain("  line one\\x0d\n  line \\x9btwo\n")
+    expect(out).toContain("  Fix: Rename\\x07 it.\n")
+    expect(out).not.toMatch(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u)
+    expect(render([{ ...hidden, file: "src/a\nb.ts" }], "human")).toContain("src/a\\x0ab.ts:14:3")
+    expect(JSON.parse(render([hidden], "json")).findings[0].file).toBe("src/billing/a\u001b[8mhiddenx.ts")
+  })
+
+  it("a warning's summary line escapes its fix too", () => {
+    const out = render([{ ...warning, fix: "Do\u001b[2Jit." }], "human")
+    expect(out).toContain("Fix: Do\\x1b[2Jit.")
+    expect(out).not.toContain("\u001b")
+  })
+})
+
 describe("render human: warnings (R14)", () => {
   const unstable = (file: string): Finding => ({ ...warning, file, fix: "Use a stable API, or record why in an ADR." })
   const alias: Finding = { ...warning, engine: "fallow", rule: "duplicate-export-alias", fix: "Keep one name." }

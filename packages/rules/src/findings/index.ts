@@ -75,15 +75,32 @@ export interface Engine {
 export const exitCode = (findings: ReadonlyArray<Finding>): 0 | 1 =>
   findings.some((finding) => finding.severity === "error") ? 1 : 0
 
-const location = (finding: Finding): string =>
-  finding.line === undefined
-    ? finding.file
+/** C0 controls but tab and newline, DEL, and C1 controls: what a terminal could act on rather than print. */
+const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/gu
+
+const escaped = (char: string): string => `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`
+
+/**
+ * Text from the project (a file name, a message quoting code) as human output prints it: control characters are
+ * written as \xNN, so a committed file name holding an escape sequence can't drive the reader's terminal. multiline
+ * keeps newlines (messages span lines); a file name escapes them too.
+ */
+const printable = (text: string, multiline: boolean): string => {
+  const safe = text.replaceAll(CONTROL, escaped)
+  return multiline ? safe : safe.replaceAll(/[\n\t]/gu, escaped)
+}
+
+const location = (finding: Finding): string => {
+  const file = printable(finding.file, false)
+  return finding.line === undefined
+    ? file
     : finding.col === undefined
-    ? `${finding.file}:${finding.line}`
-    : `${finding.file}:${finding.line}:${finding.col}`
+    ? `${file}:${finding.line}`
+    : `${file}:${finding.line}:${finding.col}`
+}
 
 const indent = (text: string): string =>
-  text.split("\n").map((line) => `  ${line}`).join("\n")
+  printable(text, true).split("\n").map((line) => `  ${line}`).join("\n")
 
 const see = (finding: Finding): string | undefined => {
   if (finding.doc !== undefined && finding.adr !== undefined) {
@@ -100,7 +117,7 @@ const see = (finding: Finding): string | undefined => {
 
 const renderOne = (finding: Finding): string =>
   [
-    `${location(finding)}  ${finding.severity}  ${ruleId(finding)}`,
+    `${location(finding)}  ${finding.severity}  ${printable(ruleId(finding), false)}`,
     indent(finding.message),
     finding.fix === undefined ? undefined : indent(`Fix: ${finding.fix}`),
     see(finding) === undefined ? undefined : indent(see(finding) ?? "")
@@ -123,7 +140,7 @@ const warningLines = (warnings: ReadonlyArray<Finding>): ReadonlyArray<string> =
   }
   return [...byRule.keys()].sort().map((rule) => {
     const { count, fix } = byRule.get(rule) ?? { count: 0, fix: undefined }
-    return `  ${plural(count, "warning")}  ${rule}${fix === undefined ? "" : `  Fix: ${fix}`}`
+    return `  ${plural(count, "warning")}  ${printable(rule, false)}${fix === undefined ? "" : `  Fix: ${printable(fix, false)}`}`
   })
 }
 
