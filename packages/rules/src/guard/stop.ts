@@ -20,7 +20,7 @@ import type { Failures } from "./stuck.ts"
  * after that write the stuck file and let the session end.
  */
 
-/** The ADRs the baseline names now, each checked: a file inside the root. */
+/** The ADRs the baseline names now, each checked: a file (not a folder) inside the root, as --adr requires. */
 const adrsInside = Effect.fnUntraced(function*(root: string, baseline: string | null) {
   const files = yield* Files
   const adrs = baseline === null
@@ -28,7 +28,7 @@ const adrsInside = Effect.fnUntraced(function*(root: string, baseline: string | 
     : Object.values(Option.getOrUndefined(yield* decodeBaseline(BASELINE_FILE, baseline).pipe(Effect.option))?.adrs ?? {})
   const inside = yield* Effect.filter(adrs, (adr) =>
     canonical(resolve(root, adr)).pipe(
-      Effect.flatMap((path) => Option.isSome(under(root, path)) ? files.exists(path) : Effect.succeed(false))
+      Effect.flatMap((path) => Option.isSome(under(root, path)) ? files.isFile(path) : Effect.succeed(false))
     ))
   return new Set(inside)
 })

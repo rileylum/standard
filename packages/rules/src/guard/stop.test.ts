@@ -147,13 +147,15 @@ describe("stop: integrity with Owns", () => {
       expect(reasonOf(yield* stopping())).toContain("grows oxlint:curly in src/a/index.ts from 1 to 2")
     }).pipe(sliceEnv(), owning(["**"])))
 
-  it.effect("a baseline that shrinks passes; one naming a missing ADR blocks", () =>
+  it.effect("a baseline that shrinks passes; one naming a missing ADR, or a folder, blocks", () =>
     Effect.gen(function*() {
       yield* start
       yield* put(".standard/baseline.json", "{\"version\":1,\"counts\":{}}\n")
       expect(yield* stopping()).toEqual(Decision.Allow())
       yield* put(".standard/baseline.json", BASELINE.replace("docs/adr/x.md", "docs/adr/gone.md"))
       expect(reasonOf(yield* stopping())).toContain("names docs/adr/gone.md as the ADR for oxlint:curly, which isn't a file")
+      yield* put(".standard/baseline.json", BASELINE.replace("docs/adr/x.md", "docs/adr"))
+      expect(reasonOf(yield* stopping(true))).toContain("names docs/adr as the ADR for oxlint:curly, which isn't a file")
       yield* put(".standard/baseline.json", "{\"version\":1,\"counts\":{\"oxlint:curly\":{\"a.ts\":0}}}\n")
       expect(reasonOf(yield* stopping(true))).toContain(".standard/baseline.json is malformed")
     }).pipe(sliceEnv(), owning(["**"])))
