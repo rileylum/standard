@@ -29,6 +29,9 @@ const existsInTemplate = (file: string) =>
     return (yield* fs.exists(full)) || (yield* fs.exists(`${full}.jinja`))
   }).pipe(Effect.orDie)
 
+/** What the guard's stop message tells the agent about a change the person made, as the guides repeat it. */
+const PERSON_MADE_IT = "if the person made this change, leave it and tell them; protected changes belong between sessions or through the prompt"
+
 layer(realLayer)("template/AGENTS.md", (it) => {
   it.effect("every backticked apps/ or protocol/ path exists under template/", () =>
     Effect.gen(function*() {
@@ -80,6 +83,18 @@ layer(realLayer)("template/AGENTS.md", (it) => {
       expect(guide).toContain("pnpm exec check --save-baseline --rule")
       expect(guide).not.toContain("pnpm check --save-baseline")
       expect(guide).not.toContain("never by a session")
+    }))
+
+  it.effect("tells the agent to leave a person's own protected change, beside the baseline save and beside copier update", () =>
+    Effect.gen(function*() {
+      const flat = (yield* readTemplate("AGENTS.md")).replaceAll(/\s+/gu, " ").toLowerCase()
+      const guards = flat.slice(flat.indexOf("## guards"), flat.indexOf("## the rules"))
+      const updates = flat.slice(flat.indexOf("## updates"))
+      for (const section of [guards, updates]) {
+        expect(section).toContain(PERSON_MADE_IT)
+      }
+      expect(guards).toContain("--save-baseline --rule")
+      expect(updates).toContain("copier update")
     }))
 
   it.effect("never tells a person to set STANDARD_OWNS: Claude Code asks, and in Codex they make the change themselves or in Claude Code", () =>

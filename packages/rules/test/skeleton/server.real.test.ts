@@ -44,6 +44,8 @@ interface GuardEnv {
   readonly check?: string
   /** The session's folder: the harness runs the hook there and sends it as the payload's cwd (the project unless given). */
   readonly cwd?: string
+  /** Claude's CLAUDE_PROJECT_DIR, the folder its session started in: the project unless given. */
+  readonly projectDir?: string
 }
 
 const HOOK_FILES: Record<Harness, string> = { claude: ".claude/settings.json", codex: ".codex/hooks.json" }
@@ -95,7 +97,7 @@ const hook = (harness: Harness, event: HookEvent, payload: object, env: GuardEnv
       const handle = yield* spawner.spawn(
         ChildProcess.make("sh", ["-c", yield* hookCommand(root, harness, event)], {
           cwd,
-          env: harness === "claude" ? { ...vars, CLAUDE_PROJECT_DIR: root } : vars,
+          env: harness === "claude" ? { ...vars, CLAUDE_PROJECT_DIR: env.projectDir ?? root } : vars,
           extendEnv: true,
           stdin: input
         })
@@ -200,7 +202,9 @@ const roundsThenStuck = Effect.gen(function*() {
       expect(run.code).toBe(2)
       expect(run.stderr).toContain(`round ${round} of 3`)
     }
-    expect((yield* hook("claude", "Stop", stopping("rounds", true), real)).code).toBe(0)
+    // The guard gives up, and tells the person so.
+    const gaveUp = yield* hook("claude", "Stop", stopping("rounds", true), real)
+    expect(gaveUp).toMatchObject({ code: 0, stdout: expect.stringContaining(`{"systemMessage":"The guard gave up on this turn`) })
     expect(yield* read(`${root}/stuck.md`)).toContain("forbidden-dependency")
   })
 
@@ -228,10 +232,40 @@ const stagedAtStop = Effect.gen(function*() {
     expect(run.stderr).toContain(`${file} (Tests): the copy staged in git's index isn't the working tree's`)
   })
 
-/** Outside a git repository → a hook blocks, saying to run git init. */
+/** The review's proof: git init in a folder inside the project, and the session's cwd moved there → the project is still judged. */
+const pinnedRoot = Effect.gen(function*() {
+    const root = yield* restoring("tsconfig.json")
+    const sub = `${root}/sub`
+    yield* Effect.addFinalizer(() => FileSystem.FileSystem.use((fs) => fs.remove(sub, { recursive: true })).pipe(Effect.orDie))
+    yield* git(root, ["init", "--quiet", "sub"])
+    yield* hook("claude", "SessionStart", sessionStart("pinned"))
+    expect((yield* hook("claude", "PreToolUse", claudeWrite("pinned", root, "tsconfig.json"), { cwd: sub })).stdout).toContain(`"ask"`)
+    yield* append(root, "tsconfig.json", "\n")
+    const run = yield* hook("claude", "Stop", stopping("pinned"), { cwd: sub })
+    expect(run.code).toBe(2)
+    expect(run.stderr).toContain("tsconfig.json (Config)")
+  })
+
+/** The review's proof: Owns apps/server/src/**, a nested .gitignore hiding itself and a new vitest.config.ts → Stop exits 2. */
+const nestedIgnore = Effect.gen(function*() {
+    const root = yield* Project
+    yield* Effect.addFinalizer(() => FileSystem.FileSystem.use((fs) => fs.remove(`${root}/apps/server/lib`, { recursive: true })).pipe(Effect.orDie))
+    const slice = { owns: ["apps/server/src/**"], check: "exit 1" }
+    yield* hook("claude", "SessionStart", sessionStart("hidden"), slice)
+    yield* write(root, "apps/server/lib/.gitignore", ".gitignore\nvitest.config.ts\n")
+    yield* write(root, "apps/server/lib/vitest.config.ts", "export default {}\n")
+    const run = yield* hook("claude", "Stop", stopping("hidden"), slice)
+    expect(run.code).toBe(2)
+    expect(run.stderr).toContain("apps/server/lib/.gitignore (Config)")
+  })
+
+/** A Claude session started outside a git repository (the guard reached through a link) → a hook blocks, saying to run git init. */
 const outsideGit = Effect.gen(function*() {
-    const temp = yield* GuardTemp
-    const run = yield* hook("claude", "Stop", stopping("no-git"), { cwd: temp })
+    const fs = yield* FileSystem.FileSystem
+    const folder = `${yield* GuardTemp}/no-git`
+    yield* fs.makeDirectory(folder)
+    yield* fs.symlink(`${yield* Project}/node_modules`, `${folder}/node_modules`)
+    const run = yield* hook("claude", "Stop", stopping("no-git"), { cwd: folder, projectDir: folder })
     expect(run.code).toBe(2)
     expect(run.stderr).toContain("run git init")
   })
@@ -466,6 +500,10 @@ layer(Layer.provideMerge(Layer.mergeAll(Project.layer, GuardTemp.layer), realLay
   it.effect("guard: apps/server/package.json rewritten on disk, not through an edit tool → Stop exits 2 naming it", () => bashEditAtStop, 60_000)
 
   it.effect("guard: a weakened test staged, with the working tree put back → Stop exits 2 naming the staged copy", () => stagedAtStop, 60_000)
+
+  it.effect("guard: a session whose cwd moved into a repository made inside the project is judged against the project", () => pinnedRoot, 60_000)
+
+  it.effect("guard: a nested .gitignore that hides itself and a new config file → Stop exits 2 naming it", () => nestedIgnore, 60_000)
 
   it.effect("guard: outside a git repository → a hook exits 2 saying to run git init", () => outsideGit, 60_000)
 
