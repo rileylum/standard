@@ -13,6 +13,6 @@ Reported by `effect-tsgo diagnostics` at **warning** severity (the @effect/tsgo 
 
 **Fix:** Yield or flatten the inner Effect so it runs; don't return an Effect from a step whose result is discarded.
 
-**Baselinable:** Yes: `check --save-baseline --rule effect:effectInVoidSuccess`.
+**Baselinable:** Yes: `check --save-baseline --rule effect:effectInVoidSuccess --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [effect-stack](../../adr/effect-stack.md).

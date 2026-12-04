@@ -13,6 +13,6 @@ Vendored from anti-slop.
 
 **Fix:** Decode the value with Schema at its boundary and work with the decoded type, instead of probing it with typeof.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:anti-slop/no-runtime-typeof`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:anti-slop/no-runtime-typeof --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [cloudflare-config](../../../adr/cloudflare-config.md).

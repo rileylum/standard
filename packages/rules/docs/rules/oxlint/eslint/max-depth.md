@@ -13,6 +13,6 @@ oxlint's built-in `max-depth`, set to `max: 4`.
 
 **Fix:** Flatten the nesting: return early, or move the inner loop or block into a named function.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/max-depth`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/max-depth --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [size-limits](../../../adr/size-limits.md).

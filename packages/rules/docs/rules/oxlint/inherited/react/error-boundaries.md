@@ -13,6 +13,7 @@ nkzw base it extends; the standard keeps it as they set it. The message is oxlin
 
 **Fix:** follow the rule's documentation: https://oxc.rs/docs/guide/usage/linter/rules/react/error-boundaries.html
 
-**Baselinable:** yes, like every oxlint rule (`check --save-baseline --rule oxlint:react/error-boundaries`).
+**Baselinable:** yes, like every oxlint rule, with an ADR saying why:
+`check --save-baseline --rule oxlint:react/error-boundaries --adr docs/adr/<name>.md`.
 
 **Why:** [cloudflare-config](../../../../adr/cloudflare-config.md).

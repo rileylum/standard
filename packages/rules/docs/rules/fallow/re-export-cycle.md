@@ -11,7 +11,8 @@ url: https://fallow.tools/docs/rules/re-export-cycle/
 Two or more barrel files re-export from each other in a loop. Reported by fallow, which `check` runs with `fallow/base.json` and the config it generates
 from standard.json. The finding's own fix comes from fallow's suggested action when it has one.
 
-**Baselinable:** yes, as `check --save-baseline --rule fallow:re-export-cycle`.
+**Baselinable:** yes, with an ADR saying why:
+`check --save-baseline --rule fallow:re-export-cycle --adr docs/adr/<name>.md`.
 
 **Why:** [context-map](../../adr/context-map.md).
 

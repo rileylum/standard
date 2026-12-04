@@ -1,123 +1,15 @@
 import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Option, Ref } from "effect"
-import { BASELINE_FILE, BaselineInvalid, encode } from "../baseline/index.ts"
-import type { Baseline } from "../baseline/index.ts"
+import { BaselineInvalid } from "../baseline/index.ts"
 import { MissingCatalogEntry } from "../catalog/index.ts"
 import { EngineFailed, TsconfigInvalid, TsconfigMissing } from "../findings/index.ts"
-import type { Engine, EngineContext, Finding, TsconfigReport } from "../findings/index.ts"
+import type { EngineContext, Finding } from "../findings/index.ts"
 import { MapInvalid, MapMissing } from "../map/index.ts"
 import { NotAGitRepo } from "../affected/index.ts"
 import { PackageJsonMissing } from "../pins/index.ts"
-import { Files, GitFailed } from "../platform/index.ts"
-import { filesLayer, gitLayer, processLayer } from "../platform/testing/index.ts"
-import { AffectedBaseMissing, describeFailure, describeSave, GrowthBaseMissing, pipeline, run } from "./index.ts"
-import type { Options, RunDeps } from "./index.ts"
-
-const ROOT = "/project"
-const DOCS = "/pkg/docs"
-
-const doc = (id: string) => `---\nid: ${id}\nfix: Fix ${id}.\nadr: testing\nsince: 0.1.0\n---\n# ${id}\n`
-
-const docs = {
-  [`${DOCS}/adr/testing.md`]: "# testing\n",
-  [`${DOCS}/rules/fake/error.md`]: doc("fake:error"),
-  [`${DOCS}/rules/fake/warning.md`]: doc("fake:warning"),
-  [`${DOCS}/rules/standard/missing-module.md`]: doc("standard:missing-module"),
-  [`${DOCS}/rules/standard/baseline-growth.md`]: doc("standard:baseline-growth"),
-  [`${DOCS}/rules/effect/floatingEffect.md`]: doc("effect:floatingEffect"),
-  [`${DOCS}/rules/effect/unstableApiUsage.md`]: doc("effect:unstableApiUsage")
-}
-
-const project = {
-  [`${ROOT}/standard.json`]: `{ "modules": { "app": { "path": "src/app", "mayUse": [] } } }\n`,
-  [`${ROOT}/package.json`]: `{ "devDependencies": { "typescript": "7.0.2" } }\n`,
-  [`${ROOT}/src/app/index.ts`]: "export const app = 1\n"
-}
-
-const finding = (rule: "error" | "warning", file: string, line: number): Finding => ({
-  engine: "fake",
-  rule,
-  file,
-  line,
-  severity: rule,
-  message: `a ${rule}`
-})
-
-/** An engine that returns findings and records every context it was run with. */
-const fakeEngine = (calls: Ref.Ref<ReadonlyArray<EngineContext>>, findings: ReadonlyArray<Finding>): Engine => ({
-  name: "fake",
-  run: (ctx) => Ref.update(calls, (all) => [...all, ctx]).pipe(Effect.as(findings))
-})
-
-const options = (overrides: Partial<Options> = {}): Options => ({
-  root: ROOT,
-  affected: false,
-  base: "main",
-  saveBaseline: false,
-  rule: Option.none(),
-  failOnBaselineGrowth: false,
-  ...overrides
-})
-
-/** The tsconfig check's report for a project whose tsconfig.json takes every file and extends nothing local. */
-const tsconfigReport: TsconfigReport = {
-  findings: [],
-  files: Option.some(["src/app/index.ts"]),
-  unchecked: [],
-  configs: ["tsconfig.json", "tsconfig.base.json"]
-}
-
-const deps = (engine: Engine, tsconfig: TsconfigReport = tsconfigReport): RunDeps => ({
-  engines: () => Effect.succeed([engine]),
-  tsconfig: () => Effect.succeed(tsconfig),
-  docsDir: DOCS,
-  displayDir: "node_modules/@standard/rules/docs",
-  version: "0.1.0",
-  typescript: "7.0.2",
-  effectSeverities: Effect.succeed(new Map([["effect:floatingEffect", "error"], ["effect:unstableApiUsage", "warning"]])),
-  ci: false
-})
-
-interface Setup {
-  readonly files?: Record<string, string>
-  /** Files at the base ref, by path relative to the root. */
-  readonly atBase?: Record<string, string>
-  /** Set when git can't find a merge-base, as in a shallow clone. */
-  readonly noMergeBase?: boolean
-  /** Project files to leave out. */
-  readonly omit?: ReadonlyArray<string>
-}
-
-const without = (files: Record<string, string>, omit: ReadonlyArray<string>) =>
-  Object.fromEntries(Object.entries(files).filter(([path]) => !omit.includes(path)))
-
-/** The platform as the pipeline sees it: Files over project + docs, a scripted Git, and fallow's edges pass empty. */
-const platform = (setup: Setup = {}) =>
-  Layer.mergeAll(
-    filesLayer(without({ ...docs, ...project, ...setup.files }, setup.omit ?? [])),
-    gitLayer({
-      tracked: () => Effect.succeed(Object.keys(project).map((path) => path.slice(ROOT.length + 1))),
-      untracked: () => Effect.succeed([]),
-      mergeBase: () =>
-        setup.noMergeBase === true
-          ? Effect.fail(new GitFailed({ args: ["merge-base", "HEAD", "main"], message: "fatal: Not a valid object name main" }))
-          : Effect.succeed("base-sha"),
-      changedFiles: () => Effect.succeed(["src/app/index.ts"]),
-      deletedFiles: () => Effect.succeed([]),
-      show: (_root, _ref, path) => Effect.succeed(Option.fromNullishOr(setup.atBase?.[path]))
-    }),
-    processLayer(() => ({ code: 0, stdout: `{"boundary_violations":[]}`, stderr: "" }))
-  )
-
-const withEngine = <A, E, R>(
-  findings: ReadonlyArray<Finding>,
-  body: (deps: RunDeps, calls: Ref.Ref<ReadonlyArray<EngineContext>>) => Effect.Effect<A, E, R>
-) =>
-  Effect.gen(function*() {
-    const calls = yield* Ref.make<ReadonlyArray<EngineContext>>([])
-    return yield* body(deps(fakeEngine(calls, findings)), calls)
-  })
+import { AffectedBaseMissing, describeFailure, GrowthBaseMissing, pipeline, run } from "./index.ts"
+import { ADR, deps, doc, DOCS, fakeEngine, finding, options, platform, ROOT, tsconfigReport, withEngine } from "./testing/index.ts"
 
 describe("pipeline: stages", () => {
   it.effect("enriches every finding from the catalog and sorts by file, then line", () =>
@@ -221,98 +113,13 @@ describe("pipeline: what stops it before any engine runs", () => {
       })).pipe(Effect.provide(platform({ noMergeBase: true }))))
 })
 
-describe("pipeline: catalog and baseline", () => {
+describe("pipeline: catalog", () => {
   it.effect("a rule with no doc fails with MissingCatalogEntry", () =>
     withEngine([{ ...finding("error", "src/a.ts", 1), rule: "undocumented" }], (d) =>
       Effect.gen(function*() {
         const error = yield* Effect.flip(pipeline(options(), d))
         expect(error._tag).toBe("MissingCatalogEntry")
       })).pipe(Effect.provide(platform())))
-
-  it.effect("the baseline in the tree hides what it covers", () =>
-    withEngine([finding("warning", "src/a.ts", 1), finding("error", "src/b.ts", 1)], (d) =>
-      Effect.gen(function*() {
-        const outcome = yield* pipeline(options(), d)
-        expect(outcome.findings.map((f) => f.file)).toEqual(["src/b.ts"])
-      })).pipe(
-        Effect.provide(platform({
-          files: {
-            [`${ROOT}/${BASELINE_FILE}`]: encode({
-              version: 1,
-              counts: { "fake:warning": { "src/a.ts": 1 } }
-            })
-          }
-        }))
-      ))
-
-  it.effect("--save-baseline writes the baseline and applies it", () =>
-    withEngine([finding("error", "src/a.ts", 1), finding("error", "src/a.ts", 2)], (d) =>
-      Effect.gen(function*() {
-        const outcome = yield* pipeline(options({ saveBaseline: true }), d)
-        const expected: Baseline = { version: 1, counts: { "fake:error": { "src/a.ts": 2 } } }
-        expect(outcome.findings).toEqual([])
-        expect(outcome.saved).toEqual(Option.some(expected))
-        expect(yield* (yield* Files).read(`${ROOT}/${BASELINE_FILE}`)).toBe(encode(expected))
-      })).pipe(Effect.provide(platform())))
-
-})
-
-describe("pipeline: --save-baseline", () => {
-  it.effect("--save-baseline that stops on the growth check's missing merge-base writes no baseline", () =>
-    withEngine([finding("warning", "src/a.ts", 1)], (d) =>
-      Effect.gen(function*() {
-        const error = yield* Effect.flip(pipeline(options({ saveBaseline: true, failOnBaselineGrowth: true }), d))
-        expect(error._tag).toBe("GrowthBaseMissing")
-        expect(yield* (yield* Files).exists(`${ROOT}/${BASELINE_FILE}`)).toBe(false)
-      })).pipe(Effect.provide(platform({ noMergeBase: true }))))
-
-  it.effect("--save-baseline --rule: an id the catalog doesn't know is refused before any engine runs", () =>
-    withEngine([], (d, calls) =>
-      Effect.gen(function*() {
-        const error = yield* Effect.flip(pipeline(options({ saveBaseline: true, rule: Option.some("oxlint:nosuch/rule") }), d))
-        expect(error._tag).toBe("SaveRefused")
-        expect(describeFailure(error)).toContain("no rule has that id")
-        expect(yield* Ref.get(calls)).toEqual([])
-        expect(yield* (yield* Files).exists(`${ROOT}/${BASELINE_FILE}`)).toBe(false)
-      })).pipe(Effect.provide(platform())))
-
-  it.effect("--save-baseline --rule: a rule that can't be baselined is refused (standard:*, an Effect error)", () =>
-    withEngine([], (d) =>
-      Effect.gen(function*() {
-        for (const rule of ["standard:missing-module", "effect:floatingEffect"]) {
-          const error = yield* Effect.flip(pipeline(options({ saveBaseline: true, rule: Option.some(rule) }), d))
-          expect(describeFailure(error)).toContain("can't be baselined")
-        }
-        const saved = yield* pipeline(options({ saveBaseline: true, rule: Option.some("effect:unstableApiUsage") }), d)
-        expect(Option.isSome(saved.saved)).toBe(true)
-      })).pipe(Effect.provide(platform())))
-
-  it.effect("--save-baseline with --affected is refused before any engine runs", () =>
-    withEngine([], (d, calls) =>
-      Effect.gen(function*() {
-        const error = yield* Effect.flip(pipeline(options({ saveBaseline: true, affected: true }), d))
-        expect(error._tag).toBe("SaveRefused")
-        expect(yield* Ref.get(calls)).toEqual([])
-      })).pipe(Effect.provide(platform())))
-
-  it.effect("growth: a count above the base ref's → one standard:baseline-growth, catalogued", () =>
-    withEngine([finding("warning", "src/a.ts", 1), finding("warning", "src/a.ts", 2)], (d) =>
-      Effect.gen(function*() {
-        const outcome = yield* pipeline(options({ saveBaseline: true, failOnBaselineGrowth: true }), d)
-        expect(outcome.findings).toEqual([expect.objectContaining({
-          engine: "standard",
-          rule: "baseline-growth",
-          file: BASELINE_FILE,
-          fix: "Fix standard:baseline-growth."
-        })])
-      })).pipe(
-        Effect.provide(platform({
-          atBase: {
-            "package.json": `{ "devDependencies": { "typescript": "7.0.2", "@standard/rules": "workspace:*" } }\n`,
-            [BASELINE_FILE]: encode({ version: 1, counts: { "fake:warning": { "src/a.ts": 1 } } })
-          }
-        }))
-      ))
 })
 
 /** run's exit code for argv, with one fake engine giving findings. */
@@ -341,24 +148,12 @@ describe("run", () => {
       expect(yield* exit(["--root", ROOT, "--rule", "fake:error"], [])).toBe(2)
       expect(yield* exit(["--root", ROOT, "--format", "xml"], [])).toBe(2)
     }))
-})
 
-describe("describeSave", () => {
-  const saved: Baseline = { version: 1, counts: { "fake:warning": { "src/a.ts": 2, "src/b.ts": 1 } } }
-
-  it("lists each rule the saved baseline allows", () => {
-    expect(describeSave(saved, Option.none())).toBe(
-      "Saved .standard/baseline.json. It allows:\n  fake:warning: 3 findings in 2 files"
-    )
-    expect(describeSave({ version: 1, counts: {} }, Option.none())).toContain("allows none")
-  })
-
-  it("with --rule, says what that rule now allows", () => {
-    expect(describeSave(saved, Option.some("fake:warning"))).toBe(
-      "Saved .standard/baseline.json: it allows fake:warning: 3 findings in 2 files; the other rules' counts are unchanged."
-    )
-    expect(describeSave(saved, Option.some("fake:error"))).toContain("fake:error has no findings in this run")
-  })
+  it.effect("--adr without --rule, or without --save-baseline, is a usage error → 2", () =>
+    Effect.gen(function*() {
+      expect(yield* exit(["--root", ROOT, "--save-baseline", "--adr", ADR], [])).toBe(2)
+      expect(yield* exit(["--root", ROOT, "--adr", ADR], [])).toBe(2)
+    }))
 })
 
 describe("describeFailure", () => {

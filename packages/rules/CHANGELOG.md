@@ -22,6 +22,64 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.3.0 — 2026-12-04
+
+Since 0.2.0. One rule is new: `standard:baseline-unexplained`, a warning. No rule is stricter and no engine moved.
+The version is minor for the new rule and for something new: guards that stop an agent from loosening the
+standard to get a green build, wired into the project template for Claude Code and Codex.
+
+One CLI change needs action: `check --save-baseline --rule <id>` now needs `--adr <path>`, the ADR that says why
+the rule's findings are tolerated. Scripts that run it without `--adr` stop with exit 2 until they name one.
+
+`standard:baseline-unexplained` can't be baselined, but it's a warning, so it doesn't fail `check`. After upgrading,
+for each rule it names: write the ADR, then run `check --save-baseline --rule <id> --adr docs/adr/<name>.md`.
+
+Rules and the package:
+
+- `standard:baseline-unexplained` (new, warning): one finding on `.standard/baseline.json` per rule that has counts
+  in the baseline but no ADR, or whose ADR isn't in the project. Its fix is the command above.
+- The baseline file gains an optional `adrs` (rule id → ADR path, relative to the project root). A baseline without
+  it still reads as before. `--save-baseline --rule <id> --adr <path>` records the link; the path has to name a file
+  inside the root (its real path too), with any name or extension. `--save-baseline` without `--rule` keeps the
+  ADRs of the rules that remain and drops the rest.
+- Changed CLI: `--save-baseline --rule <id>` without `--adr` is refused (exit 2, the message says what to write), and
+  so is an `--adr` that names no file in the project; both stop before any engine runs. `--adr` without
+  `--save-baseline --rule` is a usage error.
+- Changed messages and docs: every place that teaches `--save-baseline --rule <id>` (each rule doc's
+  "Baselinable" line, `standard:inline-suppression`'s fix, the ADRs) now gives `--adr docs/adr/<name>.md` with it.
+- The guard (new): `node node_modules/@standard/rules/dist/guard/main.js <claude|codex> <event>`, where event is
+  `session-start`, `pre-edit`, `post-edit` (Claude Code only) or `stop`. It reads the harness's hook payload on
+  stdin. At an edit, it blocks changes to protected files with a message that says what to do instead: generated
+  files (`.standard/fallow*.json`, `pnpm-lock.yaml`, `dist/`, `*.tsbuildinfo`, `node_modules/`,
+  `.copier-answers.yml`) and the baseline are never edited by hand; `standard.json` may always be narrowed, and
+  widened only when owned; config (`package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.*`,
+  `.gitignore`), the guard's own wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`), tests and ADRs (new
+  ones are always allowed) only when owned. With no Owns list, Claude Code asks the person, and Codex refuses.
+- At Stop, the guard compares every file git sees with the session's start, so an edit made by any route (a shell
+  command included) is caught. It fails the stop on a protected change that wasn't allowed or approved, on a
+  widened map, and on any baseline count that grew. Then it runs the check. A failing stop is blocked up to 3
+  times in a row ("round n of 3"); the 4th writes `stuck.md` with the reason and lets the session end. A turn that
+  changed nothing since the start or the last pass runs no check.
+- The guard's environment, for callers that drive a session: `STANDARD_OWNS` (absolute path to a file of Owns
+  globs, one per line, relative to the git root; read once at session start; the file itself can't be edited;
+  unset means an interactive session), `STANDARD_CHECK` (the shell command whose exit 0 means done; default
+  `pnpm check && pnpm test`), `STANDARD_STUCK` (where the stuck file goes; default `<root>/stuck.md`) and
+  `STANDARD_STOP_ROUNDS` (failing stops blocked before giving up; default 3). Owns globs keep `*` inside one folder;
+  `**` crosses folders.
+- The guard fails closed: a bug in it blocks, with "guard failed: …".
+
+The project template:
+
+- New `.claude/settings.json` and `.codex/hooks.json` run the guard on session start, on every edit and at Stop.
+  Each command wraps the guard so that anything but its own exit 0 or 2 (a missing `node_modules`, a crash)
+  blocks with "guard unavailable: run pnpm install".
+- `stuck.md` is git-ignored.
+- `AGENTS.md` gains a "Guards" section: what's protected and why, that interactive sessions ask before config and
+  test edits, Codex's one-time step (trust the project, then review the hooks with `/hooks`), and that baseline
+  entries after a standard upgrade are written by the person, with `pnpm check --save-baseline --rule <id> --adr …`.
+- `pnpm test:real` in this repo runs the rendered project's committed hook commands on recorded payloads: blocks,
+  asks, the Stop rounds, the stuck file and the fail-closed wrapper.
+
 ## 0.2.0 — 2026-12-03
 
 Since 0.1.0. (0.1.1 was never tagged; its changes are part of this release.) One rule is stricter:

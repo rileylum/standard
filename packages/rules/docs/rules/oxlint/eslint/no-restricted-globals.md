@@ -13,6 +13,6 @@ oxlint's built-in `no-restricted-globals`, configured by the preset for `fetch`,
 
 **Fix:** Make HTTP calls through a platform/ service (an HTTP client layer) and inject it; only platform/ may call the global fetch.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/no-restricted-globals`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/no-restricted-globals --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [platform-boundary](../../../adr/platform-boundary.md).

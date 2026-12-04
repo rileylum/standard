@@ -13,6 +13,6 @@ Vendored from anti-slop.
 
 **Fix:** Rename the symbol for its domain role (what it is for), not its structure.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:anti-slop/no-shape-in-symbol-names`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:anti-slop/no-shape-in-symbol-names --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [cloudflare-config](../../../adr/cloudflare-config.md).

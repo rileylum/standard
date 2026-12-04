@@ -18,7 +18,7 @@ A JSDoc visibility tag (`@public`, `@internal`, `@alpha`, `@beta`) doesn't exemp
 `keepExportTags` to `[]`, so a tagged export is checked like any other. A tag that kept it would be an inline
 suppression under another name.
 
-**Baselinable:** yes, as `check --save-baseline --rule fallow:unused-export`.
+**Baselinable:** yes, as `check --save-baseline --rule fallow:unused-export --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [context-map](../../adr/context-map.md).
 

@@ -15,7 +15,7 @@ one thing make a module's public surface look bigger than it is, and importers d
 list. An old name kept for callers that haven't moved is a baseline entry with an ADR, not a second export. The
 finding is a warning, so `check` still passes with it.
 
-**Baselinable:** yes, as `check --save-baseline --rule fallow:duplicate-export-alias`.
+**Baselinable:** yes, as `check --save-baseline --rule fallow:duplicate-export-alias --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [context-map](../../adr/context-map.md).
 

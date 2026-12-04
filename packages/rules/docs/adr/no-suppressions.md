@@ -15,8 +15,10 @@ agent's edits in a session: a suppression from a human, a merge or a script woul
   eslint disables, fallow ignores and `@expected-unused`, TypeScript's ignore, expect-error and nocheck, and Effect's
   `@effect-diagnostics`), and reports each as `standard:inline-suppression`.
 - It runs on the whole tree in full and `--affected` runs alike, and it can't be baselined.
-- A known violation that can't be fixed now goes in the baseline (`check --save-baseline --rule <id>`), where it is
-  counted, visible, and not allowed to grow; the reason is recorded in an ADR. Type errors, Effect errors and
+- A known violation that can't be fixed now goes in the baseline
+  (`check --save-baseline --rule <id> --adr docs/adr/<name>.md`), where it is counted, visible, and not allowed to
+  grow; the ADR it names records the reason, and a baselined rule with no ADR gets a
+  `standard:baseline-unexplained` warning. Type errors, Effect errors and
   `standard:*` findings can't be baselined, so they must be fixed.
 - fallow's `require-suppression-reason` and `added-suppression` are not used: this scan covers them.
 

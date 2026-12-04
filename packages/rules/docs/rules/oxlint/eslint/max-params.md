@@ -13,6 +13,6 @@ oxlint's built-in `max-params`, set to `max: 4`.
 
 **Fix:** Take fewer parameters: group the ones that travel together into a named type, or move some into the service the function belongs to.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/max-params`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/max-params --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [size-limits](../../../adr/size-limits.md).

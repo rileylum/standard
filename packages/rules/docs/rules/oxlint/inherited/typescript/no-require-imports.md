@@ -13,6 +13,7 @@ nkzw base it extends; the standard keeps it as they set it. The message is oxlin
 
 **Fix:** follow the rule's documentation: https://oxc.rs/docs/guide/usage/linter/rules/typescript/no-require-imports.html
 
-**Baselinable:** yes, like every oxlint rule (`check --save-baseline --rule oxlint:typescript/no-require-imports`).
+**Baselinable:** yes, like every oxlint rule, with an ADR saying why:
+`check --save-baseline --rule oxlint:typescript/no-require-imports --adr docs/adr/<name>.md`.
 
 **Why:** [cloudflare-config](../../../../adr/cloudflare-config.md).

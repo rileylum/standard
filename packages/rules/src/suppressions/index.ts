@@ -27,7 +27,7 @@ const escape = (text: string): string => text.replaceAll(/[.*+?^${}()|[\]\\]/g, 
 const MARKER = new RegExp(`(?<![\\w@-])(${MARKERS.map(escape).join("|")})(?:-[\\w-]+)?(?![\\w])`)
 
 const FIX = "Remove the comment and fix the finding it hides. If the rule is baselinable, baseline it instead " +
-  "(check --save-baseline --rule <id>) and record why in an ADR; if the rule is wrong for this code, change the " +
+  "with the ADR that says why (check --save-baseline --rule <id> --adr docs/adr/<name>.md); if the rule is wrong for this code, change the " +
   "rule in the standard."
 
 const position = (source: string, index: number) => {

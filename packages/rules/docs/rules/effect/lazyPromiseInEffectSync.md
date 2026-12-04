@@ -13,6 +13,6 @@ Reported by `effect-tsgo diagnostics` at **warning** severity (the @effect/tsgo 
 
 **Fix:** Use Effect.promise or Effect.tryPromise for code that returns a Promise, not Effect.sync.
 
-**Baselinable:** Yes: `check --save-baseline --rule effect:lazyPromiseInEffectSync`.
+**Baselinable:** Yes: `check --save-baseline --rule effect:lazyPromiseInEffectSync --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [effect-stack](../../adr/effect-stack.md).

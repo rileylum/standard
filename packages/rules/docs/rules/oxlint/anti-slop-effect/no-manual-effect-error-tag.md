@@ -13,6 +13,6 @@ Vendored from anti-slop's Effect plugin, which this package registers.
 
 **Fix:** Use Effect.catchTag or Effect.catchTags instead of matching error._tag inside a broad Effect.catch handler.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:anti-slop-effect/no-manual-effect-error-tag`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:anti-slop-effect/no-manual-effect-error-tag --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [effect-v4-only](../../../adr/effect-v4-only.md).

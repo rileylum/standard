@@ -13,6 +13,6 @@ The package's own JS plugin, `oxlint/plugins/standard/`. The rule decides what a
 
 **Fix:** Don't make the root file a barrel: import each module through its own index.ts, and keep the root file to the entry point's own code.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:standard/no-root-reexport`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:standard/no-root-reexport --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [cloudflare-config](../../../adr/cloudflare-config.md).

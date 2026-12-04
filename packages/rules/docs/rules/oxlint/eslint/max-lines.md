@@ -13,6 +13,6 @@ oxlint's built-in `max-lines`, set to `max: 400` with `skipBlankLines` and `skip
 
 **Fix:** Split the file: move a cohesive part into its own file in the same module; blank lines and comments don't count.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/max-lines`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/max-lines --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [size-limits](../../../adr/size-limits.md).

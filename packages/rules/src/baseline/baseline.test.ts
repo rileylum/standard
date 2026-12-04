@@ -6,6 +6,7 @@ import {
   apply,
   BASELINE_FILE,
   baselinable,
+  decode,
   empty,
   encode,
   growth,
@@ -15,6 +16,7 @@ import {
   save,
   slack,
   standardVersionAt,
+  unexplained,
   write
 } from "./index.ts"
 import type { Baseline } from "./index.ts"
@@ -85,39 +87,107 @@ describe("slack (R21)", () => {
   })
 })
 
+const ROOT = "/repo"
+const LEGACY_ADR = "docs/adr/legacy-big-files.md"
+/** A project whose only file is the ADR the worked example names. */
+const withAdr = filesLayer({ [`${ROOT}/${LEGACY_ADR}`]: "# Legacy big files\n" })
+
 describe("save", () => {
   it.effect("counts per (rule, file), and leaves out what can't be baselined", () =>
     Effect.gen(function*() {
       const saved = yield* save([maxLines("a.ts", 1), maxLines("a.ts", 2), maxLines("b.ts", 1), floating])
       expect(saved).toEqual(baseline({ [MAX_LINES]: { "a.ts": 2, "b.ts": 1 } }))
-    }))
+    }).pipe(Effect.provide(filesLayer({}))))
 
   it.effect("saving after a fix removes the entry", () =>
     Effect.gen(function*() {
       expect(yield* save([])).toEqual(empty)
       const previous = baseline({ [MAX_LINES]: { "a.ts": 2, "b.ts": 1 } })
       expect(yield* save([maxLines("a.ts", 1)], { previous })).toEqual(baseline({ [MAX_LINES]: { "a.ts": 1 } }))
-    }))
+    }).pipe(Effect.provide(filesLayer({}))))
 
-  it.effect("with rule, replaces only that rule's counts", () =>
+  it.effect("with rule, replaces only that rule's counts, and records its ADR", () =>
     Effect.gen(function*() {
       const previous = baseline({
         [MAX_LINES]: { "a.ts": 2 },
         "fallow:unused-export": { "c.ts": 1 }
       })
       const findings = [maxLines("b.ts", 1), { ...maxLines("d.ts", 1), engine: "fallow", rule: "unused-export" }]
-      expect(yield* save(findings, { rule: MAX_LINES, previous })).toEqual(baseline({
-        "fallow:unused-export": { "c.ts": 1 },
-        [MAX_LINES]: { "b.ts": 1 }
-      }))
-      expect(yield* save([], { rule: MAX_LINES, previous })).toEqual(baseline({ "fallow:unused-export": { "c.ts": 1 } }))
-    }))
+      expect(yield* save(findings, { rule: MAX_LINES, adr: LEGACY_ADR, root: ROOT, previous })).toEqual({
+        ...baseline({ "fallow:unused-export": { "c.ts": 1 }, [MAX_LINES]: { "b.ts": 1 } }),
+        adrs: { [MAX_LINES]: LEGACY_ADR }
+      })
+      // A rule with no findings left leaves the baseline, its ADR with it.
+      expect(yield* save([], { rule: MAX_LINES, adr: LEGACY_ADR, root: ROOT, previous })).toEqual(
+        baseline({ "fallow:unused-export": { "c.ts": 1 } })
+      )
+    }).pipe(Effect.provide(withAdr)))
+
+  it.effect("with rule but no adr fails AdrRequired", () =>
+    Effect.gen(function*() {
+      const error = yield* Effect.flip(save([maxLines("a.ts", 1)], { rule: MAX_LINES, root: ROOT }))
+      expect(error._tag).toBe("AdrRequired")
+      expect(error.message).toContain(`--save-baseline --rule ${MAX_LINES} needs --adr docs/adr/<name>.md`)
+    }).pipe(Effect.provide(withAdr)))
+
+  it.effect("an ADR that doesn't exist, or lies outside the root, fails AdrMissing", () =>
+    Effect.gen(function*() {
+      for (const adr of ["docs/adr/nope.md", "../elsewhere/docs/adr/x.md", "/elsewhere/x.md", "docs/adr/linked.md"]) {
+        const error = yield* Effect.flip(save([maxLines("a.ts", 1)], { rule: MAX_LINES, adr, root: ROOT }))
+        expect(error._tag).toBe("AdrMissing")
+        expect(error.message).toContain(adr)
+      }
+      // Absolute, inside the root, is recorded relative to it; any name or extension will do.
+      const saved = yield* save([maxLines("a.ts", 1)], { rule: MAX_LINES, adr: `${ROOT}/${LEGACY_ADR}`, root: ROOT })
+      expect(saved.adrs).toEqual({ [MAX_LINES]: LEGACY_ADR })
+    }).pipe(Effect.provide(filesLayer(
+      { [`${ROOT}/${LEGACY_ADR}`]: "# x\n", [`${ROOT}/docs/adr/linked.md`]: "# x\n", "/elsewhere/x.md": "# x\n", "/elsewhere/docs/adr/x.md": "# x\n", "/elsewhere/linked.md": "# x\n" },
+      { [`${ROOT}/docs/adr/linked.md`]: "/elsewhere/linked.md" }
+    ))))
+
+  it.effect("a full save keeps the ADRs of the rules that remain and drops the rest", () =>
+    Effect.gen(function*() {
+      const previous: Baseline = {
+        ...baseline({ [MAX_LINES]: { "a.ts": 2 }, "fallow:unused-export": { "c.ts": 1 } }),
+        adrs: { [MAX_LINES]: LEGACY_ADR, "fallow:unused-export": "docs/adr/exports.md" }
+      }
+      expect(yield* save([maxLines("a.ts", 1)], { previous })).toEqual({
+        ...baseline({ [MAX_LINES]: { "a.ts": 1 } }),
+        adrs: { [MAX_LINES]: LEGACY_ADR }
+      })
+    }).pipe(Effect.provide(filesLayer({}))))
 
   it.effect("is refused under --affected", () =>
     Effect.gen(function*() {
       const error = yield* Effect.flip(save([maxLines("a.ts", 1)], { scoped: true }))
       expect(error._tag).toBe("SaveRefused")
-    }))
+    }).pipe(Effect.provide(filesLayer({}))))
+})
+
+describe("unexplained", () => {
+  it("a rule with counts and no ADR gives exactly one warning naming it", () => {
+    const found = unexplained({ version: 1, counts: { "oxlint:eslint/curly": { "a.ts": 1 } } }, () => true)
+    expect(found).toEqual([expect.objectContaining({
+      engine: "standard",
+      rule: "baseline-unexplained",
+      file: BASELINE_FILE,
+      severity: "warning"
+    })])
+    expect(found[0]?.message).toContain("oxlint:eslint/curly")
+    expect(found[0]?.fix).toBe("re-save it with --save-baseline --rule oxlint:eslint/curly --adr docs/adr/<name>.md")
+  })
+
+  it("a recorded ADR that exists explains its rule; one that doesn't exist doesn't", () => {
+    const explained: Baseline = {
+      ...baseline({ [MAX_LINES]: { "a.ts": 2, "b.ts": 1 } }),
+      adrs: { [MAX_LINES]: LEGACY_ADR }
+    }
+    expect(unexplained(explained, (adr) => adr === LEGACY_ADR)).toEqual([])
+    const missing = unexplained(explained, () => false)
+    expect(missing.map((finding) => finding.message)).toEqual([
+      `${MAX_LINES} has 3 baselined findings, but its ADR ${LEGACY_ADR} doesn't exist.`
+    ])
+  })
 })
 
 const notNew = () => false
@@ -333,6 +403,26 @@ describe("the baseline file", () => {
       expect(encode(stored)).toBe(
         `{\n  "version": 1,\n  "counts": {\n    "${MAX_LINES}": {\n      "a.ts": 2,\n      "b.ts": 1\n    }\n  }\n}\n`
       )
+    }).pipe(Effect.provide(filesLayer({}))))
+
+  it.effect("the worked example round-trips through encode and read; decode reads the same text", () =>
+    Effect.gen(function*() {
+      const example: Baseline = {
+        version: 1,
+        counts: { [MAX_LINES]: { "src/legacy/big.ts": 1 } },
+        adrs: { [MAX_LINES]: LEGACY_ADR }
+      }
+      yield* write("/repo", example)
+      expect(yield* read("/repo")).toEqual(example)
+      expect(yield* decode(BASELINE_FILE, encode(example))).toEqual(example)
+      expect(encode(example)).toBe(
+        `{\n  "version": 1,\n  "counts": {\n    "${MAX_LINES}": {\n      "src/legacy/big.ts": 1\n    }\n  },\n` +
+          `  "adrs": {\n    "${MAX_LINES}": "${LEGACY_ADR}"\n  }\n}\n`
+      )
+      // No adrs key at all when no rule has one.
+      expect(encode({ ...example, adrs: {} })).not.toContain("adrs")
+      const error = yield* Effect.flip(decode(BASELINE_FILE, '{"version":1,"counts":{},"adrs":{"x:y":1}}'))
+      expect(error._tag).toBe("BaselineInvalid")
     }).pipe(Effect.provide(filesLayer({}))))
 
   it.effect("a zero or negative count is BaselineInvalid", () =>

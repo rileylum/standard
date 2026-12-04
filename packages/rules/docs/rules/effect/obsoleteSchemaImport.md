@@ -13,6 +13,6 @@ Reported by `effect-tsgo diagnostics` at **warning** severity (the @effect/tsgo 
 
 **Fix:** Import Schema from effect instead of @effect/schema.
 
-**Baselinable:** Yes: `check --save-baseline --rule effect:obsoleteSchemaImport`.
+**Baselinable:** Yes: `check --save-baseline --rule effect:obsoleteSchemaImport --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [effect-stack](../../adr/effect-stack.md).

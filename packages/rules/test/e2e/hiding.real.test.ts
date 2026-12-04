@@ -1,10 +1,11 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { check, commitAll, copyFixture, findingsOf, read, realLayer, rulesOf, write } from "../support/index.ts"
+import { Effect, FileSystem } from "effect"
+import { append, check, commitAll, copyFixture, findingsOf, fixturesDir, git, read, realLayer, rulesOf, write } from "../support/index.ts"
+import type { Run } from "../support/index.ts"
 
 /**
  * The check binary, end to end: what a project can write into its own tree that would hide code from the checks, and
- * that check reports instead.
+ * that check reports instead; and the baseline, the one sanctioned way to hide findings, with what check says about it.
  */
 
 describe("a disable comment is reported once, as what it is", () => {
@@ -130,5 +131,128 @@ describe("allowJs alone can't take JavaScript out of the type check (R20)", () =
       const checked = yield* check(root, ["--format", "json"])
       expect(rulesOf(checked)).toContain("ts:type-error")
       expect(rulesOf(checked)).not.toContain("standard:untyped-file")
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
+
+/** Adds an exported function to the baseline fixture's legacy.ts and re-exports it from billing's entry, so it's used. */
+const addLegacy = (root: string, name: string, code: string) =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const entry = `${root}/src/billing/index.ts`
+    yield* append(root, "src/billing/legacy.ts", code)
+    const text = yield* fs.readFileString(entry)
+    yield* fs.writeFileString(entry, text.replace("export { charge, refund }", `export { charge, refund, ${name} }`))
+  }).pipe(Effect.orDie)
+/** A run's findings as "engine:rule file", in output order. */
+const located = (run: Run): ReadonlyArray<string> => findingsOf(run).map((finding) => `${finding.engine}:${finding.rule} ${finding.file}`)
+
+/** The fixture's baseline names no ADR, so every run that applies it warns once for its one rule. */
+const UNEXPLAINED = "standard:baseline-unexplained .standard/baseline.json"
+
+describe("baselines", () => {
+  /** A third global-Error failure in legacy.ts: one more effect:globalErrorInEffectFailure warning. */
+  const thirdFailure = `
+export const settle = (amount: number): Effect.Effect<number, Error> =>
+  amount > 0 ? Effect.succeed(amount) : Effect.fail(new Error("settle must be positive"))
+`
+
+  it.effect("the committed baseline covers its findings → exit 0, with a warning that no ADR explains it", () =>
+    Effect.gen(function*() {
+      const run = yield* check(yield* copyFixture("baseline"), ["--format", "json"])
+      expect(findingsOf(run)).toEqual([expect.objectContaining({
+        engine: "standard",
+        rule: "baseline-unexplained",
+        file: ".standard/baseline.json",
+        severity: "warning",
+        message: "effect:globalErrorInEffectFailure has 2 baselined findings but no ADR."
+      })])
+      expect(run.code).toBe(0)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("save writes the baseline that covers this run's findings", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const root = yield* copyFixture("baseline")
+      yield* fs.remove(`${root}/.standard/baseline.json`)
+      expect(rulesOf(yield* check(root, ["--format", "json"]))).toEqual(["effect:globalErrorInEffectFailure"])
+
+      const saved = yield* check(root, ["--save-baseline", "--format", "json"])
+      // Saved without --rule, so no ADR explains it: only the warning that says so is left.
+      expect(located(saved)).toEqual([UNEXPLAINED])
+      expect(saved.code).toBe(0)
+      expect(saved.stderr).toContain("effect:globalErrorInEffectFailure: 2 findings in 1 file")
+      expect(yield* read(`${root}/.standard/baseline.json`)).toBe(yield* read(`${fixturesDir}/baseline/.standard/baseline.json`))
+    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("save one rule with --adr → the baseline names the ADR, and check exits 0 with no baseline-unexplained", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("baseline")
+      yield* write(root, "docs/adr/legacy-billing.md", "# ADR: legacy billing keeps its global Error failures\n")
+      const rule = "effect:globalErrorInEffectFailure"
+      const saved = yield* check(root, ["--save-baseline", "--rule", rule, "--adr", "docs/adr/legacy-billing.md"])
+      expect(saved.code).toBe(0)
+      expect(JSON.parse(yield* read(`${root}/.standard/baseline.json`)).adrs).toEqual({ [rule]: "docs/adr/legacy-billing.md" })
+      const run = yield* check(root, ["--format", "json"])
+      expect(findingsOf(run)).toEqual([])
+      expect(run.code).toBe(0)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("save, then add a violation → exit 1 with only the new one", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("baseline")
+      expect((yield* check(root, ["--save-baseline"])).code).toBe(0)
+      yield* addLegacy(root, "audit", "\nexport const audit = (): void => {\n  console.log(\"audit\")\n}\n")
+      const run = yield* check(root, ["--format", "json"])
+      expect(rulesOf(run)).toEqual(["oxlint:eslint/no-console", "standard:baseline-unexplained"])
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("a count above the baseline reports every finding of that (rule, file)", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("baseline")
+      yield* addLegacy(root, "settle", thirdFailure)
+      const run = yield* check(root, ["--format", "json"])
+      expect(located(run)).toEqual([
+        UNEXPLAINED,
+        ...Array.from({ length: 3 }, () => "effect:globalErrorInEffectFailure src/billing/legacy.ts")
+      ])
+      expect(run.code).toBe(0)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("raising a count in the saved baseline → baseline-growth against the base ref", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("baseline")
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      yield* addLegacy(root, "settle", thirdFailure)
+      const run = yield* check(root, ["--save-baseline", "--fail-on-baseline-growth", "--format", "json"])
+      expect(located(run)).toEqual(["standard:baseline-growth .standard/baseline.json", UNEXPLAINED])
+      expect(run.code).toBe(1)
+
+      // The growth check is on by default when CI is set, and off otherwise.
+      expect((yield* check(root, [], { ci: true })).code).toBe(1)
+      expect((yield* check(root)).code).toBe(0)
+      expect((yield* check(root, ["--no-fail-on-baseline-growth"], { ci: true })).code).toBe(0)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
+describe("baseline slack (R21)", () => {
+  it.effect("one of two baselined findings fixed → a note after the summary, slack in json, the same exit code", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("baseline")
+      const legacy = yield* read(`${root}/src/billing/legacy.ts`)
+      yield* write(root, "src/billing/legacy.ts", legacy.replace(`Effect.fail(new Error("refund must be positive"))`, "Effect.succeed(-amount)"))
+      yield* commitAll(root, "fix one of the baselined findings")
+      const human = yield* check(root)
+      expect(human.stdout.trimEnd().split("\n").at(-1)).toBe(
+        "baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 — run check --save-baseline to tighten it"
+      )
+      expect(human.code).toBe(0)
+      const json = yield* check(root, ["--format", "json"])
+      expect(JSON.parse(json.stdout).slack).toEqual([
+        { rule: "effect:globalErrorInEffectFailure", file: "src/billing/legacy.ts", allowed: 2, found: 1 }
+      ])
+      // --affected sees only changed files, so it can't tell slack from a file it skipped.
+      expect((yield* check(root, ["--affected"])).stdout).not.toContain("baseline allows")
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })

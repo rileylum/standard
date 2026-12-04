@@ -13,6 +13,6 @@ Reported by `effect-tsgo diagnostics` at **warning** severity (the @effect/tsgo 
 
 **Fix:** Replace the immediately-called Effect.fn with Effect.gen.
 
-**Baselinable:** Yes: `check --save-baseline --rule effect:effectFnIife`.
+**Baselinable:** Yes: `check --save-baseline --rule effect:effectFnIife --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [effect-stack](../../adr/effect-stack.md).

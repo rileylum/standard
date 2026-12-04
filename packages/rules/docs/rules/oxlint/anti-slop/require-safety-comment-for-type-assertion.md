@@ -13,6 +13,6 @@ Vendored from anti-slop.
 
 **Fix:** Remove the assertion if you can; otherwise put a SAFETY: comment right before it, stating the invariant that makes it true.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:anti-slop/require-safety-comment-for-type-assertion`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:anti-slop/require-safety-comment-for-type-assertion --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [cloudflare-config](../../../adr/cloudflare-config.md).

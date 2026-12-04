@@ -13,6 +13,7 @@ nkzw base it extends; the standard keeps it as they set it. The message is oxlin
 
 **Fix:** follow the rule's documentation: https://github.com/levibuzolic/eslint-plugin-no-only-tests
 
-**Baselinable:** yes, like every oxlint rule (`check --save-baseline --rule oxlint:no-only-tests/no-only-tests`).
+**Baselinable:** yes, like every oxlint rule, with an ADR saying why:
+`check --save-baseline --rule oxlint:no-only-tests/no-only-tests --adr docs/adr/<name>.md`.
 
 **Why:** [cloudflare-config](../../../../adr/cloudflare-config.md).

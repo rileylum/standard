@@ -17,19 +17,9 @@ import {
 import type { Finding, Run } from "../support/index.ts"
 
 /**
- * The check binary, end to end, on fixture copies in temp git repos: each fixture's verdict, baselines and
- * --affected. The runs that stop with exit 2 are in stops.real.test.ts.
+ * The check binary, end to end, on fixture copies in temp git repos: each fixture's verdict and --affected.
+ * Baselines are in hiding.real.test.ts; the runs that stop with exit 2 are in stops.real.test.ts.
  */
-
-/** Adds an exported function to the baseline fixture's legacy.ts and re-exports it from billing's entry, so it's used. */
-const addLegacy = (root: string, name: string, code: string) =>
-  Effect.gen(function*() {
-    const fs = yield* FileSystem.FileSystem
-    const entry = `${root}/src/billing/index.ts`
-    yield* append(root, "src/billing/legacy.ts", code)
-    const text = yield* fs.readFileString(entry)
-    yield* fs.writeFileString(entry, text.replace("export { charge, refund }", `export { charge, refund, ${name} }`))
-  }).pipe(Effect.orDie)
 
 /** A module over 400 lines (max-lines skips blanks and comments, so every line is code). */
 const longModule = (name: string): string =>
@@ -208,94 +198,6 @@ describe("a committed ignore file can't take files out of the lint", () => {
       const run = yield* check(root, ["--format", "json"])
       expect(rulesOf(run)).toEqual(["oxlint:eslint/no-console"])
       expect(run.code).toBe(1)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-})
-
-describe("baselines", () => {
-  /** A third global-Error failure in legacy.ts: one more effect:globalErrorInEffectFailure warning. */
-  const thirdFailure = `
-export const settle = (amount: number): Effect.Effect<number, Error> =>
-  amount > 0 ? Effect.succeed(amount) : Effect.fail(new Error("settle must be positive"))
-`
-
-  it.effect("the committed baseline covers its findings → exit 0", () =>
-    Effect.gen(function*() {
-      const run = yield* check(yield* copyFixture("baseline"), ["--format", "json"])
-      expect(findingsOf(run)).toEqual([])
-      expect(run.code).toBe(0)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("save writes the baseline that covers this run's findings", () =>
-    Effect.gen(function*() {
-      const fs = yield* FileSystem.FileSystem
-      const root = yield* copyFixture("baseline")
-      yield* fs.remove(`${root}/.standard/baseline.json`)
-      expect(rulesOf(yield* check(root, ["--format", "json"]))).toEqual(["effect:globalErrorInEffectFailure"])
-
-      const saved = yield* check(root, ["--save-baseline", "--format", "json"])
-      expect(findingsOf(saved)).toEqual([])
-      expect(saved.code).toBe(0)
-      expect(saved.stderr).toContain("effect:globalErrorInEffectFailure: 2 findings in 1 file")
-      expect(yield* read(`${root}/.standard/baseline.json`)).toBe(yield* read(`${fixturesDir}/baseline/.standard/baseline.json`))
-    }).pipe(Effect.orDie, Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("save, then add a violation → exit 1 with only the new one", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("baseline")
-      expect((yield* check(root, ["--save-baseline"])).code).toBe(0)
-      yield* addLegacy(root, "audit", "\nexport const audit = (): void => {\n  console.log(\"audit\")\n}\n")
-      const run = yield* check(root, ["--format", "json"])
-      expect(rulesOf(run)).toEqual(["oxlint:eslint/no-console"])
-      expect(run.code).toBe(1)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("a count above the baseline reports every finding of that (rule, file)", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("baseline")
-      yield* addLegacy(root, "settle", thirdFailure)
-      const run = yield* check(root, ["--format", "json"])
-      expect(findingsOf(run).map((finding) => `${finding.engine}:${finding.rule} ${finding.file}`)).toEqual(
-        Array.from({ length: 3 }, () => "effect:globalErrorInEffectFailure src/billing/legacy.ts")
-      )
-      expect(run.code).toBe(0)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-
-  it.effect("raising a count in the saved baseline → baseline-growth against the base ref", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("baseline")
-      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
-      yield* addLegacy(root, "settle", thirdFailure)
-      const run = yield* check(root, ["--save-baseline", "--fail-on-baseline-growth", "--format", "json"])
-      expect(findingsOf(run).map((finding) => `${finding.engine}:${finding.rule} ${finding.file}`)).toEqual([
-        "standard:baseline-growth .standard/baseline.json"
-      ])
-      expect(run.code).toBe(1)
-
-      // The growth check is on by default when CI is set, and off otherwise.
-      expect((yield* check(root, [], { ci: true })).code).toBe(1)
-      expect((yield* check(root)).code).toBe(0)
-      expect((yield* check(root, ["--no-fail-on-baseline-growth"], { ci: true })).code).toBe(0)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-})
-
-describe("baseline slack (R21)", () => {
-  it.effect("one of two baselined findings fixed → a note after the summary, slack in json, the same exit code", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("baseline")
-      const legacy = yield* read(`${root}/src/billing/legacy.ts`)
-      yield* write(root, "src/billing/legacy.ts", legacy.replace(`Effect.fail(new Error("refund must be positive"))`, "Effect.succeed(-amount)"))
-      yield* commitAll(root, "fix one of the baselined findings")
-      const human = yield* check(root)
-      expect(human.stdout.trimEnd().split("\n").at(-1)).toBe(
-        "baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 — run check --save-baseline to tighten it"
-      )
-      expect(human.code).toBe(0)
-      const json = yield* check(root, ["--format", "json"])
-      expect(JSON.parse(json.stdout).slack).toEqual([
-        { rule: "effect:globalErrorInEffectFailure", file: "src/billing/legacy.ts", allowed: 2, found: 1 }
-      ])
-      // --affected sees only changed files, so it can't tell slack from a file it skipped.
-      expect((yield* check(root, ["--affected"])).stdout).not.toContain("baseline allows")
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 

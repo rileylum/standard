@@ -13,6 +13,6 @@ Reported by `effect-tsgo diagnostics` at **warning** severity (the @effect/tsgo 
 
 **Fix:** Provide the dependency with Layer.provide or Layer.provideMerge instead of merging it beside the layer that needs it.
 
-**Baselinable:** Yes: `check --save-baseline --rule effect:layerMergeAllWithDependencies`.
+**Baselinable:** Yes: `check --save-baseline --rule effect:layerMergeAllWithDependencies --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [effect-stack](../../adr/effect-stack.md).

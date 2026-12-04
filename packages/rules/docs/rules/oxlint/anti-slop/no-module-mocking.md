@@ -13,6 +13,6 @@ Vendored from anti-slop (`oxlint/plugins/anti-slop/`, see its UPSTREAM.md).
 
 **Fix:** Replace the module mock with a test layer: provide a fake service from the module's testing/ folder instead of vi.mock.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:anti-slop/no-module-mocking`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:anti-slop/no-module-mocking --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [cloudflare-config](../../../adr/cloudflare-config.md).

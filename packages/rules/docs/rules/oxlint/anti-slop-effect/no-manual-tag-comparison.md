@@ -13,6 +13,6 @@ Vendored from anti-slop's Effect plugin.
 
 **Fix:** Use Match (Match.tag) or the type's own is-guard instead of comparing _tag by hand.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:anti-slop-effect/no-manual-tag-comparison`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:anti-slop-effect/no-manual-tag-comparison --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [effect-v4-only](../../../adr/effect-v4-only.md).

@@ -13,6 +13,6 @@ Reported by `effect-tsgo diagnostics` at **warning** severity (the @effect/tsgo 
 
 **Fix:** Map the caught value to a Schema.TaggedError instead of the global Error.
 
-**Baselinable:** Yes: `check --save-baseline --rule effect:globalErrorInEffectCatch`.
+**Baselinable:** Yes: `check --save-baseline --rule effect:globalErrorInEffectCatch --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [effect-stack](../../adr/effect-stack.md).
