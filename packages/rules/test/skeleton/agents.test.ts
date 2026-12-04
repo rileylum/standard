@@ -125,6 +125,22 @@ layer(realLayer)("README.md and template/AGENTS.md Guards", (it) => {
       expect(readme).toContain("pnpm exec check --save-baseline")
       expect(readme).not.toContain("pnpm check --save-baseline")
     }))
+
+  it.effect("README, AGENTS.md and the guards ADR never tell a person to set STANDARD_OWNS, which is a driver's", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const docs = [
+        yield* fs.readFileString(path.resolve(packageDir, "../../README.md")).pipe(Effect.orDie),
+        yield* fs.readFileString(path.resolve(packageDir, "docs/adr/guards.md")).pipe(Effect.orDie),
+        yield* readTemplate("AGENTS.md")
+      ]
+      for (const doc of docs) {
+        const flat = doc.replaceAll(/\s+/gu, " ")
+        expect(flat).not.toMatch(/\bor sets? `?STANDARD_OWNS/u)
+        expect(flat).toContain("in Claude Code")
+      }
+    }))
 })
 
 /** Every command string in a hook file: hooks.<Event>[].hooks[].command. */

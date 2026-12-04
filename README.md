@@ -265,29 +265,42 @@ The words it uses:
 What's protected:
 
 - never edited by hand: generated files (`pnpm-lock.yaml`, `.copier-answers.yml`, `dist/`, `*.tsbuildinfo`,
-  `node_modules/`, `.standard/fallow*.json`) and the baseline, `.standard/baseline.json`. The message names the
-  command that rewrites each one.
-- only when owned: config (`package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.{ts,mts,js,mjs,cjs}`,
-  `.gitignore`), the guard's wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`), and changes to existing tests
-  and ADRs (new ones are always fine; to change a decision, write a new ADR that supersedes the old one).
-- the map: narrowing it is always fine; widening it only when owned.
+  `node_modules/`, `.standard/fallow*.json`), the baseline, `.standard/baseline.json`, and git's own files (`.git/`).
+  The message names the command that changes each one.
+- only when owned: config (`package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`,
+  `*.config.{ts,mts,cts,js,mjs,cjs}`, `.gitignore`), the guard's wiring (`.claude/`, `.codex/`, `AGENTS.md`,
+  `CLAUDE.md`), and changes to existing tests and ADRs (new ones are always fine; to change a decision, write a new
+  ADR that supersedes the old one).
+- the map: narrowing it, from what it was when the session started, is always fine; widening it only when owned.
+- in a session with an Owns file, never: the harnesses' own settings, where hooks are turned off
+  (`~/.claude/settings*.json`, and `config.toml` and the hooks in `~/.codex/`).
 
 In a person's session, Claude Code asks before a protected edit, and the edit goes ahead only if the person
-approves it. Codex can't ask, so it refuses: the person makes that change outside the session, or sets
-`STANDARD_OWNS`.
+approves it. Codex can't ask, so it refuses: the person makes the change themselves, or makes it in Claude Code and
+approves it there. Claude Code bypassing permissions can't ask either, so it refuses too: run it without, and
+approve the prompt. A protected file that changed since the session started without the person's approval (by a
+shell command, say) is refused, not asked about, since approving the edit would approve that change too: put the
+file back first.
 
-When the agent stops, the guard compares every file git sees with the session's start, so an edit made any way (a
-shell command included) is caught. The stop fails on a protected change that wasn't owned or approved, a widened
-map, or a baseline count that grew. If anything changed, the guard also runs the check. A failing stop is sent back
-to the agent to fix, up to 3 times in a row ("round 1 of 3", then 2, then 3). The next failing stop after those ends
-the turn, and `stuck.md` (git-ignored) says what still fails.
+When the agent stops, the guard compares every file git sees, and git's index and new commits, with the session's
+start, so a change made any way (a shell command, or a copy staged or committed and then put back in the working
+tree) is caught. The stop fails on a protected change that wasn't owned or approved, a widened map, or a baseline
+count that grew, and says how to put each file back. Once none of those is left, if anything changed, the guard
+runs the check: never before, so a changed script in `package.json` can't run first. A failing stop is sent back to
+the agent to fix, up to 3 times in a row ("round 1 of 3", then 2, then 3). The next failing stop after those ends
+the turn, and `stuck.md` (git-ignored) says what still fails. The agent can end the turn sooner by writing
+`stuck.md` itself; one left from an earlier session doesn't count. If the guard didn't see the session start (its
+hooks were turned on mid-session, say), the first stop runs the check whatever changed, and a failing one says the
+start wasn't recorded.
 
 So a session can't add baseline entries: `pnpm exec check --save-baseline` is an ordinary command (see
 [Baseline exceptions](#baseline-exceptions)), but a stop fails if any count grew during the session. After a
 standard upgrade adds findings you accept, run it yourself, with an ADR saying why they stay.
 
 Every hook command wraps the guard so that if it can't run (no `node_modules`, a crash) every edit and stop is
-blocked with "guard unavailable: run pnpm install". Codex runs a project's hooks only once you trust them, one time
+blocked with "guard unavailable: run pnpm install". The guard runs only in a git repository: outside one, every edit
+and stop is blocked too (Codex says "guard unavailable" there as well), so run `git init` (no commit needed). Codex
+runs a project's hooks only once you trust them, one time
 per project: trust the project when Codex offers, then open `/hooks` in Codex, review the guard's three Codex hooks
 (session start, before an edit, stop; Codex has no after-edit hook) and trust them. Until then Codex runs unguarded.
 
@@ -300,7 +313,9 @@ A driver passes the rest through the environment:
 | `STANDARD_STUCK` | where the stuck file goes | `<root>/stuck.md` |
 | `STANDARD_STOP_ROUNDS` | failing stops in a row sent back to the agent before the guard gives up | `3` |
 
-In Claude Code, set them in a `--settings` file's `env`; in Codex, on the `codex` process. A repo without the
+A driver sets them in Claude Code in a `--settings` file's `env`, and in Codex on the `codex` process. The guard
+keeps each session's record in a folder of the user's own, mode 0700: `$XDG_RUNTIME_DIR/standard-guard`, else
+`standard-guard-<uid>` in the temporary folder (`TMPDIR`); it refuses a folder another user owns. A repo without the
 package installed can run the guard by path, where `<standard>` is a clone of this repo, built with `pnpm install`
 and `pnpm -C packages/rules build`: `node <standard>/packages/rules/dist/guard/main.js <claude|codex>
 <session-start|pre-edit|post-edit|stop>`, with the hook payload on stdin. The reasoning, and what the guard doesn't
