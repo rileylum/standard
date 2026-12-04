@@ -3,8 +3,11 @@
 Two apps and the protocol between them:
 
 - `apps/server`: the server, on Node with Effect (RPC over HTTP on `/rpc`, on `HOST` or 127.0.0.1 and `PORT` or
-  3000). It answers only requests addressed to this machine (`localhost`, `127.0.0.1`, `[::1]` or `HOST`), takes
-  POSTs only as JSON, and reads bodies up to 1 MiB.
+  3000). It serves this machine only: it refuses to start unless `HOST` is `localhost`, `127.0.0.1` or `::1`. It
+  answers only requests whose `Host` is one of those names, takes POSTs only as JSON, and reads bodies up to 1 MiB.
+  The `Host` check guards against DNS rebinding (a web page that points its own name at this machine). It isn't
+  access control, since any other client can set `Host` itself. Serving on a LAN or in a container is this project's
+  own change, made in `apps/server/src/platform/`.
 - `apps/ui`: the UI, on Effect UI and Vite.
 - `protocol`: the RPCs both apps share.
 

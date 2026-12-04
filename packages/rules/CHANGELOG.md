@@ -60,27 +60,32 @@ The project template (new):
   `standard.json`, one example feature (`hello`) end to end, and an `AGENTS.md` that points agents at the rules,
   Effect's guide and the example. The project pins `@standard/rules` at the tag it was created from, and
   `copier update` moves the template and the pin together. See the README's "Create a project".
-- The generated server is safe by default, all of it in `apps/server/src/platform/`: it listens on `HOST` (default
-  `127.0.0.1`, this machine only) and `PORT`; it answers 403 to a request whose `Host` isn't `localhost`,
-  `127.0.0.1`, `[::1]` or `HOST` (any port), which stops DNS rebinding; it answers 415 to a POST, on any path, whose
-  content type isn't `application/json`, which a page on another site can't send without a preflight; and it reads
-  request bodies up to 1 MiB (413 above).
-- The generated UI: Vite's `/rpc` proxy goes to the server's `HOST` (default `127.0.0.1`) and `PORT`. `hello` asks
-  for a name instead of calling the server with a blank one, and shows only the latest outcome. A call no server
-  answers fails with "Can't reach the server."; a request the server refuses shows "The server refused the request
-  (<status>).". Greet stays focusable while its call runs, and the greeting and error regions are always on the
-  page, so screen readers announce their changes.
-- The template's `tsconfig.json` includes the tool configs (`*.config.ts` at the root and at each app's root), so
-  `check` type-checks them.
-- `AGENTS.md` and the project's README say to commit `pnpm-lock.yaml` after the first install; `AGENTS.md` says
-  what `platform/` holds (config, network clients and servers) and that `main.ts` and `ui/shell` wire the runtime,
-  that map changes are reviewed in the diff, how a second feature is wired in (merged RPC groups, a parent
-  component or a second mount point, and the map edges), and that the `effect:unstableApiUsage` warnings are
-  expected. The project ships `docs/adr/effect-unstable-apis.md`, which records the unstable Effect APIs it uses.
-  The README says to copy from a release tag only.
+- The generated server is safe by default, all of it in `apps/server/src/platform/`: it serves this machine only, on
+  `HOST` (default `127.0.0.1`) and `PORT`, and refuses to start unless `HOST` is `localhost`, `127.0.0.1` or `::1`
+  (serving on a LAN or in a container is a project's own change); it answers 403 to a request whose `Host` isn't
+  `localhost`, `127.0.0.1` or `[::1]` (any port), which stops DNS rebinding; it answers 415 to a POST, on any path,
+  whose content type isn't `application/json`, which a page on another site can't send without a preflight; and it
+  reads request bodies up to 1 MiB (413 above).
+- The generated UI: Vite's `/rpc` proxy goes to the server's `HOST` (default `127.0.0.1`, an IPv6 one in brackets)
+  and `PORT`, and Vite answers no CORS preflight, so another local page can't call the RPC through it. `hello` asks
+  for a name instead of calling the server with a blank one, starts one Greet at a time, and shows only the latest
+  outcome. A call no server answers (or a 502 or 504 from a proxy) fails with "Can't reach the server."; a 4xx shows
+  "The server refused the request (<status>)." and a 5xx "The server failed (<status>).". While Greet runs, its
+  button reads "Greeting…", the form is `aria-busy`, and the button stays focusable; the greeting and error regions
+  are always on the page, so screen readers announce their changes.
+- The template's `tsconfig.json` includes the tool configs (`*.config.ts`, `.mts` and `.cts` at the root and at each
+  package's root), so `check` type-checks them.
+- `AGENTS.md` and the project's README say to commit `pnpm-lock.yaml` after the first install; `AGENTS.md` says what
+  `platform/` holds (config, network clients and servers) and that `main.ts` and `ui/shell` wire the runtime, that
+  map changes are reviewed in the diff, how a second feature is wired in (merged RPC groups, a parent component or a
+  second mount point, and the map edges), and that the `effect:unstableApiUsage` warnings are expected only for the
+  modules its ADR lists. The project ships `docs/adr/effect-unstable-apis.md`, which records the unstable Effect
+  APIs it uses. The README says to copy from a release tag only.
 - `pnpm test:real` in this repo now renders the template from a tagged clone, installs it for real and runs it, so
-  it needs uv and network access: `check`, `test` and `build` (each run once), an RPC call, the server's request
-  policy, a browser-shaped call through Vite's proxy, a type error in a tool config, and three boundary faults (a
+  it needs uv and network access. It renders into `~/.cache/standard-test/` (or `$XDG_CACHE_HOME/standard-test/`, or
+  `STANDARD_TEST_DIR`), not `/tmp`. It runs `check`, `test` and `build` (each run once), an RPC call, the server's
+  request policy and its refusal of a non-loopback `HOST`, a browser-shaped call through Vite's proxy (also on
+  `::1`, and a foreign origin's refused preflight), a type error in a tool config, and three boundary faults (a
   relative import that breaks `mayUse`, an import of the other app, and an import by package name that breaks
   `mayUse`).
 
