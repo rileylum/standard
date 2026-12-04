@@ -87,7 +87,8 @@ loops forever.
   0 or 2 (no `node_modules`, a crash) blocks with "guard unavailable: run pnpm install"; Claude Code would
   otherwise treat those exits as allow. A bug inside the guard blocks with "guard failed: …", followed by what to
   do: fix a setting it names, else run `pnpm install` and try again, else tell the person; outside a git
-  repository, run `git init`. `pnpm test:real` runs
+  repository, run `git init`. Codex's commands find the guard through git, so outside a git repository they block
+  before it runs, with "not a git repository: run git init (no commit needed)". `pnpm test:real` runs
   the rendered project's committed commands on recorded payloads, with no model.
 
 ## Consequences
@@ -126,6 +127,4 @@ loops forever.
   unguarded.
 - A Stop hook the harness kills at its timeout (900 s in the template) never reaches the wrapper, and the harness
   lets that stop through. A `STANDARD_CHECK` slower than that needs a larger timeout.
-- Outside a git repository, Codex's hooks can't find the guard (they find it through git), so they block with
-  "guard unavailable" rather than the guard's own "run git init".
 - Without Owns, Codex can't ask, so a person working in Codex makes protected changes themselves or in Claude Code.
