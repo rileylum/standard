@@ -1,6 +1,6 @@
 import { request } from "node:http"
 import { createServer } from "node:net"
-import { Effect, FileSystem, Path, Schedule, Schema } from "effect"
+import { Config, Effect, FileSystem, Path, Schedule, Schema } from "effect"
 import type { Scope } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { Process } from "../../src/platform/index.ts"
@@ -28,6 +28,45 @@ export const skeletonTag: Effect.Effect<string, never, FileSystem.FileSystem> = 
   return `v${version}`
 }).pipe(Effect.orDie)
 
+/**
+ * The folder renders go in: STANDARD_TEST_DIR, or standard-test/ in the user's cache (XDG_CACHE_HOME, or ~/.cache).
+ * Not /tmp: one installed render is tens of thousands of files, and /tmp is often a tmpfs with few inodes.
+ */
+const renderBase = Effect.gen(function*() {
+  const path = yield* Path.Path
+  const chosen = yield* Config.String("STANDARD_TEST_DIR").pipe(Config.withDefault(""))
+  if (chosen !== "") {
+    return path.resolve(chosen)
+  }
+  const home = yield* Config.String("HOME")
+  const cache = yield* Config.String("XDG_CACHE_HOME").pipe(Config.withDefault(path.join(home, ".cache")))
+  return path.join(path.resolve(cache), "standard-test")
+}).pipe(Effect.orDie)
+
+/**
+ * Dies unless dir is outside every git repo and pnpm workspace, so a render is a project of its own: git would
+ * otherwise see the outer repo, and pnpm the outer workspace.
+ */
+const assertStandalone = (dir: string) =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const process = yield* Process
+    const inRepo = yield* process.run("git", ["rev-parse", "--is-inside-work-tree"], dir)
+    const workspaceAt = (folder: string): Effect.Effect<string | undefined, unknown> =>
+      fs.exists(path.join(folder, "pnpm-workspace.yaml")).pipe(
+        Effect.flatMap((found) =>
+          found ? Effect.succeed(folder) : path.dirname(folder) === folder ? Effect.succeed(undefined) : workspaceAt(path.dirname(folder))
+        )
+      )
+    const workspace = yield* workspaceAt(dir)
+    if (inRepo.code === 0 || workspace !== undefined) {
+      return yield* Effect.die(
+        new Error(`${dir} is inside ${inRepo.code === 0 ? "a git repo" : `the pnpm workspace at ${workspace}`}: set STANDARD_TEST_DIR to a folder outside both`)
+      )
+    }
+  }).pipe(Effect.orDie)
+
 /** Runs a command in cwd; a non-zero exit dies with its output, so a failing step names itself. */
 const step = (cmd: string, args: ReadonlyArray<string>, cwd: string) =>
   Effect.gen(function*() {
@@ -49,7 +88,7 @@ const tagHead = (clone: string, tag: string) =>
   })
 
 /**
- * Renders the template from the repo's committed HEAD into a temp folder, then runs git init, a commit and
+ * Renders the template from the repo's committed HEAD into a temp folder under the render base (not /tmp), then runs git init, a commit and
  * pnpm install there, and returns the project's root. The clone and the project are removed when the scope closes.
  */
 export const renderSkeleton = (): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path | Process | Scope.Scope> =>
@@ -62,7 +101,10 @@ export const renderSkeleton = (): Effect.Effect<string, never, FileSystem.FileSy
       return yield* Effect.die(new Error(NO_UVX))
     }
 
-    const temp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "standard-skeleton-" }))
+    const base = yield* renderBase
+    yield* fs.makeDirectory(base, { recursive: true })
+    yield* assertStandalone(base)
+    const temp = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ directory: base, prefix: "standard-skeleton-" }))
     const clone = path.join(temp, "standard")
     const root = path.join(temp, SKELETON_NAME)
     const tag = yield* skeletonTag
@@ -127,11 +169,13 @@ interface RawPost {
   readonly body: string
   /** Sent in two chunks with no Content-Length. */
   readonly chunked?: boolean
+  /** The address to connect to: 127.0.0.1 unless set. */
+  readonly address?: string
 }
 
-export const postStatus = (port: string, { body, chunked, headers, path }: RawPost): Effect.Effect<number | "closed"> =>
+export const postStatus = (port: string, { address, body, chunked, headers, path }: RawPost): Effect.Effect<number | "closed"> =>
   Effect.callback<number | "closed">((resume) => {
-    const req = request({ host: "127.0.0.1", port, path, method: "POST", headers }, (response) => {
+    const req = request({ host: address ?? "127.0.0.1", port, path, method: "POST", headers }, (response) => {
       response.resume()
       resume(Effect.succeed(response.statusCode ?? 0))
     })

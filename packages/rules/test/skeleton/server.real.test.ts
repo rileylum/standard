@@ -1,5 +1,5 @@
 import { expect, layer } from "@effect/vitest"
-import { Context, Effect, FileSystem, Layer } from "effect"
+import { Context, Effect, FileSystem, Layer, Schedule } from "effect"
 import {
   append,
   check,
@@ -64,6 +64,33 @@ const serveWithClient = (root: string) =>
     return port
   })
 
+/** One Hello request in RpcSerialization.layerJson's wire format. */
+const HELLO_CALL = `{"_tag":"Request","id":"0","tag":"Hello","payload":{"name":"probe"},"headers":[]}`
+
+/** HOST=::1: the server listens on ::1, and a request there with its own Host is answered. */
+const servesOnIpv6Loopback = Effect.gen(function*() {
+  const root = yield* Project
+  const port = String(yield* freePort)
+  yield* startProcess("node", ["apps/server/src/main.ts"], root, { HOST: "::1", PORT: port })
+  const own = { "content-type": "application/json", host: `[::1]:${port}` }
+  // Retried while the server starts: "closed" until it listens.
+  const status = yield* postStatus(port, { address: "::1", path: "/rpc", headers: own, body: HELLO_CALL }).pipe(
+    Effect.filterOrFail((answer) => answer !== "closed", () => "not listening yet"),
+    Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 40 })
+  )
+  expect(status).toBe(200)
+})
+
+/** HOST=0.0.0.0: the server refuses to start, and says where a project changes that. */
+const refusesNonLoopback = Effect.gen(function*() {
+  const run = yield* runOnce("node", ["apps/server/src/main.ts"], yield* Project, { HOST: "0.0.0.0", PORT: String(yield* freePort) })
+  expect(run.code).not.toBe(0)
+  const output = `${run.stdout}${run.stderr}`
+  expect(output).toContain("HOST=0.0.0.0 is not loopback")
+  expect(output).toContain("Serving on a LAN or in a container is this project's own change")
+  expect(output).toContain("apps/server/src/platform/")
+})
+
 layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excludeTestServices: true })("the template's server", (it) => {
   it.effect("the project pins @standard/rules at the tag it was rendered from", () =>
     Effect.gen(function*() {
@@ -116,6 +143,9 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
       const rebound = { ...json, host: `evil.example:${port}`, origin: `http://evil.example:${port}` }
       expect(yield* postStatus(port, { path: "/rpc/", headers: rebound, body: call })).toBe(403)
 
+      // The allowlist's other names: [::1] (any port) is answered like 127.0.0.1.
+      expect(yield* postStatus(port, { path: "/rpc", headers: { ...json, host: `[::1]:${port}` }, body: HELLO_CALL })).toBe(200)
+
       const big = JSON.stringify({ padding: "x".repeat(2 * 1024 * 1024) })
       expect(yield* postStatus(port, { path: "/rpc", headers: json, body: big })).toBe(413)
       // Without a Content-Length the size shows only while reading: refused, never answered as a success.
@@ -124,6 +154,12 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
 
       expect(yield* runOnce("node", [CLIENT_FILE], root, { PORT: port })).toMatchObject({ code: 0, stdout: "Hello, probe!\n" })
     }), 60_000)
+
+  it.effect("HOST=::1 → the server listens on ::1, and a request to it with its own Host gets 200", () =>
+    servesOnIpv6Loopback, 60_000)
+
+  it.effect("HOST=0.0.0.0 → the server exits non-zero: it serves loopback only, and LAN serving is apps/server/src/platform/'s change", () =>
+    refusesNonLoopback, 60_000)
 
   it.effect("server/hello importing server/main → standard:forbidden-dependency", () =>
     Effect.gen(function*() {

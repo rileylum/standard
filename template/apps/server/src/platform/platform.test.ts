@@ -1,8 +1,8 @@
 import { describe, expect, it } from "@effect/vitest"
-import { ConfigProvider, Effect, Layer, Schema } from "effect"
+import { ConfigProvider, Effect, Exit, Layer, Schema } from "effect"
 import { HttpServer } from "effect/http"
 import { createServer } from "node:net"
-import { layer } from "./index.ts"
+import { HostNotLoopback, layer } from "./index.ts"
 
 const decodePort = Schema.decodeUnknownSync(Schema.Struct({ port: Schema.Int }))
 
@@ -23,5 +23,13 @@ describe("server/platform", () => {
       const config = ConfigProvider.layer(ConfigProvider.fromUnknown({ PORT: String(port) }))
       const server = yield* HttpServer.HttpServer.pipe(Effect.provide(layer.pipe(Layer.provide(config))))
       expect(HttpServer.formatAddress(server.address)).toBe(`http://127.0.0.1:${port}`)
+    }).pipe(Effect.scoped))
+
+  it.effect("HOST=0.0.0.0 → the server refuses to start: LAN or container serving is the project's own change", () =>
+    Effect.gen(function*() {
+      const port = yield* freePort
+      const config = ConfigProvider.layer(ConfigProvider.fromUnknown({ HOST: "0.0.0.0", PORT: String(port) }))
+      const exit = yield* HttpServer.HttpServer.pipe(Effect.provide(layer.pipe(Layer.provide(config))), Effect.exit)
+      expect(exit).toStrictEqual(Exit.fail(new HostNotLoopback({ host: "0.0.0.0" })))
     }).pipe(Effect.scoped))
 })

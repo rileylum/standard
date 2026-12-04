@@ -1,18 +1,33 @@
 import { NodeHttpServer } from "@effect/platform-node"
-import { ByteSize, Config, Context, Effect, Layer } from "effect"
+import { ByteSize, Config, Context, Data, Effect, Layer } from "effect"
 import { HttpIncomingMessage, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { createServer } from "node:http"
+
+/** The hosts the server may listen on: this machine's loopback, and nothing else. */
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "::1"]
+
+/** HOST names an address other than loopback: the server refuses to start. */
+export class HostNotLoopback extends Data.TaggedError("HostNotLoopback")<{ readonly host: string }> {
+  override get message(): string {
+    return `HOST=${this.host} is not loopback. This server serves this machine only: HOST must be localhost, ` +
+      "127.0.0.1 or ::1. Serving on a LAN or in a container is this project's own change: make it in " +
+      "apps/server/src/platform/, where the bind address and the Host check live."
+  }
+}
 
 /** What the server reads from its environment. */
 class ServerConfig extends Context.Service<ServerConfig, {
   readonly host: string
   readonly port: number
 }>()("server/platform/ServerConfig") {
-  /** HOST, or 127.0.0.1 (this machine only); PORT, or 3000. */
+  /** HOST, or 127.0.0.1; any HOST but localhost, 127.0.0.1 or ::1 fails with HostNotLoopback. PORT, or 3000. */
   static readonly layer = Layer.effect(
     ServerConfig,
     Effect.gen(function*() {
       const host = yield* Config.String("HOST").pipe(Config.withDefault("127.0.0.1"))
+      if (!LOOPBACK_HOSTS.includes(host.trim().toLowerCase())) {
+        return yield* new HostNotLoopback({ host })
+      }
       const port = yield* Config.Port("PORT").pipe(Config.withDefault(3000))
       return ServerConfig.of({ host, port })
     })
@@ -54,16 +69,17 @@ const nameOfHost = (header: string | undefined): string | undefined => {
 
 /**
  * The server's request policy, for every route and every path:
- * - a Host other than localhost, 127.0.0.1, [::1] or the configured HOST (any port) is 403, so a page that rebinds its
- *   own name to this machine (DNS rebinding) can't reach the server;
+ * - a Host other than localhost, 127.0.0.1 or [::1] (any port) is 403, so a page that rebinds its own name to this
+ *   machine (DNS rebinding) can't reach the server. It reads a header the client sets: a guard against DNS rebinding,
+ *   not access control, which is why the server listens on loopback only;
  * - a POST whose Content-Type isn't application/json is 415, so a page on another site can't send one: a browser
  *   sends that type across sites only after a preflight, which this server never grants;
  * - a body is read up to 1 MiB, and a larger Content-Length is 413 before the body is read.
  */
 export const requestPolicy = HttpRouter.middleware(
-  Effect.gen(function*() {
-    const { host } = yield* ServerConfig
-    const allowedHosts = new Set(["localhost", "127.0.0.1", "[::1]", hostName(host)])
+  Effect.sync(() => {
+    // HOST is one of these (ServerConfig refuses any other), so the Host check needs no config of its own.
+    const allowedHosts = new Set(LOOPBACK_HOSTS.map(hostName))
     return (app) =>
       Effect.gen(function*() {
         const request = yield* HttpServerRequest.HttpServerRequest
@@ -81,4 +97,4 @@ export const requestPolicy = HttpRouter.middleware(
       })
   }),
   { global: true }
-).pipe(Layer.provide(ServerConfig.layer))
+)
