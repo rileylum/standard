@@ -365,14 +365,14 @@ const saveOptions = (options: Options) => ({
 const inside = (adr: string): boolean => !adr.startsWith("/") && !adr.split("/").includes("..")
 
 /**
- * standard:baseline-unexplained for the applied baseline: an ADR path counts only when it names a file inside the
- * root, as save requires.
+ * standard:baseline-unexplained for the applied baseline: an ADR path counts only when it names a file (not a folder)
+ * inside the root, as save and Stop require.
  */
 const unexplainedOf = (root: string, baseline: Baseline) =>
   Effect.gen(function*() {
     const files = yield* Files
     const recorded = [...new Set(Object.values(baseline.adrs ?? {}))]
-    const found = yield* Effect.filter(recorded, (adr) => inside(adr) ? files.exists(`${root}/${adr}`) : Effect.succeed(false))
+    const found = yield* Effect.filter(recorded, (adr) => inside(adr) ? files.isFile(`${root}/${adr}`) : Effect.succeed(false))
     return unexplained(baseline, (adr) => found.includes(adr))
   })
 

@@ -59,6 +59,29 @@ describe("pipeline: baseline", () => {
         }))
       ))
 
+  it.effect("a baselined rule whose ADR names a folder is unexplained, as --adr and Stop say", () =>
+    withEngine([finding("warning", "src/a.ts", 1)], (d) =>
+      Effect.gen(function*() {
+        const outcome = yield* pipeline(options(), d)
+        expect(outcome.findings).toEqual([
+          expect.objectContaining({
+            rule: "baseline-unexplained",
+            message: "fake:warning has 1 baselined finding, but its ADR docs/adr doesn't exist."
+          })
+        ])
+      })).pipe(
+        Effect.provide(platform({
+          files: {
+            [`${ROOT}/${ADR}`]: "# why\n",
+            [`${ROOT}/${BASELINE_FILE}`]: encode({
+              version: 1,
+              counts: { "fake:warning": { "src/a.ts": 1 } },
+              adrs: { "fake:warning": "docs/adr" }
+            })
+          }
+        }))
+      ))
+
   it.effect("--save-baseline writes the baseline and applies it", () =>
     withEngine([finding("error", "src/a.ts", 1), finding("error", "src/a.ts", 2)], (d) =>
       Effect.gen(function*() {
