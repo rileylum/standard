@@ -51,22 +51,33 @@ Rules and the package:
   `session-start`, `pre-edit`, `post-edit` (Claude Code only) or `stop`. It reads the harness's hook payload on
   stdin. At an edit, it blocks changes to protected files with a message that says what to do instead: generated
   files (`.standard/fallow*.json`, `pnpm-lock.yaml`, `dist/`, `*.tsbuildinfo`, `node_modules/`,
-  `.copier-answers.yml`) and the baseline are never edited by hand; `standard.json` may always be narrowed, and
-  widened only when owned; config (`package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.*`,
-  `.gitignore`), the guard's own wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`), tests and ADRs (new
-  ones are always allowed) only when owned. With no Owns list, Claude Code asks the person, and Codex refuses.
-- At Stop, the guard compares every file git sees with the session's start, so an edit made by any route (a shell
-  command included) is caught. It fails the stop on a protected change that wasn't allowed or approved, on a
-  widened map, and on any baseline count that grew. Then it runs the check. A failing stop is blocked up to 3
-  times in a row ("round n of 3"); the 4th writes `stuck.md` with the reason and lets the session end. A turn that
-  changed nothing since the start or the last pass runs no check.
+  `.copier-answers.yml`), the baseline and git's own files (`.git/`) are never edited by hand; `standard.json` may
+  always be narrowed from the session start's map, and widened only when owned; config (`package.json`,
+  `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.{ts,mts,cts,js,mjs,cjs}`, `.gitignore`), the guard's own
+  wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`), tests (`*.{test,spec}.*` for every extension Vitest
+  runs, `testing/`, `fixtures/`, `test/`) and ADRs only when owned, though a test or ADR absent at the session's
+  start may always be created. With an Owns list, the harnesses' own settings (`~/.claude/settings*.json`, and
+  `config.toml` and the hooks in `~/.codex/`) are blocked too. With no Owns list, Claude Code asks the person
+  (and refuses in its bypassPermissions mode, which can't ask), and Codex refuses, saying to make the change
+  yourself or in Claude Code. A protected file changed since the start without approval is refused rather than
+  asked about, so approving an edit can't approve that change too.
+- At Stop, the guard compares every file git sees, and git's index and HEAD, with the session's start, so a change
+  made by any route (a shell command, or a copy staged or committed and then put back) is caught. It fails the
+  stop on a protected change that wasn't allowed or approved, on a widened map, and on any baseline count that
+  grew, saying how to put each file back. Only then does it run the check, so a changed script never runs before
+  the Block. A failing stop, a check that can't start included, is blocked up to 3 times in a row ("round n of
+  3"); the 4th writes `stuck.md` with the reason and lets the session end. A stuck file the agent writes ends the
+  turn too; one left from before the session doesn't. A turn that changed nothing since the start or the last pass
+  runs no check, but a session whose start the guard didn't see runs it at its first stop.
 - The guard's environment, for callers that drive a session: `STANDARD_OWNS` (absolute path to a file of Owns
   globs, one per line, relative to the git root; read once at session start; the file itself can't be edited;
   unset means an interactive session), `STANDARD_CHECK` (the shell command whose exit 0 means done; default
   `pnpm check && pnpm test`), `STANDARD_STUCK` (where the stuck file goes; default `<root>/stuck.md`) and
   `STANDARD_STOP_ROUNDS` (failing stops blocked before giving up; default 3). Owns globs keep `*` inside one folder;
-  `**` crosses folders.
-- The guard fails closed: a bug in it blocks, with "guard failed: …".
+  `**` crosses folders. Session records live in a folder of the user's own, mode 0700:
+  `$XDG_RUNTIME_DIR/standard-guard`, else `standard-guard-<uid>` in the temporary folder.
+- The guard fails closed: a bug in it blocks, with "guard failed: …"; outside a git repository it says to run
+  `git init`.
 
 The project template:
 
@@ -78,7 +89,8 @@ The project template:
   test edits, Codex's one-time step (trust the project, then review the hooks with `/hooks`), and that baseline
   entries after a standard upgrade are written by the person, with `pnpm exec check --save-baseline --rule <id> --adr …`.
 - `pnpm test:real` in this repo runs the rendered project's committed hook commands on recorded payloads: blocks,
-  asks, the Stop rounds, the stuck file and the fail-closed wrapper.
+  asks (and the refusal when Claude Code bypasses permissions), the Stop rounds, a weakened test staged and put
+  back, the stuck file, a folder outside git and the fail-closed wrapper.
 
 ## 0.2.0 — 2026-12-03
 
