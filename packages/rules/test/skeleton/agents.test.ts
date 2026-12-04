@@ -4,7 +4,8 @@ import { packageDir, realLayer } from "../support/index.ts"
 
 /**
  * The template's agent guide, read unrendered from template/: every project path it names exists in the template,
- * it points at Effect's guide and at pnpm check, and CLAUDE.md only includes it.
+ * it points at Effect's guide and at pnpm check, and CLAUDE.md only includes it. Also the guard's two hook files:
+ * each parses as JSON, and every command fails closed.
  */
 
 const template = Effect.gen(function*() {
@@ -57,4 +58,29 @@ layer(realLayer)("template/AGENTS.md", (it) => {
     Effect.gen(function*() {
       expect(yield* readTemplate("CLAUDE.md")).toBe("@AGENTS.md\n")
     }))
+
+  it.effect("names the guard's STANDARD_OWNS, Codex's /hooks and --save-baseline --rule", () =>
+    Effect.gen(function*() {
+      const guide = yield* readTemplate("AGENTS.md")
+      expect(guide).toContain("STANDARD_OWNS")
+      expect(guide).toContain("/hooks")
+      expect(guide).toContain("--save-baseline --rule")
+    }))
+})
+
+/** Every command string in a hook file: hooks.<Event>[].hooks[].command. */
+const commandsOf = (text: string): ReadonlyArray<string> => {
+  const parsed: { hooks: Record<string, ReadonlyArray<{ hooks: ReadonlyArray<{ command: string }> }>> } = JSON.parse(text)
+  return Object.values(parsed.hooks).flatMap((groups) => groups.flatMap((group) => group.hooks.map((hook) => hook.command)))
+}
+
+layer(realLayer)("the template's guard hooks", (it) => {
+  for (const file of [".claude/settings.json", ".codex/hooks.json"]) {
+    it.effect(`${file} parses as JSON, and every command says "guard unavailable" when the guard can't run`, () =>
+      Effect.gen(function*() {
+        const commands = commandsOf(yield* readTemplate(file))
+        expect(commands.length).toBeGreaterThan(0)
+        expect(commands.filter((command) => !command.includes("guard unavailable"))).toEqual([])
+      }))
+  }
 })

@@ -26,6 +26,31 @@ explains the rule. Then run `pnpm test`. Don't add inline suppressions (`oxlint-
 `docs/adr/effect-unstable-apis.md` is expected: this project uses those unstable APIs on purpose. Leave it. A warning
 that names any other unstable module is a decision: either add the module to that ADR, or use a stable API instead.
 
+## Guards
+
+`.claude/settings.json` and `.codex/hooks.json` run `@standard/rules`' guard on every file edit and every stop, so a
+session can't make the build green by loosening the standard. The why is in
+`node_modules/@standard/rules/docs/adr/guards.md`.
+
+- What's protected: config (`package.json`, `tsconfig*.json`, `*.config.ts`, `pnpm-workspace.yaml`, `.gitignore`),
+  the guard's wiring (`.claude/`, `.codex/`, this file and `CLAUDE.md`), existing tests, accepted ADRs in `docs/adr/`,
+  and widening `standard.json` (narrowing it is always fine). Generated files (`pnpm-lock.yaml`,
+  `.copier-answers.yml`, `dist/`, `.standard/fallow*.json`) and the baseline, `.standard/baseline.json`, are never
+  edited by hand: the message says which command regenerates them.
+- In a session at the keyboard, Claude Code asks you before it edits config, tests or ADRs; Codex can't ask, so it
+  refuses. An edit made any other way (a shell command, say) is caught when the session stops.
+- When the session stops, the guard runs `pnpm check && pnpm test` if anything changed. A failing stop is sent back
+  to the agent up to 3 times; after that the session ends and `stuck.md` (git-ignored) says why.
+- A driver such as medrengard sets `STANDARD_OWNS` to a file of globs the session may change, `STANDARD_CHECK` to
+  the check command, `STANDARD_STUCK` to where the stuck file goes and `STANDARD_STOP_ROUNDS` to the number of
+  rounds. With no `STANDARD_OWNS`, the session is a person's, and protected edits are asked about.
+- Codex runs a project's hooks only once you trust them, one time per project: trust the project when Codex offers,
+  then open `/hooks` in Codex, review the three guard hooks and trust them. Until then Codex runs unguarded.
+- If the guard can't run (no `node_modules`, say), every edit and stop is blocked with "guard unavailable": run
+  `pnpm install`.
+- Baseline entries are written by a person, never by a session: after a standard upgrade adds findings you accept,
+  run `pnpm check --save-baseline --rule <id> --adr docs/adr/<name>.md` yourself, with an ADR saying why.
+
 ## The rules
 
 - The module map is `standard.json`. Every source file belongs to one module, and a module imports only the modules

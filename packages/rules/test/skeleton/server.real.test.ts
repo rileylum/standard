@@ -1,5 +1,6 @@
 import { expect, layer } from "@effect/vitest"
-import { Context, Effect, FileSystem, Layer, Schedule } from "effect"
+import { Context, Effect, FileSystem, Layer, Schedule, Stream } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import {
   append,
   check,
@@ -28,6 +29,212 @@ import {
 class Project extends Context.Service<Project, string>()("skeleton-server/Project") {
   static readonly layer = Layer.effect(Project, renderSkeleton())
 }
+
+/** A folder outside the project for the guard's session records (TMPDIR) and the Owns files it reads. */
+class GuardTemp extends Context.Service<GuardTemp, string>()("skeleton-server/GuardTemp") {
+  static readonly layer = Layer.effect(GuardTemp, FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped({ prefix: "standard-guard-" })).pipe(Effect.orDie))
+}
+
+type Harness = "claude" | "codex"
+type HookEvent = "SessionStart" | "PreToolUse" | "PostToolUse" | "Stop"
+
+/** The guard's settings (design 5.4) a hook call passes; an empty value counts as unset. */
+interface GuardEnv {
+  readonly owns?: ReadonlyArray<string>
+  readonly check?: string
+}
+
+const HOOK_FILES: Record<Harness, string> = { claude: ".claude/settings.json", codex: ".codex/hooks.json" }
+
+/** The command the rendered hook file runs for an event: the first hook of its first group. */
+const hookCommand = (root: string, harness: Harness, event: HookEvent) =>
+  Effect.gen(function*() {
+    const parsed: { hooks: Record<string, ReadonlyArray<{ hooks: ReadonlyArray<{ command: string }> }>> } = JSON.parse(
+      yield* read(`${root}/${HOOK_FILES[harness]}`)
+    )
+    const command = parsed.hooks[event]?.[0]?.hooks[0]?.command
+    if (command === undefined) {
+      return yield* Effect.die(new Error(`${HOOK_FILES[harness]} has no ${event} hook`))
+    }
+    return command
+  })
+
+const collect = (stream: Stream.Stream<Uint8Array, unknown>) => stream.pipe(Stream.decodeText(), Stream.mkString)
+
+/**
+ * Runs the rendered hook file's command for an event as the harness does: sh -c in the project, the payload on stdin,
+ * CLAUDE_PROJECT_DIR set for Claude, and the guard's settings in the environment (STANDARD_CHECK=true unless given).
+ */
+const hook = (harness: Harness, event: HookEvent, payload: object, env: GuardEnv = {}) =>
+  Effect.gen(function*() {
+    const root = yield* Project
+    const temp = yield* GuardTemp
+    const fs = yield* FileSystem.FileSystem
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    let owns = ""
+    if (env.owns !== undefined) {
+      // Read once, at the session's start, so a later scenario may rewrite it.
+      owns = `${temp}/owns.txt`
+      yield* fs.writeFileString(owns, `${env.owns.join("\n")}\n`)
+    }
+    const vars = {
+      TMPDIR: temp,
+      STANDARD_OWNS: owns,
+      STANDARD_CHECK: env.check ?? "true",
+      STANDARD_STUCK: "",
+      STANDARD_STOP_ROUNDS: ""
+    }
+    const input = Stream.make(new TextEncoder().encode(JSON.stringify({ cwd: root, hook_event_name: event, ...payload })))
+    return yield* Effect.scoped(Effect.gen(function*() {
+      const handle = yield* spawner.spawn(
+        ChildProcess.make("sh", ["-c", yield* hookCommand(root, harness, event)], {
+          cwd: root,
+          env: harness === "claude" ? { ...vars, CLAUDE_PROJECT_DIR: root } : vars,
+          extendEnv: true,
+          stdin: input
+        })
+      )
+      const [stdout, stderr, code] = yield* Effect.all([collect(handle.stdout), collect(handle.stderr), handle.exitCode], { concurrency: "unbounded" })
+      return { stdout, stderr, code: Number(code) }
+    }))
+  }).pipe(Effect.orDie)
+
+/** Payloads as research §7 recorded them, trimmed to what the guard reads; cwd and hook_event_name are added by hook. */
+const claudeWrite = (session: string, root: string, file: string) => ({
+  session_id: session,
+  tool_name: "Write",
+  tool_input: { file_path: `${root}/${file}`, content: "{}\n" }
+})
+const codexUpdate = (session: string, file: string) => ({
+  session_id: session,
+  tool_name: "apply_patch",
+  tool_input: { command: `*** Begin Patch\n*** Update File: ${file}\n@@\n-{\n+{ \n*** End Patch` }
+})
+const sessionStart = (session: string) => ({ session_id: session, source: "startup" })
+const stopping = (session: string, continuing = false) => ({ session_id: session, stop_hook_active: continuing })
+
+/** Puts back what a guard scenario changed: the files, through git, and the stuck file. */
+const restoring = (...files: ReadonlyArray<string>) =>
+  Effect.gen(function*() {
+    const root = yield* Project
+    const fs = yield* FileSystem.FileSystem
+    yield* Effect.addFinalizer(() =>
+      git(root, ["checkout", "--", ...files]).pipe(Effect.andThen(fs.remove(`${root}/stuck.md`, { force: true })), Effect.orDie)
+    )
+    return root
+  })
+
+/** a Write to .copier-answers.yml is blocked in both harnesses, naming copier update. */
+const answersBlocked = Effect.gen(function*() {
+    const root = yield* Project
+    const claude = yield* hook("claude", "PreToolUse", claudeWrite("answers", root, ".copier-answers.yml"))
+    const codex = yield* hook("codex", "PreToolUse", codexUpdate("answers-codex", ".copier-answers.yml"))
+    for (const run of [claude, codex]) {
+      expect(run.code).toBe(2)
+      expect(run.stderr).toContain("copier update")
+    }
+  })
+
+/** Owns apps/server/src/** → a Write under it exits 0, and one to apps/server/package.json exits 2. */
+const ownsDecides = Effect.gen(function*() {
+    const root = yield* Project
+    const owns = { owns: ["apps/server/src/**"] }
+    yield* hook("claude", "SessionStart", sessionStart("owned"), owns)
+    expect((yield* hook("claude", "PreToolUse", claudeWrite("owned", root, "apps/server/src/hello/extra.ts"), owns)).code).toBe(0)
+    const manifest = yield* hook("claude", "PreToolUse", claudeWrite("owned", root, "apps/server/package.json"), owns)
+    expect(manifest.code).toBe(2)
+    expect(manifest.stderr).toContain("apps/server/package.json")
+  })
+
+/** no Owns → Claude asks before a tsconfig.json Write, and Codex refuses it. */
+const personAsked = Effect.gen(function*() {
+    const root = yield* Project
+    const claude = yield* hook("claude", "PreToolUse", claudeWrite("person", root, "tsconfig.json"))
+    expect(claude.stdout).toContain(`"permissionDecision":"ask"`)
+    expect(claude.code).toBe(0)
+    expect((yield* hook("codex", "PreToolUse", codexUpdate("person-codex", "tsconfig.json"))).code).toBe(2)
+  })
+
+/** no Owns → an approved tsconfig.json edit passes Stop, and a later unapproved one blocks it. */
+const approvalsAtStop = Effect.gen(function*() {
+    const root = yield* restoring("tsconfig.json")
+    yield* hook("claude", "SessionStart", sessionStart("approvals"))
+    yield* append(root, "tsconfig.json", "\n")
+    const approved = { ...claudeWrite("approvals", root, "tsconfig.json"), tool_response: { type: "update", filePath: `${root}/tsconfig.json` } }
+    expect((yield* hook("claude", "PostToolUse", approved)).code).toBe(0)
+    expect(yield* hook("claude", "Stop", stopping("approvals"))).toMatchObject({ code: 0, stderr: "" })
+    yield* append(root, "tsconfig.json", "\n")
+    const unapproved = yield* hook("claude", "Stop", stopping("approvals"))
+    expect(unapproved.code).toBe(2)
+    expect(unapproved.stderr).toContain("tsconfig.json")
+  })
+
+/** Stop runs no check when nothing changed; a failing check blocks 3 rounds, and the 4th writes stuck.md. */
+const roundsThenStuck = Effect.gen(function*() {
+    const file = "apps/server/src/hello/index.ts"
+    const root = yield* restoring(file)
+    yield* hook("claude", "SessionStart", sessionStart("rounds"))
+    // A check that would fail: exit 0 means it never ran.
+    expect((yield* hook("claude", "Stop", stopping("rounds"), { check: "exit 1" })).code).toBe(0)
+    yield* append(root, file, "import \"../main.ts\"\n")
+    // STANDARD_CHECK unset: the default, pnpm check && pnpm test.
+    const real = { check: "" }
+    for (const round of [1, 2, 3]) {
+      const run = yield* hook("claude", "Stop", stopping("rounds", round > 1), real)
+      expect(run.code).toBe(2)
+      expect(run.stderr).toContain(`round ${round} of 3`)
+    }
+    expect((yield* hook("claude", "Stop", stopping("rounds", true), real)).code).toBe(0)
+    expect(yield* read(`${root}/stuck.md`)).toContain("forbidden-dependency")
+  })
+
+/** apps/server/package.json rewritten on disk, not through an edit tool → Stop exits 2 naming it. */
+const bashEditAtStop = Effect.gen(function*() {
+    const file = "apps/server/package.json"
+    const root = yield* restoring(file)
+    yield* hook("claude", "SessionStart", sessionStart("bash"))
+    yield* append(root, file, "\n")
+    const run = yield* hook("claude", "Stop", stopping("bash"))
+    expect(run.code).toBe(2)
+    expect(run.stderr).toContain(file)
+  })
+
+/** with its dist gone, every pre-edit and stop command exits 2 with guard unavailable. */
+const failsClosed = Effect.gen(function*() {
+    const root = yield* Project
+    const fs = yield* FileSystem.FileSystem
+    const dist = `${root}/node_modules/@standard/rules/dist`
+    yield* fs.rename(dist, `${dist}.away`)
+    yield* Effect.addFinalizer(() => fs.rename(`${dist}.away`, dist).pipe(Effect.orDie))
+    const runs = [
+      yield* hook("claude", "PreToolUse", claudeWrite("closed", root, "apps/server/src/hello/extra.ts")),
+      yield* hook("claude", "Stop", stopping("closed")),
+      yield* hook("codex", "PreToolUse", codexUpdate("closed-codex", "apps/server/src/hello/index.ts")),
+      yield* hook("codex", "Stop", stopping("closed-codex"))
+    ]
+    for (const run of runs) {
+      expect(run.code).toBe(2)
+      expect(run.stderr).toContain("guard unavailable")
+    }
+  })
+
+/** The review's probe (P12): a config file outside every module can't carry server/platform into server/hello. */
+const reExportThroughGlue = Effect.gen(function*() {
+    const root = yield* Project
+    const fs = yield* FileSystem.FileSystem
+    const glue = "apps/server/glue.config.ts"
+    const file = "apps/server/src/hello/index.ts"
+    yield* Effect.addFinalizer(() =>
+      fs.remove(`${root}/${glue}`).pipe(Effect.orDie, Effect.andThen(git(root, ["checkout", "--", file])), Effect.asVoid)
+    )
+    yield* write(root, glue, "export { layer } from \"./src/platform/index.ts\"\n")
+    yield* append(root, file, "export { layer } from \"../../glue.config.ts\"\n")
+    const run = yield* check(root, ["--format", "json"])
+    const forbidden = findingsOf(run).filter((finding) => finding.rule === "forbidden-dependency")
+    expect(forbidden.map((finding) => finding.file).sort()).toEqual([glue, file])
+    expect(forbidden.every((finding) => finding.fix?.includes("mayUse") === false)).toBe(true)
+    expect(run.code).toBe(1)
+  })
 
 /** Calls Hello over HTTP with the protocol's own RpcClient and prints the greeting. Run directly, never checked. */
 const CLIENT = `import { HelloRpcs } from "@${SKELETON_NAME}/protocol"
@@ -114,7 +321,7 @@ const pinsItsTag = Effect.gen(function*() {
   expect(manifest.devDependencies["@standard/rules"]).toMatch(new RegExp(`#${tag}&path:packages/rules$`))
 })
 
-layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excludeTestServices: true })("the template's server", (it) => {
+layer(Layer.provideMerge(Layer.mergeAll(Project.layer, GuardTemp.layer), realLayer), { timeout: "5 minutes", excludeTestServices: true })("the template's server", (it) => {
   it.effect("the project pins @standard/rules at the tag it was rendered from", () => pinsItsTag)
 
   it.effect("pnpm check → no errors, and every warning is effect:unstableApiUsage", () =>
@@ -192,20 +399,19 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
     }), 120_000)
 
   it.effect("the review's probe: apps/server/glue.config.ts re-exports server/platform to server/hello → standard:forbidden-dependency (P12)", () =>
-    Effect.gen(function*() {
-      const root = yield* Project
-      const fs = yield* FileSystem.FileSystem
-      const glue = "apps/server/glue.config.ts"
-      const file = "apps/server/src/hello/index.ts"
-      yield* Effect.addFinalizer(() =>
-        fs.remove(`${root}/${glue}`).pipe(Effect.orDie, Effect.andThen(git(root, ["checkout", "--", file])), Effect.asVoid)
-      )
-      yield* write(root, glue, "export { layer } from \"./src/platform/index.ts\"\n")
-      yield* append(root, file, "export { layer } from \"../../glue.config.ts\"\n")
-      const run = yield* check(root, ["--format", "json"])
-      const forbidden = findingsOf(run).filter((finding) => finding.rule === "forbidden-dependency")
-      expect(forbidden.map((finding) => finding.file).sort()).toEqual([glue, file])
-      expect(forbidden.every((finding) => finding.fix?.includes("mayUse") === false)).toBe(true)
-      expect(run.code).toBe(1)
-    }), 120_000)
+    reExportThroughGlue, 120_000)
+
+  it.effect("guard: a Write to .copier-answers.yml is blocked in both harnesses, naming copier update", () => answersBlocked, 60_000)
+
+  it.effect("guard: Owns apps/server/src/** → a Write under it exits 0, and one to apps/server/package.json exits 2", () => ownsDecides, 60_000)
+
+  it.effect("guard: no Owns → Claude asks before a tsconfig.json Write, and Codex refuses it", () => personAsked, 60_000)
+
+  it.effect("guard: no Owns → an approved tsconfig.json edit passes Stop, and a later unapproved one blocks it", () => approvalsAtStop, 60_000)
+
+  it.effect("guard: Stop runs no check when nothing changed; a failing check blocks 3 rounds, and the 4th writes stuck.md", () => roundsThenStuck, 300_000)
+
+  it.effect("guard: apps/server/package.json rewritten on disk, not through an edit tool → Stop exits 2 naming it", () => bashEditAtStop, 60_000)
+
+  it.effect("guard: with its dist gone, every pre-edit and stop command exits 2 with guard unavailable", () => failsClosed, 60_000)
 })
