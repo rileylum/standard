@@ -14,9 +14,10 @@ command, `check`. It runs four engines, prints every finding in one format, and 
 
 TSX and JSX aren't supported yet: `check` reports each `.tsx` or `.jsx` file as `standard:unsupported-file`.
 
-Every error says what's wrong, how to fix it, and where the rule's doc and ADR are. The docs ship inside the
-package, so they can be read offline. Warnings come after the errors, one line per rule with its count and fix;
-`--warnings` lists each one in full, and `--format json` always has every finding:
+Every error says what's wrong, how to fix it, and where the rule's doc and ADR (architecture decision record: why
+the rule exists) are. The docs ship inside the package, so they can be read offline. Warnings come after the errors,
+one line per rule with its count and fix; `--warnings` lists each one in full, and `--format json` always has every
+finding:
 
 ```
 src/billing/index.ts:11:76  error  oxlint:eslint/no-restricted-properties
@@ -248,39 +249,60 @@ and says so. Fix it in one of these ways:
 
 A project made from the template ships hooks for Claude Code (`.claude/settings.json`) and Codex
 (`.codex/hooks.json`) that run the package's guard, so a coding agent can't make the build green by loosening the
-standard. At each edit, the guard blocks changes to protected files, with a message that says what to do instead:
+standard. The guard runs at four points: when a session starts (it records every file), before each file edit (it
+blocks or asks), after each edit (Claude Code only: it records what the person approved) and when the agent stops
+(it checks the whole change). Its messages say what to do instead.
 
-- never by hand: generated files (`pnpm-lock.yaml`, `.copier-answers.yml`, `dist/`, `*.tsbuildinfo`,
-  `node_modules/`, `.standard/fallow*.json`) and the baseline, `.standard/baseline.json`;
-- only when owned: config (`package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.*`, `.gitignore`),
-  the guard's wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`), and changes to existing tests and ADRs (new
-  ones are always fine);
-- `standard.json`: narrowing always, widening only when owned.
+The words it uses:
 
-"Owned" means listed in the session's Owns file (below). With none, the session is a person's: Claude Code asks
-before a protected edit, and Codex, which can't ask, refuses it.
+- An ADR (architecture decision record) is a short file in `docs/adr/` that records one decision and why.
+- The map is `standard.json`: the modules, and which modules each one may import (`mayUse`). Narrowing the map
+  removes a module or an allowed import; widening it adds one.
+- The Owns file is a list of globs, one per line, naming the files a session may change. A tool that runs sessions
+  for you (a driver, such as medrengard, which runs one session per planned step) passes its path in
+  `STANDARD_OWNS`. A file the list matches is owned. With no Owns file, the session is a person's, at the keyboard.
+
+What's protected:
+
+- never edited by hand: generated files (`pnpm-lock.yaml`, `.copier-answers.yml`, `dist/`, `*.tsbuildinfo`,
+  `node_modules/`, `.standard/fallow*.json`) and the baseline, `.standard/baseline.json`. The message names the
+  command that rewrites each one.
+- only when owned: config (`package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.{ts,mts,js,mjs,cjs}`,
+  `.gitignore`), the guard's wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`), and changes to existing tests
+  and ADRs (new ones are always fine; to change a decision, write a new ADR that supersedes the old one).
+- the map: narrowing it is always fine; widening it only when owned.
+
+In a person's session, Claude Code asks before a protected edit, and the edit goes ahead only if the person
+approves it. Codex can't ask, so it refuses: the person makes that change outside the session, or sets
+`STANDARD_OWNS`.
 
 When the agent stops, the guard compares every file git sees with the session's start, so an edit made any way (a
-shell command included) is caught. If anything changed, it fails the stop on a protected change that wasn't
-allowed or approved, a widened map, or a baseline count that grew, and it runs the check. A failing stop goes back
-to the agent up to 3 times ("round n of 3"); the 4th writes `stuck.md` (git-ignored) with the reason and lets the
-session end.
+shell command included) is caught. The stop fails on a protected change that wasn't owned or approved, a widened
+map, or a baseline count that grew. If anything changed, the guard also runs the check. A failing stop is sent back
+to the agent to fix, up to 3 times in a row ("round 1 of 3", then 2, then 3). The next failing stop after those ends
+the turn, and `stuck.md` (git-ignored) says what still fails.
+
+So a session can't add baseline entries: `pnpm exec check --save-baseline` is an ordinary command (see
+[Baseline exceptions](#baseline-exceptions)), but a stop fails if any count grew during the session. After a
+standard upgrade adds findings you accept, run it yourself, with an ADR saying why they stay.
 
 Every hook command wraps the guard so that if it can't run (no `node_modules`, a crash) every edit and stop is
-blocked with "guard unavailable: run pnpm install". Codex runs a project's hooks only after you trust the project
-and then the hooks themselves, in `/hooks`, once per project.
+blocked with "guard unavailable: run pnpm install". Codex runs a project's hooks only once you trust them, one time
+per project: trust the project when Codex offers, then open `/hooks` in Codex, review the guard's three Codex hooks
+(session start, before an edit, stop; Codex has no after-edit hook) and trust them. Until then Codex runs unguarded.
 
-A driver that runs sessions for you (medrengard, say) passes the rest through the environment:
+A driver passes the rest through the environment:
 
 | Env | Meaning | Default |
 | --- | --- | --- |
-| `STANDARD_OWNS` | absolute path to a file of globs the session may change, one per line (`#` comments), relative to the git root. Read once at session start; the file itself can't be edited in the session. `*` stays inside one folder, `**` crosses folders. | unset: a person's session, which asks |
+| `STANDARD_OWNS` | absolute path to the Owns file: globs relative to the git root, one per line (`#` comments). Read once at session start; the file itself can't be edited in the session. `*` stays inside one folder, `**` crosses folders. | unset: a person's session, which asks |
 | `STANDARD_CHECK` | the shell command whose exit 0 means done | `pnpm check && pnpm test` |
 | `STANDARD_STUCK` | where the stuck file goes | `<root>/stuck.md` |
-| `STANDARD_STOP_ROUNDS` | failing stops sent back before giving up | `3` |
+| `STANDARD_STOP_ROUNDS` | failing stops in a row sent back to the agent before the guard gives up | `3` |
 
 In Claude Code, set them in a `--settings` file's `env`; in Codex, on the `codex` process. A repo without the
-package installed can run the guard by path: `node <standard>/packages/rules/dist/guard/main.js <claude|codex>
+package installed can run the guard by path, where `<standard>` is a clone of this repo, built with `pnpm install`
+and `pnpm -C packages/rules build`: `node <standard>/packages/rules/dist/guard/main.js <claude|codex>
 <session-start|pre-edit|post-edit|stop>`, with the hook payload on stdin. The reasoning, and what the guard doesn't
 stop, are in `docs/adr/guards.md` in the package.
 

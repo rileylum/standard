@@ -40,8 +40,10 @@ loops forever.
   | ADRs | `docs/adr/` | create: anyone; change or delete: only when owned |
   | Everything else | the rest | with an Owns list: only when owned; without: anyone |
 
-  Each block says what to do instead, and that an agent that really needs the edit should stop and write
-  `stuck.md`.
+  Each block says what to do instead. With an Owns list it adds that an agent that really needs the edit should
+  stop and write `stuck.md`; without one, a person is at the keyboard, and a Codex refusal tells them to make the
+  change outside the session or set `STANDARD_OWNS`. A changed ADR is refused with "write a new ADR that supersedes
+  it".
 - **Owns comes from the caller, once.** A driver such as medrengard sets `STANDARD_OWNS` to a file of globs
   the session may change. The guard reads it once at session start, and the file itself can't be edited in the
   session, so a session can't widen its own Owns. With no `STANDARD_OWNS`, the session is a person's: "only when
@@ -50,9 +52,10 @@ loops forever.
 - **A Stop loop that gives up.** At Stop, if nothing changed since the session started or since the last
   pass, the stop is let through with no check. Otherwise the guard checks integrity (every changed path allowed by
   the policy, the map only narrowed unless owned, no baseline count above the session start's) and runs the check
-  (`pnpm check && pnpm test` by default). A failing stop is sent back to the agent up to 3 times ("round n of 3");
-  the 4th writes `stuck.md` with the reason and lets the session end. An agent that gives up by writing `stuck.md`
-  itself is let through too.
+  (`pnpm check && pnpm test` by default). A failing stop is sent back to the agent up to 3 times in a row ("round 1
+  of 3", then 2, then 3); the next failing stop after those writes `stuck.md` with the reason and lets the session
+  end. Without Owns, the message tells the agent to say to the person what fails and what it needs. An agent that
+  gives up by writing `stuck.md` itself is let through too.
 - **An exception names its ADR.** The one way to tolerate a finding is still a baseline entry, and since 0.3.0
   each baselined rule names the ADR that explains it (`adrs` in the baseline, written by `--adr`). A rule without
   one gets a `standard:baseline-unexplained` warning. A session never adds baseline entries: Stop fails any growth
@@ -63,7 +66,8 @@ loops forever.
 - **The template ships the hooks, failing closed.** A project made from the template commits
   `.claude/settings.json` and `.codex/hooks.json`. Every command wraps the guard so that any exit other than its own
   0 or 2 (no `node_modules`, a crash) blocks with "guard unavailable: run pnpm install"; Claude Code would
-  otherwise treat those exits as allow. A bug inside the guard blocks with "guard failed: …". `pnpm test:real` runs
+  otherwise treat those exits as allow. A bug inside the guard blocks with "guard failed: …", followed by what to
+  do: fix a setting it names, else run `pnpm install` and try again, else tell the person. `pnpm test:real` runs
   the rendered project's committed commands on recorded payloads, with no model.
 
 ## Consequences
