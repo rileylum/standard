@@ -4,8 +4,8 @@ import { Html } from "effect/ui/html"
 import { HelloClient } from "../platform/index.ts"
 import { Card } from "../shared/ui/index.ts"
 
-/** What Hello's view and its Greet send to its update. Exported for story tests, through index.ts. */
-export const HelloMessage = UiSchema.TaggedEnum({
+/** What Hello's view and its Greet send to its update. */
+const HelloMessage = UiSchema.TaggedEnum({
   UpdatedName: { name: Schema.String },
   SubmittedGreetForm: {},
   SucceededGreet: { greeting: Schema.String },
@@ -13,7 +13,7 @@ export const HelloMessage = UiSchema.TaggedEnum({
 })
 
 /** Asks the server to greet a name, through the platform's HelloClient. */
-export class Greet extends Command.Service<Greet>()("ui/hello/Greet", {
+class Greet extends Command.Service<Greet>()("ui/hello/Greet", {
   args: { name: Schema.String },
   success: HelloMessage
 }) {

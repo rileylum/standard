@@ -1,10 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Deferred, Effect, Layer, Ref } from "effect"
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
-import { Locator, Story, TestHost } from "effect/ui/testing"
+import { Locator, TestHost } from "effect/ui/testing"
 import { HelloClient } from "../platform/index.ts"
 import { HelloClientTest } from "../platform/testing/index.ts"
-import { Greet, Hello, HelloMessage } from "./index.ts"
+import { Hello } from "./index.ts"
 
 const name = HtmlLocator.role("textbox", { name: "Name" })
 const status = HtmlLocator.role("status")
@@ -21,6 +21,38 @@ const flakyClient = (calls: Ref.Ref<number>) =>
         Effect.flatMap((count) => count === 0 ? Effect.succeed(`Hello, ${who}!`) : Effect.fail("Can't reach the server."))
       )
   }))
+
+/**
+ * Two submits with no render between them, so the view's handler still reads running as false for both: one Greet
+ * starts, and the greeting shown is that call's. Each call waits on its own gate and greets with its number.
+ */
+const twoSubmitsBeforeARerender = Effect.gen(function*() {
+  const gates = yield* Ref.make<ReadonlyArray<Deferred.Deferred<void>>>([])
+  const numbered = HelloClient.of({
+    greet: (who) =>
+      Effect.gen(function*() {
+        const gate = yield* Deferred.make<void>()
+        const call = (yield* Ref.updateAndGet(gates, (all) => [...all, gate])).length
+        yield* Deferred.await(gate)
+        return `Hello, ${who}! (call ${call})`
+      })
+  })
+  const root = yield* TestHost.mount(Hello, {}).pipe(Effect.provide(Layer.succeed(HelloClient, numbered)))
+  Locator.fire(root.get(name), "input", { value: "probe" })
+  yield* TestHost.settle
+  // Two submits with no render between them: the view's handler still reads running as false for both.
+  Locator.fire(root.get(form), "submit")
+  Locator.fire(root.get(form), "submit")
+  yield* TestHost.settle
+  const started = yield* Ref.get(gates)
+  expect(started.length).toBe(1)
+  // Every call that started is answered in order, so a second call's reply, had it started, would show last.
+  for (const gate of started) {
+    yield* Deferred.succeed(gate, undefined)
+  }
+  yield* TestHost.settle
+  expect(Locator.textOf(root.get(status))).toBe("Hello, probe! (call 1)")
+}).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
 
 describe("ui/hello", () => {
   it.effect("greets the name typed in, with the server's answer", () =>
@@ -63,19 +95,8 @@ describe("ui/hello", () => {
       expect(yield* Ref.get(calls)).toBe(1)
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect("two submits before the next render start one Greet: update rejects a submit while one is in flight", () =>
-    Effect.gen(function*() {
-      const story = yield* Story.make(Hello, {})
-      story
-        .send(HelloMessage.UpdatedName({ name: "probe" }))
-        .send(HelloMessage.SubmittedGreetForm())
-        .expectExact(Greet.make({ name: "probe" }))
-        .keepPending(Greet)
-        .send(HelloMessage.SubmittedGreetForm())
-        .expectExact(Greet.make({ name: "probe" }))
-        .resolve(Greet, HelloMessage.SucceededGreet({ greeting: "Hello, probe!" }))
-      expect(story.model).toEqual({ name: "probe", greeting: "Hello, probe!", error: null, running: false })
-    }).pipe(Effect.scoped))
+  it.effect("two submits before a rerender start one Greet, and the greeting shown is that call's: update rejects a submit while one is in flight", () =>
+    twoSubmitsBeforeARerender)
 
   it.effect("a blank name doesn't call the server and asks for a name", () =>
     Effect.gen(function*() {
