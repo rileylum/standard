@@ -58,7 +58,7 @@ const POLICY: ReadonlyArray<PolicyClass> = [
     name: "Baseline",
     globs: [".standard/baseline.json"],
     rule: "never",
-    message: "the baseline changes only through pnpm check --save-baseline --rule <id> --adr docs/adr/<name>.md, " +
+    message: "the baseline changes only through pnpm exec check --save-baseline --rule <id> --adr docs/adr/<name>.md, " +
       "and growth fails check"
   },
   { name: "Map", globs: ["standard.json"], rule: "map", message: "widening the map is a design change" },
