@@ -154,7 +154,7 @@ const outside = (path: string): boolean => path === "" || path === ".." || path.
 
 /**
  * The ADR path to record for rule: adr relative to root, once it is known to name a file inside root (its real path
- * too, so a link can't point outside). Any name or extension is allowed.
+ * too, so a link can't point outside), and a file, not a folder. Any name or extension is allowed.
  */
 const checkAdr = Effect.fnUntraced(function*(
   root: string,
@@ -185,10 +185,17 @@ const checkAdr = Effect.fnUntraced(function*(
         "there first, then save again."
     })
   }
-  if (outside(relative(yield* files.realPath(root), yield* files.realPath(absolute)))) {
+  const real = yield* files.realPath(absolute)
+  if (outside(relative(yield* files.realPath(root), real))) {
     return yield* new AdrMissing({
       adr,
       message: `--adr ${adr} links to a file outside the project root ${root}: the ADR must be one of the project's own files.`
+    })
+  }
+  if (!(yield* files.isFile(real))) {
+    return yield* new AdrMissing({
+      adr,
+      message: `--adr ${adr} isn't a file (a folder, say): name the ADR's own file, such as ${ADR_EXAMPLE}.`
     })
   }
   return stored

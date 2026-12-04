@@ -145,6 +145,15 @@ describe("save", () => {
       { [`${ROOT}/docs/adr/linked.md`]: "/elsewhere/linked.md" }
     ))))
 
+  it.effect("an ADR path that names a folder fails AdrMissing: the ADR is a file", () =>
+    Effect.gen(function*() {
+      for (const adr of ["docs/adr", `${ROOT}/docs`]) {
+        const error = yield* Effect.flip(save([maxLines("a.ts", 1)], { rule: MAX_LINES, adr, root: ROOT }))
+        expect(error._tag).toBe("AdrMissing")
+        expect(error.message).toContain(`--adr ${adr} isn't a file`)
+      }
+    }).pipe(Effect.provide(withAdr)))
+
   it.effect("a full save keeps the ADRs of the rules that remain and drops the rest", () =>
     Effect.gen(function*() {
       const previous: Baseline = {
