@@ -152,7 +152,11 @@ const personAsked = Effect.gen(function*() {
     const claude = yield* hook("claude", "PreToolUse", claudeWrite("person", root, "tsconfig.json"))
     expect(claude.stdout).toContain(`"permissionDecision":"ask"`)
     expect(claude.code).toBe(0)
-    expect((yield* hook("codex", "PreToolUse", codexUpdate("person-codex", "tsconfig.json"))).code).toBe(2)
+    const codex = yield* hook("codex", "PreToolUse", codexUpdate("person-codex", "tsconfig.json"))
+    expect(codex.code).toBe(2)
+    // Codex can't approve, so it isn't told to: it names the person's two ways instead.
+    expect(codex.stderr).toContain("make it yourself outside the session, or set STANDARD_OWNS")
+    expect(codex.stderr).not.toContain("Approve")
   })
 
 /** no Owns → an approved tsconfig.json edit passes Stop, and a later unapproved one blocks it. */

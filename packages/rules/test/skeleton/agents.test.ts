@@ -66,6 +66,21 @@ layer(realLayer)("template/AGENTS.md", (it) => {
       expect(guide).toContain("/hooks")
       expect(guide).toContain("--save-baseline --rule")
     }))
+
+  it.effect("Guards defines its words, names the four hook points, and spells the baseline command one way", () =>
+    Effect.gen(function*() {
+      const guide = yield* readTemplate("AGENTS.md")
+      for (const term of ["An ADR (architecture decision record)", "The map is `standard.json`", "Narrowing the map", "The Owns file is"]) {
+        expect(guide).toContain(term)
+      }
+      const flat = guide.replaceAll("\n", " ")
+      for (const point of ["when a session starts", "before each file edit", "after each edit", "when the agent stops"]) {
+        expect(flat).toContain(point)
+      }
+      expect(guide).toContain("pnpm exec check --save-baseline --rule")
+      expect(guide).not.toContain("pnpm check --save-baseline")
+      expect(guide).not.toContain("never by a session")
+    }))
 })
 
 /** Every command string in a hook file: hooks.<Event>[].hooks[].command. */
