@@ -24,9 +24,11 @@ loops forever.
 - **One core, one adapter per harness, two checkpoints.** Each adapter turns its harness's hook payload into
   the same events (`session-start`, `pre-edit`, `post-edit`, `stop`) and renders the core's decision back. A new
   harness is one new adapter. The core checks an edit before it runs, and at Stop it compares every file git sees
-  (plus ignored files under `.claude/` and `.codex/`), and git's index and HEAD, with a record taken at session
-  start, so a change made any way is caught: a shell command, or a protected file staged or committed and then put
-  back in the working tree.
+  (plus ignored files under `.claude/` and `.codex/`, and ignored `.gitignore` and `.ignore` files, so an ignore
+  file that hides itself is still seen), and git's index and HEAD, with a record taken at session start, so a
+  change made any way is caught: a shell command, or a protected file staged or committed and then put back in the
+  working tree. An edit the adapter can't read is refused: a Codex patch it can't parse, or a Claude Code edit tool
+  whose input doesn't decode (MultiEdit, which the guard doesn't read, included).
 - **A fixed policy.** Which paths are protected is fixed in the package, not configured per project (a
   policy file would have to protect itself):
 
@@ -36,9 +38,9 @@ loops forever.
   | Generated | `.standard/fallow*.json`, `pnpm-lock.yaml`, `dist/`, `*.tsbuildinfo`, `node_modules/`, `.copier-answers.yml` | no one by hand: the tool that writes it |
   | Baseline | `.standard/baseline.json` | no session: the person, with `check --save-baseline --rule <id> --adr <path>` |
   | Map | `standard.json` | narrowing the session start's map: anyone; widening: only when owned |
-  | Config | `package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.{ts,mts,cts,js,mjs,cjs}`, `.gitignore` | only when owned |
+  | Config | `package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.{ts,mts,cts,js,mjs,cjs}`, `.npmrc`, `.pnpmfile.cjs`, and `.gitignore` and `.ignore` in any folder | only when owned |
   | Guard wiring | `.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md` | only when owned |
-  | Tests | `*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}`, `testing/`, `fixtures/`, `test/` | create (absent at the session's start): anyone; change or delete: only when owned |
+  | Tests | `*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}`, `__snapshots__/`, `testing/`, `fixtures/`, `test/` (each folder at any depth) | create (absent at the session's start): anyone; change or delete: only when owned |
   | ADRs | `docs/adr/` | create (absent at the session's start): anyone; change or delete: only when owned |
   | Everything else | the rest | with an Owns list: only when owned; without: anyone |
 
@@ -59,23 +61,31 @@ loops forever.
 - **A record per session, kept where only its user can reach it.** The session-start hook records every file's
   hash, git's index and HEAD, which files had uncommitted changes, the map, the baseline and the stuck file, in a
   folder of the user's own, mode 0700: `$XDG_RUNTIME_DIR/standard-guard`, else `standard-guard-<uid>` in the
-  temporary folder. The guard refuses a folder another user owns. A hook that finds no record (the hooks were
-  turned on mid-session, say) makes one then; that late start never counts as passed, so the first stop runs the
-  check whatever changed, and a failing one says integrity wasn't recorded this session.
+  temporary folder. The guard refuses a folder another user owns. The record is keyed by the session's id and pins
+  the git root the session started in: every later hook judges paths, compares and runs the check there, whatever
+  working folder its payload names, so moving into another repository (one made with `git init` inside the
+  project, say) moves nothing. A hook that finds no record (the hooks were turned on mid-session, say) makes one
+  then, at the root of the folder Claude Code started in (`CLAUDE_PROJECT_DIR`), else of its own working folder;
+  that late start never counts as passed, so the first stop runs the check whatever changed, and a failing one says
+  integrity wasn't recorded this session.
 - **A Stop loop that gives up.** At Stop, if nothing changed since the session started or since the last
   pass (files, index and HEAD alike), the stop is let through with no check. Otherwise the guard checks integrity
   first: every changed path, and every staged or committed copy that changed, allowed by the policy; the map only
-  narrowed unless owned; no baseline count above the session start's. Only when that holds does it run the check
-  (`pnpm check && pnpm test` by default), so a changed script never runs before the Block. Each integrity failure
-  says how to put the file back, offering `git checkout` only where that loses nothing of the person's. A failing
-  stop, a check that can't start included, is sent back to the agent up to 3 times in a row ("round 1 of 3", then
-  2, then 3); the next failing stop after those writes `stuck.md` with the reason and lets the session end.
-  Without Owns, the message tells the agent to say to the person what fails and what it needs. An agent that gives
-  up by writing `stuck.md` itself is let through too; a stuck file left from before the session doesn't count.
+  narrowed unless owned; no baseline count above the session start's, in the working tree, the index or a new
+  commit, Owns or not. Only when that holds does it run the check (`pnpm check && pnpm test` by default), so a
+  changed script never runs before the Block. Each integrity failure says how to put the file back, offering
+  `git checkout` only where that loses nothing of the person's, and the message adds that a change the person made
+  is to be left and told to them. A failing stop, a check that can't start and a git or file error while comparing
+  included, is sent back to the agent up to 3 times in a row ("round 1 of 3", then 2, then 3); the next failing
+  stop after those writes `stuck.md` with the reason and lets the session end. Without Owns, the message tells the
+  agent to say to the person what fails and what it needs. An agent that gives up by writing `stuck.md` itself is
+  let through too, and so is every later failing stop of that session; a stuck file left from before the session
+  doesn't count. Each stop let through with the work still failing shows the person a message saying so: the hook's
+  `systemMessage`, which Claude Code shows, and Codex in its own view.
 - **An exception names its ADR.** The one way to tolerate a finding is still a baseline entry, and since 0.3.0
   each baselined rule names the ADR that explains it (`adrs` in the baseline, written by `--adr`). A rule without
   one gets a `standard:baseline-unexplained` warning. A session never adds baseline entries: Stop fails any growth
-  over the session start, so after a standard upgrade the person writes them.
+  over the session start, so after a standard upgrade the person writes them, between sessions.
 - **Approvals, not asks.** Without Owns, Claude Code's `post-edit` hook records the path, resulting hash and git
   blob of each edit the guard asked about: the edit ran, so the person approved it. At Stop, a changed protected
   file passes only if it still has that hash, and a staged or committed copy only if it is one of those blobs, so a
@@ -103,15 +113,31 @@ loops forever.
 
 ### Known limits
 
-- Tampering is out of scope. The session record, the guard's own code in `node_modules/@standard/rules/dist/`,
-  `.git/info/exclude` and the harnesses' settings can be rewritten through a shell command. That defeats the guard
-  rather than loosening the standard, and review remains the check for it.
+- The guard stops goal-seeking shortcuts. Deliberate tampering (config outside the root, code that rewrites files
+  while the check runs, games with ignored files or git's internals) is out of scope, backed by review and by the
+  person's sign-off before a change merges. A new way to tamper is not a guard bug, and isn't fixed as one. The
+  session record, the guard's own code in `node_modules/@standard/rules/dist/`, `.git/info/exclude` and the
+  harnesses' settings can all be rewritten through a shell command; that defeats the guard rather than loosening
+  the standard.
 - Stop runs code the agent wrote outside any sandbox. The check runs in the hook's process, with the person's
   rights, not in the sandbox a harness may put the agent's own commands in, and the tests and source it runs are the
   agent's. Integrity comes first, so a changed config or `package.json` script doesn't run; the agent's code does.
-- Files git ignores are invisible to Stop, except under `.claude/` and `.codex/`. Hiding a protected file that way
-  takes a change to `.gitignore`, which is protected, or to `.git/info/exclude`, which the edit tools can't reach
-  (a shell command that does is tampering).
+- Stop compares before it runs the check, so the check itself can change files: a test that rewrites a protected
+  file while the check runs isn't caught by that stop (it is tampering).
+- The user's own pnpm config (`~/.npmrc`, `~/.config/pnpm/rc`) is outside the root: an edit to it is let through,
+  Owns or not, and Stop never compares it, though it can change how the check runs (the shell its scripts run in,
+  say). It is config outside the root, so tampering.
+- Files git ignores are invisible to Stop, except under `.claude/` and `.codex/`, and ignore files themselves.
+  Hiding a protected file that way takes an ignore file, which is protected config wherever it is and which Stop
+  sees even when it ignores itself, or `.git/info/exclude`, which the edit tools can't reach (a shell command that
+  does is tampering). An ignore file inside a folder an existing rule hides whole (`node_modules/`, `dist/`) isn't
+  seen; it can only hide files there, which are hidden already.
+- The guard can't tell the person's change from the agent's: a protected change the person makes during a session
+  (an edit in their editor, `pnpm add`, `copier update`, a baseline save) fails the next stop like the agent's
+  would. The stop's message tells the agent to leave such a change and tell the person; protected changes belong
+  between sessions or through the prompt.
+- `codex exec` prints no hook output, so a stop the guard lets through with the work still failing tells no one
+  there; a driver reads `stuck.md`.
 - A shell edit is caught at Stop, not when it happens.
 - Stop hashes every file git sees and reads git's index and HEAD. That is small next to the check it gates, but it
   grows with the repo.

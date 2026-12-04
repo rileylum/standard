@@ -268,9 +268,10 @@ What's protected:
   `node_modules/`, `.standard/fallow*.json`), the baseline, `.standard/baseline.json`, and git's own files (`.git/`).
   The message names the command that changes each one.
 - only when owned: config (`package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`,
-  `*.config.{ts,mts,cts,js,mjs,cjs}`, `.gitignore`), the guard's wiring (`.claude/`, `.codex/`, `AGENTS.md`,
-  `CLAUDE.md`), and changes to existing tests and ADRs (new ones are always fine; to change a decision, write a new
-  ADR that supersedes the old one).
+  `*.config.{ts,mts,cts,js,mjs,cjs}`, pnpm's `.npmrc` and `.pnpmfile.cjs`, and `.gitignore` and `.ignore` in any
+  folder), the guard's wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`), and changes to existing tests
+  (snapshots in `__snapshots__/`, and the helpers in `test/`, `testing/` and `fixtures/` folders, included) and ADRs
+  (new ones are always fine; to change a decision, write a new ADR that supersedes the old one).
 - the map: narrowing it, from what it was when the session started, is always fine; widening it only when owned.
 - in a session with an Owns file, never: the harnesses' own settings, where hooks are turned off
   (`~/.claude/settings*.json`, and `config.toml` and the hooks in `~/.codex/`).
@@ -284,18 +285,24 @@ file back first.
 
 When the agent stops, the guard compares every file git sees, and git's index and new commits, with the session's
 start, so a change made any way (a shell command, or a copy staged or committed and then put back in the working
-tree) is caught. The stop fails on a protected change that wasn't owned or approved, a widened map, or a baseline
-count that grew, and says how to put each file back. Once none of those is left, if anything changed, the guard
-runs the check: never before, so a changed script in `package.json` can't run first. A failing stop is sent back to
-the agent to fix, up to 3 times in a row ("round 1 of 3", then 2, then 3). The next failing stop after those ends
-the turn, and `stuck.md` (git-ignored) says what still fails. The agent can end the turn sooner by writing
-`stuck.md` itself; one left from an earlier session doesn't count. If the guard didn't see the session start (its
+tree) is caught. It always judges the project the session started in, wherever the agent's commands have moved
+since. The stop fails on a protected change that wasn't owned or approved, a widened map, or a baseline count that
+grew (in the file, a staged copy or a new commit), and says how to put each file back. Once none of those is left,
+if anything changed, the guard runs the check: never before, so a changed script in `package.json` can't run
+first. A failing stop is sent back to the agent to fix, up to 3 times in a row ("round 1 of 3", then 2, then 3). The
+next failing stop after those ends the turn, and `stuck.md` (git-ignored) says what still fails. The agent can end
+the turn sooner by writing `stuck.md` itself; one left from an earlier session doesn't count. Each turn that ends
+with the work still failing shows the person a message saying so. If the guard didn't see the session start (its
 hooks were turned on mid-session, say), the first stop runs the check whatever changed, and a failing one says the
 start wasn't recorded.
 
 So a session can't add baseline entries: `pnpm exec check --save-baseline` is an ordinary command (see
 [Baseline exceptions](#baseline-exceptions)), but a stop fails if any count grew during the session. After a
-standard upgrade adds findings you accept, run it yourself, with an ADR saying why they stay.
+standard upgrade adds findings you accept, run it yourself, between sessions, with an ADR saying why they stay. The
+guard can't tell the person's change from the agent's, so a protected change made by hand during a session (a
+baseline save, `copier update`, an edit in an editor) fails the next stop too, and the stop's message tells the
+agent: if the person made this change, leave it and tell them; protected changes belong between sessions or through
+the prompt.
 
 Every hook command wraps the guard so that if it can't run (no `node_modules`, a crash) every edit and stop is
 blocked with "guard unavailable: run pnpm install". The guard runs only in a git repository: outside one, every edit
