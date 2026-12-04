@@ -185,7 +185,8 @@ pnpm exec check --affected         # lint and analyse only what this branch chan
 | `--affected` | oxlint gets only the files changed since the merge-base with `--base`, plus untracked files, and fallow gets `--changed-since` (the whole project when `standard.json` or a `package.json` changed, or a file was deleted). tsc, effect-tsgo, unused edges, pins and suppressions always cover the whole project. |
 | `--base <ref>` | the branch `--affected` and the growth check measure from (default `main`) |
 | `--save-baseline` | write `.standard/baseline.json` from this run's baselinable findings, and say on stderr what it allows. Refused with `--affected`. Nothing is written when the run stops (exit 2). |
-| `--rule <id>` | with `--save-baseline`: replace only this rule's counts. Refused (exit 2) for an id no rule has, or a rule that can't be baselined. |
+| `--rule <id>` | with `--save-baseline`: replace only this rule's counts. Refused (exit 2) for an id no rule has, or a rule that can't be baselined, and without `--adr`. |
+| `--adr <path>` | with `--save-baseline --rule <id>`: the ADR that says why the rule is tolerated, a file inside the project. Recorded in the baseline; refused (exit 2) when the file doesn't exist. |
 | `--fail-on-baseline-growth`, `--no-fail-on-baseline-growth` | compare the baseline with the base ref's. On by default when `CI` is set. |
 
 Exit codes: `0` when no error is left after the baseline (warnings alone pass), `1` when at least one is, and `2` when
@@ -209,6 +210,28 @@ TypeScript errors, Effect errors and `standard:*` findings can't be baselined. I
 (`oxlint-disable`, `@ts-expect-error`, `fallow-ignore`, `@effect-diagnostics` and the rest) are findings
 themselves (`standard:inline-suppression`). Baseline the finding instead and record why in an ADR.
 
+### Baseline exceptions
+
+A baselined finding is an exception, and every exception says why. Write an ADR in the project
+(`docs/adr/<name>.md`: what the findings are, why they stay, when they go), then baseline the rule with it:
+
+```sh
+pnpm exec check --save-baseline --rule <id> --adr docs/adr/<name>.md
+```
+
+The baseline records the link per rule, next to the counts:
+
+```json
+{ "version": 1,
+  "counts": { "oxlint:eslint/max-lines": { "src/legacy/big.ts": 1 } },
+  "adrs":   { "oxlint:eslint/max-lines": "docs/adr/legacy-big-files.md" } }
+```
+
+One ADR explains why a rule is tolerated, and the counts say exactly where. A rule with counts but no ADR, or one
+whose ADR is gone, gets a `standard:baseline-unexplained` warning, whose fix is the command above.
+`--save-baseline` without `--rule` (adopting a whole project) keeps the ADRs of the rules that remain.
+This repo's own baseline links each rule to `docs/adr/vendored-code.md`.
+
 ### In CI
 
 With `CI` set, `check` also runs the growth check, which compares `.standard/baseline.json` with the one at the
@@ -220,6 +243,46 @@ and says so. Fix it in one of these ways:
 - name the base branch as the checkout has it (`git branch -a` lists them): `--base origin/main`;
 - check out with full history: `actions/checkout` with `fetch-depth: 0`, or `git fetch --unshallow origin main`;
 - turn the growth check off for that run: `--no-fail-on-baseline-growth` (only where another job runs it).
+
+## Guards
+
+A project made from the template ships hooks for Claude Code (`.claude/settings.json`) and Codex
+(`.codex/hooks.json`) that run the package's guard, so a coding agent can't make the build green by loosening the
+standard. At each edit, the guard blocks changes to protected files, with a message that says what to do instead:
+
+- never by hand: generated files (`pnpm-lock.yaml`, `.copier-answers.yml`, `dist/`, `*.tsbuildinfo`,
+  `node_modules/`, `.standard/fallow*.json`) and the baseline, `.standard/baseline.json`;
+- only when owned: config (`package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.*`, `.gitignore`),
+  the guard's wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`), and changes to existing tests and ADRs (new
+  ones are always fine);
+- `standard.json`: narrowing always, widening only when owned.
+
+"Owned" means listed in the session's Owns file (below). With none, the session is a person's: Claude Code asks
+before a protected edit, and Codex, which can't ask, refuses it.
+
+When the agent stops, the guard compares every file git sees with the session's start, so an edit made any way (a
+shell command included) is caught. If anything changed, it fails the stop on a protected change that wasn't
+allowed or approved, a widened map, or a baseline count that grew, and it runs the check. A failing stop goes back
+to the agent up to 3 times ("round n of 3"); the 4th writes `stuck.md` (git-ignored) with the reason and lets the
+session end.
+
+Every hook command wraps the guard so that if it can't run (no `node_modules`, a crash) every edit and stop is
+blocked with "guard unavailable: run pnpm install". Codex runs a project's hooks only after you trust the project
+and then the hooks themselves, in `/hooks`, once per project.
+
+A driver that runs sessions for you (medrengard, say) passes the rest through the environment:
+
+| Env | Meaning | Default |
+| --- | --- | --- |
+| `STANDARD_OWNS` | absolute path to a file of globs the session may change, one per line (`#` comments), relative to the git root. Read once at session start; the file itself can't be edited in the session. `*` stays inside one folder, `**` crosses folders. | unset: a person's session, which asks |
+| `STANDARD_CHECK` | the shell command whose exit 0 means done | `pnpm check && pnpm test` |
+| `STANDARD_STUCK` | where the stuck file goes | `<root>/stuck.md` |
+| `STANDARD_STOP_ROUNDS` | failing stops sent back before giving up | `3` |
+
+In Claude Code, set them in a `--settings` file's `env`; in Codex, on the `codex` process. A repo without the
+package installed can run the guard by path: `node <standard>/packages/rules/dist/guard/main.js <claude|codex>
+<session-start|pre-edit|post-edit|stop>`, with the hook payload on stdin. The reasoning, and what the guard doesn't
+stop, are in `docs/adr/guards.md` in the package.
 
 ## This repo
 
