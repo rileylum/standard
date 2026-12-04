@@ -80,11 +80,15 @@ describe("claude adapter: render", () => {
     expect(render(Decision.Block({ reason: "no" }))).toEqual({ stdout: "", stderr: "no\n", code: 2 })
   })
 
-  it("Ask is Claude's permission JSON on stdout with exit 0", () => {
+  it("Ask is Claude's permission JSON on stdout with exit 0, asking the person to approve only a meant change", () => {
     const output = render(Decision.Ask({ reason: "sure?" }))
     expect(output.code).toBe(0)
     expect(JSON.parse(output.stdout)).toEqual({
-      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: "sure?" }
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "ask",
+        permissionDecisionReason: "sure? Approve it only if this change is meant."
+      }
     })
   })
 

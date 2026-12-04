@@ -65,6 +65,7 @@ describe("stop: integrity with Owns", () => {
       expect(reason).toContain("restore it with git checkout -- package.json")
       expect(reason).toContain("README.md (Everything else)")
       expect(reason).toContain("it is new: delete README.md")
+      expect(reason).toContain("If you can't, write /project/stuck.md saying why, and stop.")
       expect(yield* checks).toMatchObject([{ cmd: "sh", args: ["-c", "pnpm check"], cwd: ROOT }])
     }).pipe(sliceEnv(), owning(["src/**"])))
 
@@ -124,7 +125,10 @@ describe("stop: integrity with no Owns", () => {
     Effect.gen(function*() {
       yield* start
       yield* put("tsconfig.json", "{}\n")
-      expect(reasonOf(yield* stopping())).toContain("no approved edit left it like this")
+      const reason = reasonOf(yield* stopping())
+      expect(reason).toContain("no approved edit left it like this")
+      expect(reason).toContain("tell them what fails and what you need")
+      expect(reason).not.toContain("slice")
     }).pipe(withEnv(), interactive()))
 
   it.effect("baseline growth blocks, and a Codex-style map widening with no approval blocks", () =>

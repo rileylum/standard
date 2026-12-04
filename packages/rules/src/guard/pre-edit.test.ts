@@ -42,6 +42,13 @@ describe("preEdit: with Owns", () => {
       expect(decision).toMatchObject({ reason: expect.stringContaining("a failing test is the signal: fix the code") })
     }).pipe(sliceEnv, owning("src/a/index.ts")))
 
+  it.effect("changing an existing ADR is blocked, saying to write a new ADR that supersedes it", () =>
+    Effect.gen(function*() {
+      const decision = yield* decide(write("docs/adr/x.md", "changed\n"))
+      expect(Decision.$is("Block")(decision)).toBe(true)
+      expect(decision).toMatchObject({ reason: expect.stringContaining("write a new ADR that supersedes it") })
+    }).pipe(sliceEnv, Effect.provide(project({ ...files, "docs/adr/x.md": "# X\n" }, { absolute: { [OWNS]: "src/**\n" } }))))
+
   it.effect("the baseline is blocked even when owned", () =>
     Effect.gen(function*() {
       const decision = yield* decide(write(".standard/baseline.json", "{}\n"))
@@ -52,6 +59,8 @@ describe("preEdit: with Owns", () => {
     Effect.gen(function*() {
       const decision = yield* decide(write(OWNS, "**\n"))
       expect(decision).toMatchObject({ reason: expect.stringContaining("a slice's Owns is set by its design") })
+      const reason = Decision.$is("Block")(decision) ? decision.reason : ""
+      expect(reason.split("stuck.md")).toHaveLength(2)
     }).pipe(sliceEnv, owning("src/**")))
 
   it.effect("a path outside the root that isn't the Owns file is allowed", () =>
@@ -91,13 +100,16 @@ describe("preEdit: no Owns (a person at the keyboard)", () => {
     Effect.gen(function*() {
       const decision = yield* decide(write("package.json", "{\"x\":1}\n"))
       expect(Decision.$is("Ask")(decision)).toBe(true)
+      expect(decision).toMatchObject({ reason: "package.json (Config): config is part of the standard's gate." })
       expect(yield* decide(write("src/a/index.ts", "export const a = 2\n"))).toEqual(Decision.Allow())
     }).pipe(withEnv(), interactive))
 
   it.effect("generated files are blocked, naming the tool that regenerates them", () =>
     Effect.gen(function*() {
       const decision = yield* decide(write(".copier-answers.yml", "x\n", "create"))
+      expect(Decision.$is("Block")(decision)).toBe(true)
       expect(decision).toMatchObject({ reason: expect.stringContaining("copier update") })
+      expect(decision).toMatchObject({ reason: expect.not.stringMatching(/slice|stuck\.md/u) })
     }).pipe(withEnv(), interactive))
 })
 

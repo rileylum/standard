@@ -102,11 +102,18 @@ export const parse = (event: ClaudeEvent, input: string): Effect.Effect<GuardEve
   }
 }
 
+/** What the person is told when Claude Code asks them. */
+const APPROVE_HINT = "Approve it only if this change is meant."
+
 /** Block: exit 2 with the reason on stderr. Ask: Claude's permission JSON on stdout, exit 0. Allow: exit 0. */
 export const render = renderWith((reason) => ({
   stdout: `${
     JSON.stringify({
-      hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: reason }
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "ask",
+        permissionDecisionReason: `${reason} ${APPROVE_HINT}`
+      }
     })
   }\n`,
   stderr: "",

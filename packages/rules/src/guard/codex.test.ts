@@ -76,7 +76,11 @@ describe("operations", () => {
 describe("codex adapter: render", () => {
   it("Block and Ask both exit 2 with the reason on stderr, since Codex rejects ask", () => {
     expect(render(Decision.Block({ reason: "no" }))).toEqual({ stdout: "", stderr: "no\n", code: 2 })
-    expect(render(Decision.Ask({ reason: "sure?" }))).toEqual({ stdout: "", stderr: "sure?\n", code: 2 })
+    const asked = render(Decision.Ask({ reason: "sure?" }))
+    expect(asked).toMatchObject({ stdout: "", code: 2 })
+    expect(asked.stderr).toMatch(/^Blocked: sure\?\n/u)
+    expect(asked.stderr).toContain("make it yourself outside the session, or set STANDARD_OWNS")
+    expect(asked.stderr).not.toContain("Approve")
     expect(render(Decision.Allow())).toEqual({ stdout: "", stderr: "", code: 0 })
   })
 })

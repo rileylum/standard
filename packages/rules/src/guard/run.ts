@@ -17,6 +17,13 @@ import { stop } from "./stop.ts"
 const USAGE = "usage: node dist/guard/main.js <claude|codex> <session-start|pre-edit|post-edit|stop> " +
   "(codex has no post-edit), with the hook's JSON payload on stdin"
 
+/** What to do when the guard itself fails: nothing about the change can fix it, so the person has to. */
+export const GUARD_FAILED_HINT = "The guard blocks whatever it can't check, so this isn't about the change itself. " +
+  "If a setting is named above, fix it; otherwise run pnpm install and try again, and if it still fails, " +
+  "tell the person this message."
+
+const guardFailed = (why: string): string => `guard failed: ${why}\n${GUARD_FAILED_HINT}`
+
 interface Dispatched {
   readonly parsed: Effect.Effect<GuardEvent, GuardFailed | PatchUnreadable, Files>
   readonly render: (decision: Decision) => Output
@@ -51,9 +58,9 @@ export const run = (argv: ReadonlyArray<string>, input: string): Effect.Effect<O
   return parsed.pipe(
     Effect.flatMap(handle),
     Effect.catchTag("PatchUnreadable", (error) => Effect.succeed(Decision.Block({ reason: error.message }))),
-    Effect.catch((error) => Effect.succeed(Decision.Block({ reason: `guard failed: ${error.message}` }))),
+    Effect.catch((error) => Effect.succeed(Decision.Block({ reason: guardFailed(error.message) }))),
     // A bug in the guard blocks too, rather than letting the edit through.
-    Effect.catchDefect((defect) => Effect.succeed(Decision.Block({ reason: `guard failed: ${String(defect)}` }))),
+    Effect.catchDefect((defect) => Effect.succeed(Decision.Block({ reason: guardFailed(String(defect)) }))),
     Effect.map(render)
   )
 }

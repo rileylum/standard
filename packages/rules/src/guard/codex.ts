@@ -124,5 +124,9 @@ export const parse = (event: CodexEvent, input: string): Effect.Effect<GuardEven
   }
 }
 
+/** Codex can't ask, so an Ask blocks, and the person is told the two ways to make the change. */
+const NO_ASK_HINT = "Codex can't ask for approval, so this is blocked. To make the change, make it yourself " +
+  "outside the session, or set STANDARD_OWNS to a file that lists it before the session starts."
+
 /** Block and Ask (which Codex rejects) both exit 2 with the reason on stderr; Allow exits 0. */
-export const render = renderWith(blocking)
+export const render = renderWith((reason) => blocking(`Blocked: ${reason}\n${NO_ASK_HINT}`))

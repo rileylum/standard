@@ -59,6 +59,15 @@ const runCheck = Effect.fnUntraced(function*(root: string) {
     : Option.some({ command, code: result.code, output: `${result.stdout}${result.stderr}` })
 })
 
+/**
+ * With no Owns a person is at the keyboard: the agent fixes what it can and asks them about the rest, rather than
+ * giving up into the stuck file, which is only the way to end the turn now.
+ */
+const withPerson = (stuck: string): string =>
+  "Fix it and stop again. If the fix needs the person (a protected file they would have to approve, or a call that " +
+  `is theirs), tell them what fails and what you need. To end the turn before the guard lets it, write ${stuck} ` +
+  "saying the same, and stop."
+
 /** A failing stop: append to a stuck file that exists, block while rounds remain, else write the stuck file. */
 const failed = Effect.fnUntraced(function*(session: Session, failures: Failures, max: number) {
   const stuck = yield* stuckPath(session.root)
@@ -74,7 +83,7 @@ const failed = Effect.fnUntraced(function*(session: Session, failures: Failures,
     yield* save({ ...session, state: { ...session.state, rounds: round } })
     return Decision.Block({
       reason: `Stop blocked (round ${round} of ${max}): the work doesn't pass yet.\n\n${describe(failures)}\n\n` +
-        `Fix it and stop again. If you can't, write ${stuck} saying why, and stop.`
+        (session.state.owns === null ? withPerson(stuck) : `Fix it and stop again. If you can't, write ${stuck} saying why, and stop.`)
     })
   }
   yield* recordStuck(stuck, failures, session.state.rounds)

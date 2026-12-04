@@ -59,6 +59,7 @@ describe("run: dispatch", () => {
       const output = yield* run(["claude", "stop"], "{")
       expect(output.code).toBe(2)
       expect(output.stderr).toMatch(/^guard failed: /u)
+      expect(output.stderr).toContain("run pnpm install and try again")
     }).pipe(env, inProject()))
 
   it.effect("a handler that dies renders Block, guard failed, with code 2", () =>

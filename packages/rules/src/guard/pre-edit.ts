@@ -27,17 +27,24 @@ interface EditContext {
   readonly map: string | undefined
 }
 
-const blocked = (rel: string, entry: Pick<PolicyClass, "name" | "message">): Decision =>
-  Decision.Block({ reason: `Blocked: ${rel} (${entry.name}): ${entry.message}. ${STUCK_HINT}` })
+/**
+ * A Block names the path, its class and why. With Owns it ends with the stuck hint; with none, a person is at the
+ * keyboard and has no slice, and only the classes no one edits block, whose message already names the way.
+ */
+const blocked = (rel: string, entry: Pick<PolicyClass, "name" | "message">, context: EditContext): Decision =>
+  Decision.Block({
+    reason: `Blocked: ${rel} (${entry.name}): ${entry.message}.${Option.isSome(context.owns) ? ` ${STUCK_HINT}` : ""}`
+  })
 
+/** An Ask names the path, its class and why; each harness adds what the person can do (claude.ts, codex.ts). */
 const asked = (rel: string, entry: PolicyClass): Decision =>
-  Decision.Ask({ reason: `${rel} (${entry.name}): ${entry.message}. Approve it only if this change is meant.` })
+  Decision.Ask({ reason: `${rel} (${entry.name}): ${entry.message}.` })
 
 /** Allowed if owned; otherwise blocked under Owns, or asked of the person when there is none. */
 const whenOwned = (rel: string, entry: PolicyClass, context: EditContext): Decision =>
   Option.match(context.owns, {
     onNone: () => asked(rel, entry),
-    onSome: (globs) => (owned(globs, rel) ? Decision.Allow() : blocked(rel, entry))
+    onSome: (globs) => (owned(globs, rel) ? Decision.Allow() : blocked(rel, entry, context))
   })
 
 /** A map edit: narrowing is free; with the next text unknown (a Codex Update or Move), Stop decides. */
@@ -63,7 +70,7 @@ const decide = (edit: Placed, context: EditContext): Decision => {
   const entry = classify(rel)
   switch (entry.rule) {
     case "never":
-      return blocked(rel, entry)
+      return blocked(rel, entry, context)
     case "map":
       return mapEdit(rel, edit, entry, context)
     case "create-free":

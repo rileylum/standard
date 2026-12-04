@@ -29,10 +29,10 @@ export interface PolicyClass {
   readonly message: string
 }
 
-/** Ends every Block message, as medrengard's guard-owns did. */
+/** Ends every Block message in a session with Owns, as medrengard's guard-owns did. */
 export const STUCK_HINT = "If the slice really needs it, stop and write stuck.md."
 
-export const OWNS_MESSAGE = "a slice's Owns is set by its design: write stuck.md"
+export const OWNS_MESSAGE = "a slice's Owns is set by its design"
 
 const generated = (globs: ReadonlyArray<string>, tool: string): PolicyClass => ({
   name: "Generated",
@@ -61,7 +61,7 @@ const POLICY: ReadonlyArray<PolicyClass> = [
     message: "the baseline changes only through pnpm check --save-baseline --rule <id> --adr docs/adr/<name>.md, " +
       "and growth fails check"
   },
-  { name: "Map", globs: ["standard.json"], rule: "map", message: "widening the map is a design change: write stuck.md" },
+  { name: "Map", globs: ["standard.json"], rule: "map", message: "widening the map is a design change" },
   {
     name: "Config",
     globs: [
@@ -86,7 +86,12 @@ const POLICY: ReadonlyArray<PolicyClass> = [
     rule: "create-free",
     message: "a failing test is the signal: fix the code"
   },
-  { name: "ADRs", globs: ["docs/adr/**"], rule: "create-free", message: "an accepted ADR changes only by design" },
+  {
+    name: "ADRs",
+    globs: ["docs/adr/**"],
+    rule: "create-free",
+    message: "an accepted ADR doesn't change: write a new ADR that supersedes it"
+  },
   EVERYTHING_ELSE
 ]
 
