@@ -76,7 +76,7 @@ The project template:
 - `stuck.md` is git-ignored.
 - `AGENTS.md` gains a "Guards" section: what's protected and why, that interactive sessions ask before config and
   test edits, Codex's one-time step (trust the project, then review the hooks with `/hooks`), and that baseline
-  entries after a standard upgrade are written by the person, with `pnpm check --save-baseline --rule <id> --adr …`.
+  entries after a standard upgrade are written by the person, with `pnpm exec check --save-baseline --rule <id> --adr …`.
 - `pnpm test:real` in this repo runs the rendered project's committed hook commands on recorded payloads: blocks,
   asks, the Stop rounds, the stuck file and the fail-closed wrapper.
 
