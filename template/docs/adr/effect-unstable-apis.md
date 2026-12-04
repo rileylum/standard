@@ -8,7 +8,8 @@ Status: accepted · Since: 0.2.0
 stable API instead or to record the dependency in an ADR. This project's server and UI are built on Effect APIs that
 have no stable alternative in the `effect` version it pins:
 
-- `effect/rpc`: the RPCs between the apps (`Rpc`, `RpcGroup`, `RpcServer`, `RpcClient`, `RpcSerialization`, `RpcTest`);
+- `effect/rpc`: the RPCs between the apps (`Rpc`, `RpcGroup`, `RpcServer`, `RpcClient`, `RpcClientError`, `RpcSerialization`,
+  `RpcTest`);
 - `effect/ui`: the UI (`Html`, `BrowserHost`, `Component`, `Command`, `UiSchema`, `View` and their testing modules);
 - `effect/http`: the HTTP server and client under the RPCs (`HttpRouter`, `HttpServer`, `HttpServerRequest`,
   `HttpServerResponse`, `HttpIncomingMessage`, `HttpClient`, `FetchHttpClient`);
