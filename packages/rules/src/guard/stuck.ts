@@ -9,11 +9,13 @@ const TAIL = 3000
 const tail = (text: string): string => (text.length <= TAIL ? text : text.slice(text.length - TAIL))
 
 /**
- * What one failing stop found: integrity failures, and the check's exit code and output when it failed (code null:
- * it couldn't start). lazy: the guard's record began at a later hook than SessionStart.
+ * What one failing stop found: integrity failures, why integrity couldn't be checked at all (a git or file error
+ * while comparing the project with the start), and the check's exit code and output when it failed (code null: it
+ * couldn't start). lazy: the guard's record began at a later hook than SessionStart.
  */
 export interface Failures {
   readonly integrity: ReadonlyArray<string>
+  readonly unchecked: Option.Option<string>
   readonly check: Option.Option<{ readonly command: string; readonly code: number | null; readonly output: string }>
   readonly lazy: boolean
 }
@@ -22,10 +24,22 @@ export interface Failures {
 const LAZY_NOTE = "Integrity wasn't recorded this session: the guard's record began at its first hook, not at the " +
   "session's start, so a change made before then isn't checked."
 
+/**
+ * Told to the agent under the integrity failures: the guard can't tell a person's change from the agent's, and a
+ * person's isn't the agent's to undo.
+ */
+const PERSON_MADE_IT = "If the person made this change, leave it and tell them; protected changes belong " +
+  "between sessions or through the prompt."
+
 const checkLines = (failures: Failures): ReadonlyArray<string> =>
   Option.match(failures.check, {
     // The check runs only once integrity holds, so a changed script can't run before the Block.
-    onNone: () => failures.integrity.length > 0 ? ["The check runs once the protected files are back as they were."] : [],
+    onNone: () => {
+      if (failures.integrity.length > 0) {
+        return ["The check runs once the protected files are back as they were."]
+      }
+      return Option.isSome(failures.unchecked) ? ["The check runs once integrity can be checked."] : []
+    },
     onSome: ({ code, command, output }) => [
       code === null
         ? `The check couldn't start: \`${command}\`: ${output}`
@@ -34,13 +48,22 @@ const checkLines = (failures: Failures): ReadonlyArray<string> =>
     ]
   })
 
-/** The failures as text, for a Block message and the stuck file alike. */
-export const describe = (failures: Failures): string => {
+const uncheckedLines = (failures: Failures): ReadonlyArray<string> =>
+  Option.match(failures.unchecked, {
+    onNone: () => [],
+    onSome: (why) => [
+      `Integrity couldn't be checked: the guard couldn't compare the project with the session's start (${why}). ` +
+      "Fix what that names (a lock file a crashed git command left, say), then stop again."
+    ]
+  })
+
+/** The failures as text, for the stuck file, and with toAgent for a Block message, which adds what the agent does. */
+export const describe = (failures: Failures, toAgent = false): string => {
   const integrity = failures.integrity.length === 0
     ? []
-    : ["Protected files changed:", ...failures.integrity.map((line) => `- ${line}`)]
-  const sections = [failures.lazy ? [LAZY_NOTE] : [], integrity, checkLines(failures)].filter((lines) => lines.length > 0)
-  return sections.map((lines) => lines.join("\n")).join("\n\n")
+    : ["Protected files changed:", ...failures.integrity.map((line) => `- ${line}`), ...(toAgent ? [PERSON_MADE_IT] : [])]
+  const sections = [failures.lazy ? [LAZY_NOTE] : [], uncheckedLines(failures), integrity, checkLines(failures)]
+  return sections.flatMap((lines) => (lines.length > 0 ? [lines.join("\n")] : [])).join("\n\n")
 }
 
 const gaveUp = (failures: Failures, rounds: number): string =>

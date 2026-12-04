@@ -93,13 +93,15 @@ const pathFailure = (rel: string, input: IntegrityInput): ReadonlyArray<string> 
 export const pathFailures = (input: IntegrityInput): ReadonlyArray<string> =>
   changedPaths(input.start.snapshot, input.now.files).flatMap((rel) => pathFailure(rel, input))
 
-/** Whether git's copies of the path need a look: any path but the free ones. */
-export const guardedCopy = (rel: string, input: IntegrityInput): boolean => !freeByPath(rel, classify(rel), input)
+/** Whether git's copies of the path need a look: the baseline's always (its rule holds Owns or not), else any path but the free ones. */
+export const guardedCopy = (rel: string, input: IntegrityInput): boolean =>
+  rel === BASELINE_FILE || !freeByPath(rel, classify(rel), input)
 
 /**
  * git's copies of the protected paths that changed since the start: the blob staged in the index now, the blob in
  * HEAD now (for paths a commit since the start changed), the blob in the start commit, and the blob the working
- * tree's file would stage as; maps holds the text of every staged or committed standard.json, by blob id.
+ * tree's file would stage as; texts holds the text of every staged or committed standard.json and baseline, by blob
+ * id.
  */
 export interface Copies {
   readonly staged: ReadonlyArray<string>
@@ -108,18 +110,18 @@ export interface Copies {
   readonly head: Hashes
   readonly start: Hashes
   readonly worktree: Hashes
-  readonly maps: Hashes
+  readonly texts: Hashes
 }
 
-/**
- * A copy passes when it is the working tree's (which is judged on its own above), the start commit's, one a person
- * approved (with no Owns), or a map narrowing the start map.
- */
+/** A copy that is the working tree's (judged on its own) or the start commit's (unchanged) needs no look of its own. */
+const unchangedCopy = (rel: string, blob: string, copies: Copies): boolean =>
+  blob === (copies.worktree[rel] ?? ABSENT) || blob === (copies.start[rel] ?? ABSENT)
+
+/** A copy passes when it is unchanged, one a person approved (with no Owns), or a map narrowing the start map. */
 const copyAllowed = (rel: string, blob: string, input: IntegrityInput, copies: Copies): boolean =>
-  blob === (copies.worktree[rel] ?? ABSENT) ||
-  blob === (copies.start[rel] ?? ABSENT) ||
+  unchangedCopy(rel, blob, copies) ||
   (Option.isNone(input.owns) && (input.start.approvedBlobs[rel] ?? []).includes(blob)) ||
-  (classify(rel).rule === "map" && narrows(input.map.start, copies.maps[blob]))
+  (classify(rel).rule === "map" && narrows(input.map.start, copies.texts[blob]))
 
 /** One copy of a path: staged in the index, or in a commit made since the start; its blob is "absent" when it has none. */
 interface Copy {
@@ -139,39 +141,74 @@ const copyFailure = ({ blob, rel, where }: Copy, input: IntegrityInput, copies: 
   return [`${rel} (${entry.name}): ${copy}; ${why(entry, input)}; ${restore(rel, input, where === "committed")}`]
 }
 
-/** The integrity failures for git's staged and committed copies of protected paths. */
+/** The paths judged by path, which is all but the baseline: its copies have the baseline rule (baselineCopies). */
+const byPath = (paths: ReadonlyArray<string>) => paths.filter((rel) => rel !== BASELINE_FILE)
+
+/** The integrity failures for git's staged and committed copies of protected paths but the baseline. */
 export const copyFailures = (input: IntegrityInput, copies: Copies): ReadonlyArray<string> => [
-  ...copies.staged.flatMap((rel) => copyFailure({ rel, blob: copies.index[rel] ?? ABSENT, where: "staged" }, input, copies)),
-  ...copies.committed.flatMap((rel) => copyFailure({ rel, blob: copies.head[rel] ?? ABSENT, where: "committed" }, input, copies))
+  ...byPath(copies.staged).flatMap((rel) => copyFailure({ rel, blob: copies.index[rel] ?? ABSENT, where: "staged" }, input, copies)),
+  ...byPath(copies.committed).flatMap((rel) => copyFailure({ rel, blob: copies.head[rel] ?? ABSENT, where: "committed" }, input, copies))
 ]
+
+/** Where a baseline the baseline rule judges is: the working tree's file, or git's staged or committed copy. */
+type BaselineCopy = "worktree" | "staged" | "committed"
+
+const COPY_NAME: Record<BaselineCopy, string> = {
+  worktree: BASELINE_FILE,
+  staged: `${BASELINE_FILE} (the copy staged in git's index)`,
+  committed: `${BASELINE_FILE} (in a commit made since the session started)`
+}
+
+/**
+ * git's copies of the baseline that the baseline rule judges, as their text (null for one git has none of): the one
+ * in a commit made since the start, then the staged one, each only when it is neither the working tree's nor the
+ * start commit's, nor a copy already judged. A conflicted index entry has no one text; the working tree shows the
+ * conflict.
+ */
+export const baselineCopies = (copies: Copies): ReadonlyArray<{ readonly where: BaselineCopy; readonly text: string | null }> => {
+  const seen = new Set<string>()
+  return (["committed", "staged"] as const).flatMap((where) => {
+    const [listed, blobs] = where === "committed" ? [copies.committed, copies.head] : [copies.staged, copies.index]
+    const blob = blobs[BASELINE_FILE] ?? ABSENT
+    if (!listed.includes(BASELINE_FILE) || unchangedCopy(BASELINE_FILE, blob, copies) || seen.has(blob)) {
+      return []
+    }
+    seen.add(blob)
+    const text = blob === ABSENT ? null : copies.texts[blob]
+    return text === undefined ? [] : [{ where, text }]
+  })
+}
 
 const NO_GROWTH = "a session can't add baseline entries (if one is needed, tell the person, who adds it)"
 
 const readBaseline = (text: string | null) => (text === null ? Effect.succeed(empty) : decodeBaseline(BASELINE_FILE, text))
 
 /**
- * The baseline rule, Owns or not: no (rule, file) count grows over the start, and every ADR it names is a file inside
- * the root (adrInside). A missing baseline is empty; a malformed one fails, naming it.
+ * The baseline rule, Owns or not, for the working tree's baseline and for git's staged or committed copy alike
+ * (where): no (rule, file) count grows over the start, and every ADR it names is a file inside the root
+ * (adrInside). A missing baseline is empty; a malformed one fails, naming it.
  */
 export const baselineFailures = (
   input: IntegrityInput,
   now: string | null,
-  adrInside: (adr: string) => boolean
+  adrInside: (adr: string) => boolean,
+  where: BaselineCopy = "worktree"
 ): ReadonlyArray<string> => {
   const before = Effect.runSync(readBaseline(input.start.baseline).pipe(Effect.orElseSucceed(() => empty)))
   const after = Effect.runSync(readBaseline(now).pipe(Effect.result))
-  const fix = restore(BASELINE_FILE, input)
+  const name = COPY_NAME[where]
+  const fix = restore(BASELINE_FILE, input, where === "committed")
   if (Result.isFailure(after)) {
-    return [`${BASELINE_FILE} is malformed (${after.failure.message}); ${fix}`]
+    return [`${name} is malformed (${after.failure.message}); ${fix}`]
   }
   const grown = Object.entries(after.success.counts).flatMap(([rule, files]) =>
     Object.entries(files).flatMap(([file, count]) => {
       const was = before.counts[rule]?.[file] ?? 0
-      return count > was ? [`${BASELINE_FILE} grows ${rule} in ${file} from ${was} to ${count}: ${NO_GROWTH}`] : []
+      return count > was ? [`${name} grows ${rule} in ${file} from ${was} to ${count}: ${NO_GROWTH}`] : []
     })
   )
   const unresolved = Object.entries(after.success.adrs ?? {}).flatMap(([rule, adr]) =>
-    adrInside(adr) ? [] : [`${BASELINE_FILE} names ${adr} as the ADR for ${rule}, which isn't a file inside the project`]
+    adrInside(adr) ? [] : [`${name} names ${adr} as the ADR for ${rule}, which isn't a file inside the project`]
   )
   return [...grown, ...unresolved].map((line) => `${line}; ${fix}`)
 }

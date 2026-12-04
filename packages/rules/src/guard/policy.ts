@@ -68,12 +68,17 @@ const POLICY: ReadonlyArray<PolicyClass> = [
   { name: "Map", globs: ["standard.json"], rule: "map", message: "widening the map is a design change" },
   {
     name: "Config",
+    // pnpm's own config (.npmrc can swap the shell scripts run in), and what hides files: git's ignore files, and
+    // the .ignore files tools that walk the tree (fallow among them) obey.
     globs: [
       "**/package.json",
       "pnpm-workspace.yaml",
       "**/tsconfig*.json",
       "**/*.config.{ts,mts,cts,js,mjs,cjs}",
-      ".gitignore"
+      "**/.npmrc",
+      "**/.pnpmfile.cjs",
+      "**/.gitignore",
+      "**/.ignore"
     ],
     rule: "owned",
     message: "config is part of the standard's gate"
@@ -86,8 +91,15 @@ const POLICY: ReadonlyArray<PolicyClass> = [
   },
   {
     name: "Tests",
-    // The standard's own test names (map/fallow.ts), plus the tsx and jsx ones Vitest also runs.
-    globs: ["**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}", "**/testing/**", "**/fixtures/**", "test/**"],
+    // The standard's own test names (map/fallow.ts), plus the tsx and jsx ones Vitest also runs; the snapshots a test
+    // compares with; and test folders at any depth, for their helpers.
+    globs: [
+      "**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+      "**/__snapshots__/**",
+      "**/testing/**",
+      "**/fixtures/**",
+      "**/test/**"
+    ],
     rule: "create-free",
     message: "a failing test is the signal: fix the code"
   },

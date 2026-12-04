@@ -181,3 +181,20 @@ describe("Git", () => {
       expect(seen).toContain("src/platform/index.ts")
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
+
+describe("Git: ignore files", () => {
+  it.effect("ignoredNamed lists the ignore files an ignore rule hides, at any depth, and doesn't look into a folder hidden whole", () =>
+    Effect.gen(function*() {
+      const dir = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped())
+      const files = yield* Files
+      yield* (yield* Process).run("git", ["init", "--quiet"], dir)
+      yield* files.write(`${dir}/.gitignore`, "node_modules/\n")
+      // A .gitignore that hides itself, an .ignore and a config file: git lists none of them.
+      yield* files.write(`${dir}/lib/.gitignore`, ".gitignore\n.ignore\nvitest.config.ts\n")
+      yield* files.write(`${dir}/lib/.ignore`, "*\n")
+      yield* files.write(`${dir}/lib/vitest.config.ts`, "export default {}\n")
+      yield* files.write(`${dir}/node_modules/x/.gitignore`, "*\n")
+      expect(yield* seenFiles(dir)).toEqual([".gitignore"])
+      expect(yield* Git.use((git) => git.ignoredNamed(dir, [".gitignore", ".ignore"]))).toEqual(["lib/.gitignore", "lib/.ignore"])
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})

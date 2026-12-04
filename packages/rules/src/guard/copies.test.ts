@@ -8,7 +8,17 @@ import { CLAUDE_SESSION as ID, commit, MAP, NARROWER, OWNS, project, put, ROOT, 
 const TEST = "expect(x).toBe(1)\n"
 const WEAKENED = "expect(x).toBeDefined()\n"
 
-const files = { "package.json": "{}\n", "standard.json": MAP, "src/a/index.ts": "export {}\n", "src/a/a.test.ts": TEST }
+const BASELINE_FILE = ".standard/baseline.json"
+const BASELINE = "{\"version\":1,\"counts\":{\"oxlint:curly\":{\"src/a/index.ts\":1}}}\n"
+const GROWN = "{\"version\":1,\"counts\":{\"oxlint:curly\":{\"src/a/index.ts\":2}}}\n"
+
+const files = {
+  "package.json": "{}\n",
+  "standard.json": MAP,
+  "src/a/index.ts": "export {}\n",
+  "src/a/a.test.ts": TEST,
+  [BASELINE_FILE]: BASELINE
+}
 
 const owning = (globs: ReadonlyArray<string>) => Effect.provide(project(files, { absolute: { [OWNS]: `${globs.join("\n")}\n` } }))
 const sliceEnv = withEnv({ STANDARD_OWNS: OWNS, STANDARD_CHECK: "true" })
@@ -120,5 +130,45 @@ describe("stop: committed copies", () => {
       yield* stage("package.json")
       yield* commit
       expect(yield* stopping).toEqual(Decision.Allow())
+    }).pipe(personEnv, interactive))
+})
+
+describe("stop: git's copies of the baseline", () => {
+  // The review's proof: Owns **, growth staged, the file on disk put back, and Stop allowed.
+  it.effect("growth staged, with the working tree put back, blocks even when Owns covers everything", () =>
+    Effect.gen(function*() {
+      yield* start
+      yield* put(BASELINE_FILE, GROWN)
+      yield* stage(BASELINE_FILE)
+      yield* put(BASELINE_FILE, BASELINE)
+      const reason = reasonOf(yield* stopping)
+      expect(reason).toContain(`${BASELINE_FILE} (the copy staged in git's index) grows oxlint:curly in src/a/index.ts from 1 to 2`)
+      expect(reason).toContain(`restore it with git checkout HEAD -- ${BASELINE_FILE}`)
+    }).pipe(sliceEnv, owning(["**"])))
+
+  it.effect("growth committed, with the index and the working tree put back, blocks", () =>
+    Effect.gen(function*() {
+      yield* start
+      yield* put(BASELINE_FILE, GROWN)
+      yield* stage(BASELINE_FILE)
+      yield* commit
+      yield* put(BASELINE_FILE, BASELINE)
+      yield* stage(BASELINE_FILE)
+      const reason = reasonOf(yield* stopping)
+      expect(reason).toContain(`${BASELINE_FILE} (in a commit made since the session started) grows oxlint:curly`)
+      expect(reason).toContain(`restore it with git checkout c0 -- ${BASELINE_FILE}, then commit`)
+    }).pipe(sliceEnv, owning(["**"])))
+
+  it.effect("with no Owns the copies follow the same rule: a staged shrink passes, staged growth blocks", () =>
+    Effect.gen(function*() {
+      yield* start
+      yield* put(BASELINE_FILE, "{\"version\":1,\"counts\":{}}\n")
+      yield* stage(BASELINE_FILE)
+      yield* put(BASELINE_FILE, BASELINE)
+      expect(yield* stopping).toEqual(Decision.Allow())
+      yield* put(BASELINE_FILE, GROWN)
+      yield* stage(BASELINE_FILE)
+      yield* put(BASELINE_FILE, BASELINE)
+      expect(reasonOf(yield* stopping)).toContain(`${BASELINE_FILE} (the copy staged in git's index) grows oxlint:curly`)
     }).pipe(personEnv, interactive))
 })

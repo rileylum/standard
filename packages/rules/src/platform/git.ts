@@ -91,6 +91,11 @@ export class Git extends Context.Service<Git, {
   ) => Effect.Effect<{ readonly toplevel: string; readonly gitDir: string; readonly commonDir: string }, GitFailed>
   /** Untracked files under dir (relative to root) that an ignore rule hides, each listed on its own. */
   readonly ignoredUnder: (root: string, dir: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
+  /**
+   * Untracked files with one of these names, at any depth, that an ignore rule hides (a .gitignore that ignores
+   * itself, say). A folder an ignore rule hides whole (node_modules/, say) isn't looked into.
+   */
+  readonly ignoredNamed: (root: string, names: ReadonlyArray<string>) => Effect.Effect<ReadonlyArray<string>, GitFailed>
   /** git's index: each staged path → "<mode> <blob> <stage>", a conflicted path's stages joined with ",". */
   readonly index: (root: string) => Effect.Effect<Readonly<Record<string, string>>, GitFailed>
   /** The commit HEAD names, or none before the first commit. */
@@ -174,6 +179,18 @@ export class Git extends Context.Service<Git, {
           ),
         ignoredUnder: (root, dir) =>
           paths(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", dir]),
+        // --directory lists a folder hidden whole as one "dir/" entry instead of walking it, which is dropped.
+        ignoredNamed: (root, names) =>
+          paths(root, [
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+            "--",
+            ...names.map((name) => `:(glob)**/${name}`)
+          ]).pipe(Effect.map((found) => found.filter((path) => !path.endsWith("/")))),
         show: (root, ref, path) =>
           git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).pipe(
             Effect.andThen(exec(root, ["cat-file", "-e", `${ref}:./${path}`])),

@@ -112,4 +112,8 @@ describe("codex adapter: render", () => {
     expect(asked.stderr).not.toContain("Approve")
     expect(render(Decision.Allow())).toEqual({ stdout: "", stderr: "", code: 0 })
   })
+
+  it("Warn is exit 0 with the message as systemMessage, which Codex's own view shows the person", () => {
+    expect(render(Decision.Warn({ message: "gave up" }))).toEqual({ stdout: "{\"systemMessage\":\"gave up\"}\n", stderr: "", code: 0 })
+  })
 })

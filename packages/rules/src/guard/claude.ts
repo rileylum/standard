@@ -2,13 +2,15 @@ import { resolve } from "node:path"
 import { Effect, Option, Schema } from "effect"
 import { Files } from "../platform/index.ts"
 import { blocking, payload, renderWith, sessionStart, stopEvent } from "./hooks.ts"
-import { GuardEvent, GuardFailed } from "./model.ts"
+import { EditUnreadable, GuardEvent, GuardFailed } from "./model.ts"
 import type { Edit } from "./model.ts"
 
 /**
  * Claude Code's adapter (design 5.1): hook payloads in, GuardEvent out; Decision in, stdout, stderr and an exit code
- * out. The hooks match Edit|Write|NotebookEdit (2.1.336 has no MultiEdit tool). Every hook payload carries
- * permission_mode (research §7's recorded PreToolUse has "default"); in bypassPermissions no one is asked.
+ * out. The hooks match Edit|Write|NotebookEdit (2.1.336 has no MultiEdit tool). An edit tool whose input the guard
+ * can't read (MultiEdit, which older versions have and a driver's matcher may name, included) blocks, as an
+ * unreadable Codex patch does. Every hook payload carries permission_mode (research §7's recorded PreToolUse has
+ * "default"); in bypassPermissions no one is asked.
  */
 
 const EVENTS = ["session-start", "pre-edit", "post-edit", "stop"] as const
@@ -48,32 +50,44 @@ export const replaced = (text: string, input: typeof EditInput.Type): Option.Opt
   )
 }
 
-const writeInput = Schema.decodeUnknownOption(WriteInput)
-const editInput = Schema.decodeUnknownOption(EditInput)
-const notebookInput = Schema.decodeUnknownOption(NotebookInput)
+/** An edit the guard can't read blocks, saying why and what to use instead. */
+const unreadable = (call: typeof ToolCall.Type, why: string) =>
+  new EditUnreadable({
+    message: `guard can't read this ${call.tool_name} call: ${why}. It blocks an edit it can't read: make the change ` +
+      "with Write or Edit."
+  })
 
-/** The edits one tool call makes; a tool that edits nothing gives none. */
+/** The tool's input as the schema reads it, or EditUnreadable. */
+const inputOf = <A, I>(schema: Schema.Codec<A, I>, call: typeof ToolCall.Type) =>
+  Schema.decodeUnknownEffect(schema)(call.tool_input).pipe(Effect.mapError((error) => unreadable(call, error.message)))
+
+/** The edits one tool call makes: an edit tool's, read from its input; any other tool edits nothing. */
 const editsOf = Effect.fnUntraced(function*(call: typeof ToolCall.Type) {
   const files = yield* Files
-  const write = writeInput(call.tool_input)
-  if (call.tool_name === "Write" && Option.isSome(write)) {
-    const path = resolve(call.cwd, write.value.file_path)
-    const kind = (yield* files.exists(path)) ? "update" : "create"
-    return [{ path, kind, next: Option.some(write.value.content) } satisfies Edit]
-  }
-  const edit = editInput(call.tool_input)
-  if (call.tool_name === "Edit" && Option.isSome(edit)) {
-    const path = resolve(call.cwd, edit.value.file_path)
-    if (!(yield* files.exists(path))) {
-      return [{ path, kind: "create", next: Option.some(edit.value.new_string) } satisfies Edit]
+  switch (call.tool_name) {
+    case "Write": {
+      const write = yield* inputOf(WriteInput, call)
+      const path = resolve(call.cwd, write.file_path)
+      const kind = (yield* files.exists(path)) ? "update" : "create"
+      return [{ path, kind, next: Option.some(write.content) } satisfies Edit]
     }
-    return [{ path, kind: "update", next: replaced(yield* files.read(path), edit.value) } satisfies Edit]
+    case "Edit": {
+      const edit = yield* inputOf(EditInput, call)
+      const path = resolve(call.cwd, edit.file_path)
+      if (!(yield* files.exists(path))) {
+        return [{ path, kind: "create", next: Option.some(edit.new_string) } satisfies Edit]
+      }
+      return [{ path, kind: "update", next: replaced(yield* files.read(path), edit) } satisfies Edit]
+    }
+    case "NotebookEdit": {
+      const notebook = yield* inputOf(NotebookInput, call)
+      return [{ path: resolve(call.cwd, notebook.notebook_path), kind: "update", next: Option.none() } satisfies Edit]
+    }
+    case "MultiEdit":
+      return yield* unreadable(call, "the guard doesn't read MultiEdit, which Claude Code 2.1.336 doesn't have")
+    default:
+      return []
   }
-  const notebook = notebookInput(call.tool_input)
-  if (call.tool_name === "NotebookEdit" && Option.isSome(notebook)) {
-    return [{ path: resolve(call.cwd, notebook.value.notebook_path), kind: "update", next: Option.none() } satisfies Edit]
-  }
-  return []
 })
 
 /** The path a tool call edited, for PostEdit. */
@@ -85,7 +99,7 @@ const editedPath = (call: typeof ToolCall.Type): ReadonlyArray<string> => {
 }
 
 /** A Claude hook payload as a GuardEvent. */
-export const parse = (event: ClaudeEvent, input: string): Effect.Effect<GuardEvent, GuardFailed, Files> => {
+export const parse = (event: ClaudeEvent, input: string): Effect.Effect<GuardEvent, GuardFailed | EditUnreadable, Files> => {
   switch (event) {
     case "session-start":
       return sessionStart(input)
@@ -93,7 +107,7 @@ export const parse = (event: ClaudeEvent, input: string): Effect.Effect<GuardEve
       return payload(ToolCall, input).pipe(
         Effect.flatMap((call) =>
           editsOf(call).pipe(
-            Effect.mapError((error) => new GuardFailed({ message: `can't read ${error.path}: ${error.message}` })),
+            Effect.catchTag("FileError", (error) => Effect.fail(new GuardFailed({ message: `can't read ${error.path}: ${error.message}` }))),
             Effect.map((edits) =>
               GuardEvent.PreEdit({ session: call.session_id, cwd: call.cwd, edits, canAsk: call.permission_mode !== BYPASS })
             )

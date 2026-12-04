@@ -5,15 +5,16 @@ import { BASELINE_FILE } from "../baseline/index.ts"
 import { MAP_FILE } from "../map/index.ts"
 import { Files, Git, seenFiles } from "../platform/index.ts"
 import { GuardFailed, SessionState } from "./model.ts"
-import { ownsFile, stateRoot, stuckPath } from "./settings.ts"
+import { ownsFile, projectDir, stateRoot, stuckPath } from "./settings.ts"
 
 /**
  * The session's record (design 5.3): written at SessionStart, or by whichever event first finds none (a lazy start),
- * so hooks added mid-session guard from that moment. A second start for the same session keeps the record: Owns and
- * the snapshot are fixed for the session's life.
+ * so hooks added mid-session guard from that moment. It is keyed by the session id alone and pins the session's git
+ * root: a later event's cwd (a cd into another repository, say) never moves it. A second start for the same session
+ * keeps the record: the root, Owns and the snapshot are fixed for the session's life.
  */
 
-/** A session as the events see it: the git root, git's own folders for it, where its record lives, and the record. */
+/** A session as the events see it: its pinned git root, git's own folders for it, where its record lives, and the record. */
 export interface Session {
   readonly root: string
   /** The working tree's git folder and the one its worktrees share (the same folder outside a linked worktree). */
@@ -24,7 +25,13 @@ export interface Session {
 
 const SESSION_ID = /^[A-Za-z0-9_-]+$/u
 
-const sha = (algorithm: "sha1" | "sha256", text: string) => createHash(algorithm).update(text).digest("hex")
+/**
+ * The ignore files Stop has to see even when git ignores them: one that ignores itself would otherwise hide what it
+ * ignores, unseen.
+ */
+const IGNORE_FILES = [".gitignore", ".ignore"]
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 
 /** The git root that holds cwd and git's folders for it, all by their real paths. */
 const locate = Effect.fnUntraced(function*(cwd: string) {
@@ -42,20 +49,28 @@ const privateRoot = Effect.gen(function*() {
   return folder
 })
 
-const stateFile = Effect.fnUntraced(function*(root: string, session: string) {
+const stateFile = Effect.fnUntraced(function*(session: string) {
   if (!SESSION_ID.test(session)) {
     return yield* new GuardFailed({ message: `the session id ${JSON.stringify(session)} isn't [A-Za-z0-9_-]` })
   }
-  return join(yield* privateRoot, sha("sha1", root), `${session}.json`)
+  return join(yield* privateRoot, `${session}.json`)
 })
 
-/** Every file git sees, plus ignored files under .claude/ and .codex/ and always the map and baseline: path → hash. */
+/**
+ * Every file git sees, plus ignored files under .claude/ and .codex/, ignored .gitignore and .ignore files, and
+ * always the map and baseline: path → hash.
+ */
 const snapshot = Effect.fnUntraced(function*(root: string) {
   const files = yield* Files
   const git = yield* Git
-  const [seen, claude, codex] = yield* Effect.all([seenFiles(root), git.ignoredUnder(root, ".claude"), git.ignoredUnder(root, ".codex")])
+  const found = yield* Effect.all([
+    seenFiles(root),
+    git.ignoredUnder(root, ".claude"),
+    git.ignoredUnder(root, ".codex"),
+    git.ignoredNamed(root, IGNORE_FILES)
+  ])
   const always = yield* Effect.filter([MAP_FILE, BASELINE_FILE], (rel) => files.exists(join(root, rel)))
-  const paths = [...new Set([...seen, ...claude, ...codex, ...always])].sort()
+  const paths = [...new Set([...found.flat(), ...always])].sort()
   const hashes = yield* Effect.forEach(paths, (rel) => files.hash(join(root, rel)))
   return Object.fromEntries(paths.map((rel, index) => [rel, hashes[index] ?? ""]))
 })
@@ -80,8 +95,7 @@ export const tree = Effect.fnUntraced(function*(root: string) {
 const sorted = (hashes: Readonly<Record<string, string>>) => Object.entries(hashes).sort(([a], [b]) => a.localeCompare(b))
 
 /** One hash for the files, the index and HEAD together: equal fingerprints mean nothing changed. */
-export const fingerprint = (now: Tree): string =>
-  sha("sha256", JSON.stringify([sorted(now.files), sorted(now.index), now.head]))
+export const fingerprint = (now: Tree): string => sha256(JSON.stringify([sorted(now.files), sorted(now.index), now.head]))
 
 /** The file's text, or null when there is none. */
 export const textOf = Effect.fnUntraced(function*(path: string) {
@@ -118,9 +132,11 @@ const dirtyPaths = Effect.fnUntraced(function*(root: string, now: Tree) {
   return [...new Set([...(yield* git.unstaged(root)), ...(yield* git.staged(root)), ...untracked])].sort()
 })
 
-const record = Effect.fnUntraced(function*(root: string, lazy: boolean) {
+const record = Effect.fnUntraced(function*(root: string, gitDirs: ReadonlyArray<string>, lazy: boolean) {
   const now = yield* tree(root)
   const state: SessionState = {
+    root,
+    gitDirs,
     owns: yield* readOwns(),
     snapshot: now.files,
     index: now.index,
@@ -149,19 +165,23 @@ export const save = Effect.fnUntraced(function*(session: Session) {
   yield* files.rename(temp, session.file)
 })
 
-/** The session's record, made now if there is none: at SessionStart (starting), or else a lazy start. */
+/**
+ * The session's record, made now if there is none: at SessionStart (starting), or else a lazy start. A record found
+ * keeps its root, whatever cwd the event names. A new one pins the git root of the folder the session started in:
+ * SessionStart's cwd, or for a lazy start the folder Claude Code names (CLAUDE_PROJECT_DIR), else the event's cwd.
+ */
 export const load = Effect.fnUntraced(function*(session: string, cwd: string, starting = false) {
-  const { root, gitDirs } = yield* locate(cwd)
-  const file = yield* stateFile(root, session)
+  const file = yield* stateFile(session)
   const files = yield* Files
   if (yield* files.exists(file)) {
     const state = yield* decodeState(yield* files.read(file)).pipe(
       Effect.mapError((error) => new GuardFailed({ message: `the session record ${file} is malformed: ${error.message}` }))
     )
-    const found: Session = { root, gitDirs, file, state }
+    const found: Session = { root: state.root, gitDirs: state.gitDirs, file, state }
     return found
   }
-  const started: Session = { root, gitDirs, file, state: yield* record(root, !starting) }
+  const { root, gitDirs } = yield* locate(starting ? cwd : Option.getOrElse(yield* projectDir, () => cwd))
+  const started: Session = { root, gitDirs, file, state: yield* record(root, gitDirs, !starting) }
   yield* save(started)
   return started
 })

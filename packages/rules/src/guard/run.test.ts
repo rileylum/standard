@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { Files, GitFailed } from "../platform/index.ts"
@@ -11,7 +10,6 @@ import {
   patchCall,
   payload,
   project,
-  ROOT,
   stateFile,
   toolCall,
   withEnv
@@ -124,6 +122,30 @@ describe("run: Codex patches", () => {
     }).pipe(env, owningLib))
 })
 
+describe("run: Claude edits the guard can't read", () => {
+  // The review's proof: Owns lib/**, and an edit to the baseline the guard can't read went through with exit 0.
+  const owningLib = Effect.provide(project(files, { absolute: { [OWNS]: "lib/**\n" } }))
+  const unreadable: ReadonlyArray<readonly [string, Parameters<typeof toolCall>[1]]> = [
+    ["MultiEdit", { file_path: "/project/.standard/baseline.json", edits: [{ old_string: "1", new_string: "2" }] }],
+    ["Edit", { file_path: "/project/.standard/baseline.json", old_string: "1" }]
+  ]
+  it.effect.each(unreadable)("%s: a call whose input the guard can't read blocks with exit 2", ([tool, input]) =>
+    Effect.gen(function*() {
+      const output = yield* run(["claude", "pre-edit"], toolCall(tool, input))
+      expect(output.code).toBe(2)
+      expect(output.stderr).toMatch(new RegExp(`^guard can't read this ${tool} call: `, "u"))
+    }).pipe(env, owningLib))
+
+  it.effect("a tool that edits nothing still exits 0", () =>
+    Effect.gen(function*() {
+      expect(yield* run(["claude", "pre-edit"], toolCall("Read", { file_path: "/project/.standard/baseline.json" }))).toEqual({
+        stdout: "",
+        stderr: "",
+        code: 0
+      })
+    }).pipe(env, owningLib))
+})
+
 describe("run: Claude's permission mode", () => {
   const person = Effect.provide(project(files))
   const write = { file_path: "/project/package.json", content: "{\"x\":1}\n" }
@@ -146,11 +168,10 @@ describe("run: Claude's permission mode", () => {
 })
 
 describe("run: the guard's private folder", () => {
-  it.effect("records go under $XDG_RUNTIME_DIR/standard-guard when it is set", () =>
+  it.effect("records go under $XDG_RUNTIME_DIR/standard-guard when it is set, keyed by the session id alone", () =>
     Effect.gen(function*() {
       yield* run(["claude", "session-start"], payload("claude-session-start"))
-      const sha = createHash("sha1").update(ROOT).digest("hex")
-      expect(yield* (yield* Files).exists(`/run/user/1000/standard-guard/${sha}/${CLAUDE_SESSION}.json`)).toBe(true)
+      expect(yield* (yield* Files).exists(`/run/user/1000/standard-guard/${CLAUDE_SESSION}.json`)).toBe(true)
       expect(yield* (yield* Files).exists(stateFile(CLAUDE_SESSION))).toBe(false)
     }).pipe(withEnv({ XDG_RUNTIME_DIR: "/run/user/1000" }), Effect.provide(project(files))))
 })

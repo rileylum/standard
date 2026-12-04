@@ -2,7 +2,7 @@ import { resolve } from "node:path"
 import { Effect, Option, Result, Schema } from "effect"
 import { Files } from "../platform/index.ts"
 import { blocking, payload, renderWith, sessionStart, stopEvent } from "./hooks.ts"
-import { GuardEvent, GuardFailed, PatchUnreadable } from "./model.ts"
+import { EditUnreadable, GuardEvent, GuardFailed } from "./model.ts"
 import type { Edit } from "./model.ts"
 
 /**
@@ -112,7 +112,7 @@ const edits = (cwd: string, operation: Operation) => {
   }
 }
 
-const preEdit = (call: typeof ToolCall.Type): Effect.Effect<GuardEvent, GuardFailed | PatchUnreadable, Files> => {
+const preEdit = (call: typeof ToolCall.Type): Effect.Effect<GuardEvent, GuardFailed | EditUnreadable, Files> => {
   const patch = call.tool_input.command
   const event = (found: ReadonlyArray<Edit>) =>
     GuardEvent.PreEdit({ session: call.session_id, cwd: call.cwd, edits: found, canAsk: false })
@@ -121,7 +121,7 @@ const preEdit = (call: typeof ToolCall.Type): Effect.Effect<GuardEvent, GuardFai
   }
   const parsed = Schema.is(Schema.String)(patch) ? operations(patch) : Result.fail("it has no patch text")
   return Result.match(parsed, {
-    onFailure: (why) => Effect.fail(new PatchUnreadable({ message: `guard can't read this patch: ${why}` })),
+    onFailure: (why) => Effect.fail(new EditUnreadable({ message: `guard can't read this patch: ${why}` })),
     onSuccess: (ops) =>
       Effect.forEach(ops, (op) => edits(call.cwd, op)).pipe(
         Effect.mapError((error) => new GuardFailed({ message: `can't read ${error.path}: ${error.message}` })),
@@ -131,7 +131,7 @@ const preEdit = (call: typeof ToolCall.Type): Effect.Effect<GuardEvent, GuardFai
 }
 
 /** A Codex hook payload as a GuardEvent. */
-export const parse = (event: CodexEvent, input: string): Effect.Effect<GuardEvent, GuardFailed | PatchUnreadable, Files> => {
+export const parse = (event: CodexEvent, input: string): Effect.Effect<GuardEvent, GuardFailed | EditUnreadable, Files> => {
   switch (event) {
     case "session-start":
       return sessionStart(input)

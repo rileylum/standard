@@ -16,6 +16,12 @@ const setting = (name: string) =>
 export const ownsFile = setting("STANDARD_OWNS")
 
 /**
+ * CLAUDE_PROJECT_DIR: the folder Claude Code started the session in, which it sets for every hook. A record made by
+ * a later hook takes its root from it, since the agent's working folder may have moved by then; Codex sets none.
+ */
+export const projectDir = setting("CLAUDE_PROJECT_DIR")
+
+/**
  * The guard's private folder for session records, the user's own: $XDG_RUNTIME_DIR/standard-guard, else
  * standard-guard-<uid> in $TMPDIR or the system's temporary folder.
  */

@@ -133,21 +133,13 @@ const decide = (edit: Placed, context: EditContext): Decision =>
     () => Option.match(edit.rel, { onNone: () => Decision.Allow(), onSome: (rel) => inside(rel, edit, context) })
   )
 
-const reasonOf = (decision: Decision): Option.Option<string> =>
-  Decision.$match(decision, {
-    Allow: () => Option.none(),
-    Block: ({ reason }) => Option.some(reason),
-    Ask: ({ reason }) => Option.some(reason)
-  })
-
 /** Several edits in one call: any Block blocks, else any Ask asks; the reasons are listed together. */
 export const combine = (decisions: ReadonlyArray<Decision>): Decision => {
-  const of = (tag: "Block" | "Ask") => decisions.filter(Decision.$is(tag)).flatMap((d) => Option.toArray(reasonOf(d)))
-  const blocks = of("Block")
+  const blocks = decisions.flatMap((decision) => (Decision.$is("Block")(decision) ? [decision.reason] : []))
   if (blocks.length > 0) {
     return Decision.Block({ reason: blocks.join("\n") })
   }
-  const asks = of("Ask")
+  const asks = decisions.flatMap((decision) => (Decision.$is("Ask")(decision) ? [decision.reason] : []))
   return asks.length > 0 ? Decision.Ask({ reason: asks.join("\n") }) : Decision.Allow()
 }
 

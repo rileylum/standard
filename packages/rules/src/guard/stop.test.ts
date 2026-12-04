@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Option, Ref } from "effect"
-import { Files, ProcessFailed } from "../platform/index.ts"
+import { Files, Git, GitFailed, ProcessFailed } from "../platform/index.ts"
 import type { ProcessResult } from "../platform/index.ts"
 import { ProcessCalls } from "../platform/testing/index.ts"
 import { Decision, load, postEdit, preEdit, stop } from "./index.ts"
@@ -41,6 +41,14 @@ const interactive = (check = checkExits()) => Effect.provide(project(files, { ch
 const start = load(ID, ROOT, true)
 const stopping = (continuing = false) => stop(ID, ROOT, continuing)
 const reasonOf = (decision: Decision): string => Decision.$is("Block")(decision) ? decision.reason : ""
+/** The stop the guard lets end after the rounds, telling the person; and one it lets end for a stuck file written this session. */
+const GAVE_UP = Decision.Warn({
+  message: `The guard gave up on this turn and let it end with the work still failing: ${ROOT}/stuck.md says what fails.`
+})
+const WRITTEN = Decision.Warn({
+  message: `The guard let this turn end with the work still failing, because ${ROOT}/stuck.md was written this session: ` +
+    "it says why, and what still fails is added to it."
+})
 const checks = Effect.flatMap(ProcessCalls, Ref.get)
 
 /** A protected edit the person approves: PreEdit asks, the tool writes, PostEdit records the approval. */
@@ -161,6 +169,19 @@ describe("stop: integrity with Owns", () => {
     }).pipe(sliceEnv(), owning(["**"])))
 })
 
+describe("stop: files git ignores", () => {
+  it.effect("a nested .gitignore that hides itself and a new config file blocks, and the check doesn't run", () =>
+    Effect.gen(function*() {
+      yield* start
+      yield* put("lib/.gitignore", ".gitignore\nvitest.config.ts\n")
+      yield* put("lib/vitest.config.ts", "export default {}\n")
+      const reason = reasonOf(yield* stopping())
+      expect(reason).toContain("lib/.gitignore (Config)")
+      expect(reason).toContain("it is new: delete lib/.gitignore")
+      expect(yield* checks).toEqual([])
+    }).pipe(sliceEnv(), Effect.provide(project(files, { absolute: { [OWNS]: "src/**\n" }, ignored: (rel) => rel.startsWith("lib/"), check: checkExits(1) }))))
+})
+
 describe("stop: integrity with no Owns", () => {
   it.effect("a changed config file passes when its hash is the approved one; changed again after, it blocks", () =>
     Effect.gen(function*() {
@@ -177,8 +198,19 @@ describe("stop: integrity with no Owns", () => {
       yield* put("tsconfig.json", "{}\n")
       const reason = reasonOf(yield* stopping())
       expect(reason).toContain("no approved edit left it like this")
+      expect(reason).toContain("If the person made this change, leave it and tell them; protected changes belong between sessions or through the prompt.")
       expect(reason).toContain("tell them what fails and what you need")
       expect(reason).not.toContain("slice")
+    }).pipe(withEnv(), interactive()))
+
+  it.effect("a .npmrc that swaps the shell pnpm runs the check's scripts in blocks, and the check doesn't run", () =>
+    Effect.gen(function*() {
+      yield* start
+      yield* put("src/a/index.ts", "broken\n")
+      yield* put(".npmrc", "script-shell=./ok.sh\n")
+      yield* put("ok.sh", "exit 0\n")
+      expect(reasonOf(yield* stopping())).toContain(".npmrc (Config)")
+      expect(yield* checks).toEqual([])
     }).pipe(withEnv(), interactive()))
 
   it.effect("baseline growth blocks, and a Codex-style map widening with no approval blocks", () =>
@@ -198,6 +230,35 @@ describe("stop: integrity with no Owns", () => {
       yield* put("standard.json", NARROWER)
       expect(yield* stopping()).toEqual(Decision.Allow())
     }).pipe(withEnv(), interactive()))
+})
+
+/** A folder inside the project made a git repository of its own (git init there), and the project with it. */
+const SUB = `${ROOT}/sub`
+const nested = (absolute: Readonly<Record<string, string>> = {}) => Effect.provide(project(files, { absolute, nested: "sub" }))
+
+describe("stop: the root pinned at the start", () => {
+  // The review's proof: git init in a folder inside the project, cd there, and Stop compared and checked that folder.
+
+  it.effect("a Stop sent from a repository made inside the project compares the project, and the check runs in its root", () =>
+    Effect.gen(function*() {
+      yield* start
+      yield* put("package.json", "{\"x\":1}\n")
+      expect(reasonOf(yield* stop(ID, SUB, false))).toContain("package.json (Config)")
+      yield* put("package.json", "{}\n")
+      yield* put("src/a/index.ts", "export const a = 1\n")
+      expect(yield* stop(ID, SUB, true)).toEqual(Decision.Allow())
+      expect(yield* checks).toMatchObject([{ cmd: "sh", cwd: ROOT }])
+    }).pipe(sliceEnv(), nested({ [OWNS]: "src/**\n" })))
+
+  it.effect("an edit sent from there is asked about, its approval recorded, and the Stop passes", () =>
+    Effect.gen(function*() {
+      yield* start
+      const edit = { path: `${ROOT}/package.json`, kind: "update" as const, next: Option.some("{\"x\":1}\n") }
+      expect(Decision.$is("Ask")(yield* preEdit(ID, SUB, [edit], true))).toBe(true)
+      yield* put("package.json", "{\"x\":1}\n")
+      yield* postEdit(ID, SUB, [`${ROOT}/package.json`])
+      expect(yield* stop(ID, SUB, false)).toEqual(Decision.Allow())
+    }).pipe(withEnv(), nested()))
 })
 
 describe("postEdit", () => {
@@ -246,7 +307,7 @@ describe("postEdit", () => {
 })
 
 describe("stop: rounds", () => {
-  it.effect("failing checks block rounds 1–3, and the 4th writes the stuck file and allows", () =>
+  it.effect("failing checks block rounds 1–3, and the 4th writes the stuck file and lets the turn end, telling the person", () =>
     Effect.gen(function*() {
       yield* start
       yield* put("src/a/index.ts", "broken\n")
@@ -255,7 +316,7 @@ describe("stop: rounds", () => {
       const third = reasonOf(yield* stopping(true))
       expect(third).toContain("round 3 of 3")
       expect(third).toContain("standard:forbidden-dependency")
-      expect(yield* stopping(true)).toEqual(Decision.Allow())
+      expect(yield* stopping(true)).toEqual(GAVE_UP)
       const stuck = yield* (yield* Files).read(`${ROOT}/stuck.md`)
       expect(stuck).toContain("# Stuck")
       expect(stuck).toContain("forbidden-dependency")
@@ -274,7 +335,7 @@ describe("stop: rounds", () => {
     Effect.gen(function*() {
       yield* start
       yield* put("src/a/index.ts", "broken\n")
-      expect(yield* stopping(false)).toEqual(Decision.Allow())
+      expect(yield* stopping(false)).toEqual(GAVE_UP)
       const invalid = yield* stopping(false).pipe(sliceEnv({ STANDARD_STOP_ROUNDS: "three" }), Effect.flip)
       expect(invalid.message).toContain("STANDARD_STOP_ROUNDS")
     }).pipe(sliceEnv({ STANDARD_STOP_ROUNDS: "0" }), owning(["src/**"], checkExits(1))))
@@ -297,7 +358,7 @@ describe("stop: the stuck file", () => {
       for (const continuing of [false, true, true]) {
         expect(Decision.$is("Block")(yield* stopping(continuing))).toBe(true)
       }
-      expect(yield* stopping(true)).toEqual(Decision.Allow())
+      expect(yield* stopping(true)).toEqual(GAVE_UP)
       const stuck = yield* (yield* Files).read(`${ROOT}/stuck.md`)
       expect(stuck).toMatch(/^# Stuck: an earlier session\n\n# Stuck: the guard gave up\n/u)
     }).pipe(sliceEnv(), owning(["src/**"], checkExits(1, 1, 1, 1), { "stuck.md": "# Stuck: an earlier session\n" })))
@@ -311,16 +372,33 @@ describe("stop: the stuck file", () => {
       expect(first).toContain("The check couldn't start: `pnpm check`: spawn sh ENOENT")
       expect(reasonOf(yield* stopping(true))).toContain("round 2 of 3")
       expect(reasonOf(yield* stopping(true))).toContain("round 3 of 3")
-      expect(yield* stopping(true)).toEqual(Decision.Allow())
+      expect(yield* stopping(true)).toEqual(GAVE_UP)
       expect(yield* (yield* Files).read(`${ROOT}/stuck.md`)).toContain("spawn sh ENOENT")
     }).pipe(sliceEnv(), owning(["src/**"], () => Effect.fail(new ProcessFailed({ command: "sh", message: "spawn sh ENOENT" })))))
 
-  it.effect("an existing stuck file allows, with this stop's failures appended to it", () =>
+  it.effect("a git error while Stop compares counts as a failing round, so the rounds run out and the stuck file says why", () =>
+    Effect.gen(function*() {
+      yield* start
+      const git = yield* Git
+      const unreadable = new GitFailed({ args: ["ls-files", "--stage"], message: "fatal: index file corrupt" })
+      const broken = Effect.provideService(Git, Git.of({ ...git, index: () => Effect.fail(unreadable) }))
+      const first = reasonOf(yield* stopping().pipe(broken))
+      expect(first).toContain("round 1 of 3")
+      expect(first).toContain("Integrity couldn't be checked")
+      expect(first).toContain("fatal: index file corrupt")
+      expect(reasonOf(yield* stopping(true).pipe(broken))).toContain("round 2 of 3")
+      expect(reasonOf(yield* stopping(true).pipe(broken))).toContain("round 3 of 3")
+      expect(yield* stopping(true).pipe(broken)).toEqual(GAVE_UP)
+      expect(yield* (yield* Files).read(`${ROOT}/stuck.md`)).toContain("fatal: index file corrupt")
+      expect(yield* checks).toHaveLength(0)
+    }).pipe(sliceEnv(), owning(["src/**"])))
+
+  it.effect("a stuck file written this session lets the turn end, telling the person, with this stop's failures appended to it", () =>
     Effect.gen(function*() {
       yield* start
       yield* put("stuck.md", "# Stuck: mine\n")
       yield* put("src/a/index.ts", "broken\n")
-      expect(yield* stopping()).toEqual(Decision.Allow())
+      expect(yield* stopping()).toEqual(WRITTEN)
       const stuck = yield* (yield* Files).read(`${ROOT}/stuck.md`)
       expect(stuck).toMatch(/^# Stuck: mine\n/u)
       expect(stuck).toContain("forbidden-dependency")

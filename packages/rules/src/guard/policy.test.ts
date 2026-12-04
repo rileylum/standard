@@ -38,6 +38,16 @@ describe("policy: classify (design 5.2)", () => {
     ["src/a.spec.js", "Tests"],
     ["apps/ui/src/card.test.tsx", "Tests"],
     ["vitest.config.cts", "Config"],
+    // pnpm's own config, and ignore files at any depth (fix 4): one can make a failing check pass, the other hide a file.
+    [".npmrc", "Config"],
+    ["apps/server/.npmrc", "Config"],
+    [".pnpmfile.cjs", "Config"],
+    ["lib/.gitignore", "Config"],
+    [".ignore", "Config"],
+    ["src/.ignore", "Config"],
+    // Snapshots, and test folders at any depth (fix 4).
+    ["src/__snapshots__/a.test.ts.snap", "Tests"],
+    ["apps/server/test/matchers.ts", "Tests"],
     [".git/config", "Git"],
     [".git/info/exclude", "Git"],
     [".git", "Git"],

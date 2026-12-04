@@ -63,6 +63,16 @@ describe("claude adapter: parse", () => {
       expect(yield* parse("pre-edit", toolCall("Read", { file_path: "/project/a.txt" }))).toMatchObject({ edits: [] })
     }).pipe(Effect.provide(files)))
 
+  it.effect("an edit tool whose input doesn't decode, or MultiEdit, which the guard doesn't read, fails: it can't tell what changes", () =>
+    Effect.gen(function*() {
+      const multi = yield* parse("pre-edit", toolCall("MultiEdit", { file_path: "/project/a.txt", edits: [] })).pipe(Effect.flip)
+      expect(multi._tag).toBe("EditUnreadable")
+      expect(multi.message).toMatch(/^guard can't read this MultiEdit call: /u)
+      const edit = yield* parse("pre-edit", toolCall("Edit", { file_path: "/project/a.txt", old_string: "a" })).pipe(Effect.flip)
+      expect(edit.message).toMatch(/^guard can't read this Edit call: /u)
+      expect(edit.message).toContain("make the change with Write or Edit")
+    }).pipe(Effect.provide(files)))
+
   it.effect("PostToolUse gives the edited path", () =>
     Effect.gen(function*() {
       expect(yield* parse("post-edit", payload("claude-post-write"))).toEqual(
@@ -112,6 +122,10 @@ describe("claude adapter: render", () => {
 
   it("Allow is exit 0 and says nothing", () => {
     expect(render(Decision.Allow())).toEqual({ stdout: "", stderr: "", code: 0 })
+  })
+
+  it("Warn is exit 0 with the message as systemMessage, which Claude Code shows the person", () => {
+    expect(render(Decision.Warn({ message: "gave up" }))).toEqual({ stdout: "{\"systemMessage\":\"gave up\"}\n", stderr: "", code: 0 })
   })
 })
 

@@ -30,12 +30,20 @@ export const stopEvent = (input: string): Effect.Effect<GuardEvent, GuardFailed>
 export const blocking = (reason: string): Output => ({ stdout: "", stderr: `${reason}\n`, code: 2 })
 
 /**
- * A harness's renderer: Allow exits 0 and says nothing, Block is blocking, and Ask is the harness's own, told whether
- * the harness can ask the person now (canAsk, from the PreEdit event; true for any other).
+ * Exit 0 with the message as the hook's systemMessage: both harnesses let the stop through and show the message to
+ * the person, not to the agent (Claude Code 2.1.337 in its view; Codex 0.169.0 in its interactive view, though
+ * `codex exec` prints no hook output).
+ */
+const warning = (message: string): Output => ({ stdout: `${JSON.stringify({ systemMessage: message })}\n`, stderr: "", code: 0 })
+
+/**
+ * A harness's renderer: Allow exits 0 and says nothing, Block is blocking, Warn is a warning, and Ask is the
+ * harness's own, told whether the harness can ask the person now (canAsk, from the PreEdit event; true for any other).
  */
 export const renderWith = (ask: (reason: string, canAsk: boolean) => Output) => (decision: Decision, canAsk = true): Output =>
   Decision.$match(decision, {
     Allow: () => ({ stdout: "", stderr: "", code: 0 }),
     Block: ({ reason }) => blocking(reason),
-    Ask: ({ reason }) => ask(reason, canAsk)
+    Ask: ({ reason }) => ask(reason, canAsk),
+    Warn: ({ message }) => warning(message)
   })

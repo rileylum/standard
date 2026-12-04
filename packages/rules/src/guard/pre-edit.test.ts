@@ -33,6 +33,33 @@ const WIDEST = `${
   })
 }\n`
 
+/** A folder inside the project made a git repository of its own (git init there), and the project with it. */
+const SUB = `${ROOT}/sub`
+const nested = (absolute: Readonly<Record<string, string>> = {}) => Effect.provide(project(files, { absolute, nested: "sub" }))
+
+describe("preEdit: the root pinned at the start", () => {
+  // The review's proof: git init in a folder inside the project, cd there, and the project's files were "outside the root".
+  const packageJson = write("package.json", "{\"x\":1}\n")
+
+  it.effect("an edit sent from a repository made inside the project is judged against the project's root", () =>
+    Effect.gen(function*() {
+      yield* load(CLAUDE_SESSION, ROOT, true)
+      const decision = yield* preEdit(CLAUDE_SESSION, SUB, [packageJson], true)
+      expect(Decision.$is("Block")(decision)).toBe(true)
+      expect(reasonOf(decision)).toContain("package.json (Config)")
+      expect((yield* readState(CLAUDE_SESSION)).root).toBe(ROOT)
+    }).pipe(sliceEnv, nested({ [OWNS]: "src/**\n" })))
+
+  it.effect("a record a later hook makes takes its root from CLAUDE_PROJECT_DIR, else from the event's cwd", () =>
+    Effect.gen(function*() {
+      const asked = yield* preEdit(CLAUDE_SESSION, SUB, [packageJson], true).pipe(withEnv({ CLAUDE_PROJECT_DIR: ROOT }))
+      expect(Decision.$is("Ask")(asked)).toBe(true)
+      expect((yield* readState(CLAUDE_SESSION)).root).toBe(ROOT)
+      expect(yield* preEdit("codex", SUB, [packageJson], true).pipe(withEnv())).toEqual(Decision.Allow())
+      expect((yield* readState("codex")).root).toBe(SUB)
+    }).pipe(nested()))
+})
+
 describe("preEdit: with Owns", () => {
   it.effect("an Owns list without package.json blocks package.json, saying why and what to do", () =>
     Effect.gen(function*() {

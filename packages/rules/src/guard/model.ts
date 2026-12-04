@@ -26,6 +26,8 @@ export type Decision = Data.TaggedEnum<{
   Allow: Record<never, never>
   Block: { readonly reason: string }
   Ask: { readonly reason: string }
+  /** Let it through, and show the person the message: a stop the guard lets end while the work still fails. */
+  Warn: { readonly message: string }
 }>
 export const Decision = Data.taggedEnum<Decision>()
 
@@ -41,8 +43,11 @@ export class GuardFailed extends Schema.TaggedError<GuardFailed>()("GuardFailed"
   message: Schema.String
 }) {}
 
-/** Codex sent an apply_patch whose text the guard can't parse: it blocks, since it can't tell what would change. */
-export class PatchUnreadable extends Schema.TaggedError<PatchUnreadable>()("PatchUnreadable", {
+/**
+ * The harness sent an edit the guard can't read (a Codex patch it can't parse, a Claude edit tool's input it can't
+ * decode): it blocks, since it can't tell what would change.
+ */
+export class EditUnreadable extends Schema.TaggedError<EditUnreadable>()("EditUnreadable", {
   message: Schema.String
 }) {}
 
@@ -50,10 +55,12 @@ const Hashes = Schema.Record(Schema.String, Schema.String)
 
 /**
  * A session's record, in the guard's private folder (design 5.3): $XDG_RUNTIME_DIR/standard-guard, else
- * <TMPDIR>/standard-guard-<uid>, then <sha1 of root>/<session>.json. The start is what each Stop compares with:
- * snapshot maps every file git sees (plus ignored files under .claude/ and .codex/) to its sha256, index is git's
- * index (path → "<mode> <blob> <stage>"), head the commit HEAD named (null before the first), and dirty lists the
- * paths a commit didn't hold as they were (changed, staged or untracked), which git checkout can't put back.
+ * <TMPDIR>/standard-guard-<uid>, then <session>.json. root is the git root the session started in, pinned for the
+ * session's life: every event judges paths, compares and runs the check there, wherever its cwd has moved since; and
+ * gitDirs are git's folders for it. The start is what each Stop compares with: snapshot maps every file git sees
+ * (plus ignored files under .claude/ and .codex/, and ignored .gitignore and .ignore files) to its sha256, index is
+ * git's index (path → "<mode> <blob> <stage>"), head the commit HEAD named (null before the first), and dirty lists
+ * the paths a commit didn't hold as they were (changed, staged or untracked), which git checkout can't put back.
  * approved maps a path a person approved to its hash after the last approved edit ("absent" when the edit removed
  * it), and approvedBlobs keeps the git blob id of every approved edit's result, for the copies git's index and
  * commits hold; asked lists the paths PreEdit asked about, whose approval PostEdit records. stuck is the stuck file's
@@ -62,6 +69,8 @@ const Hashes = Schema.Record(Schema.String, Schema.String)
  * pass ("" after a lazy start, so the first Stop always runs the check).
  */
 export const SessionState = Schema.Struct({
+  root: Schema.String,
+  gitDirs: Schema.Array(Schema.String),
   owns: Schema.NullOr(Schema.Struct({ file: Schema.String, globs: Schema.Array(Schema.String) })),
   snapshot: Hashes,
   index: Hashes,

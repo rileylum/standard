@@ -3,7 +3,7 @@ import type { Files, Git, Process } from "../platform/index.ts"
 import { isEvent as isClaudeEvent, parse as parseClaude, render as renderClaude } from "./claude.ts"
 import { isEvent as isCodexEvent, parse as parseCodex, render as renderCodex } from "./codex.ts"
 import { Decision, GuardEvent } from "./model.ts"
-import type { GuardFailed, Output, PatchUnreadable } from "./model.ts"
+import type { EditUnreadable, GuardFailed, Output } from "./model.ts"
 import { postEdit } from "./post-edit.ts"
 import { preEdit } from "./pre-edit.ts"
 import { load } from "./session.ts"
@@ -29,7 +29,7 @@ const NOT_A_REPO_HINT = "The guard works only inside a git repository, and this 
 const guardFailed = (why: string, hint = GUARD_FAILED_HINT): string => `guard failed: ${why}\n${hint}`
 
 interface Dispatched {
-  readonly parsed: Effect.Effect<GuardEvent, GuardFailed | PatchUnreadable, Files>
+  readonly parsed: Effect.Effect<GuardEvent, GuardFailed | EditUnreadable, Files>
   readonly render: (decision: Decision, canAsk: boolean) => Output
 }
 
@@ -65,7 +65,7 @@ export const run = (argv: ReadonlyArray<string>, input: string): Effect.Effect<O
   const blocked = (reason: string) => Effect.succeed(render(Decision.Block({ reason }), true))
   return parsed.pipe(
     Effect.flatMap((event) => handle(event).pipe(Effect.map((decision) => render(decision, canAskIn(event))))),
-    Effect.catchTag("PatchUnreadable", (error) => blocked(error.message)),
+    Effect.catchTag("EditUnreadable", (error) => blocked(error.message)),
     Effect.catchTag("GitFailed", (error) =>
       blocked(guardFailed(error.message, error.message.includes("not a git repository") ? NOT_A_REPO_HINT : GUARD_FAILED_HINT))),
     Effect.catch((error) => blocked(guardFailed(error.message))),
