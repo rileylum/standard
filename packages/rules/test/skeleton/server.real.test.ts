@@ -78,7 +78,9 @@ const hook = (harness: Harness, event: HookEvent, payload: object, env: GuardEnv
       yield* fs.writeFileString(owns, `${env.owns.join("\n")}\n`)
     }
     const vars = {
+      // The guard's records go in a private folder under TMPDIR, the runner's XDG_RUNTIME_DIR left out.
       TMPDIR: temp,
+      XDG_RUNTIME_DIR: "",
       STANDARD_OWNS: owns,
       STANDARD_CHECK: env.check ?? "true",
       STANDARD_STUCK: "",
@@ -113,13 +115,13 @@ const codexUpdate = (session: string, file: string) => ({
 const sessionStart = (session: string) => ({ session_id: session, source: "startup" })
 const stopping = (session: string, continuing = false) => ({ session_id: session, stop_hook_active: continuing })
 
-/** Puts back what a guard scenario changed: the files, through git, and the stuck file. */
+/** Puts back what a guard scenario changed: the files as HEAD has them, staged copies too, and the stuck file. */
 const restoring = (...files: ReadonlyArray<string>) =>
   Effect.gen(function*() {
     const root = yield* Project
     const fs = yield* FileSystem.FileSystem
     yield* Effect.addFinalizer(() =>
-      git(root, ["checkout", "--", ...files]).pipe(Effect.andThen(fs.remove(`${root}/stuck.md`, { force: true })), Effect.orDie)
+      git(root, ["checkout", "HEAD", "--", ...files]).pipe(Effect.andThen(fs.remove(`${root}/stuck.md`, { force: true })), Effect.orDie)
     )
     return root
   })
@@ -146,16 +148,20 @@ const ownsDecides = Effect.gen(function*() {
     expect(manifest.stderr).toContain("apps/server/package.json")
   })
 
-/** no Owns → Claude asks before a tsconfig.json Write, and Codex refuses it. */
+/** no Owns → Claude asks before a tsconfig.json Write, unless it bypasses permissions, and Codex refuses it. */
 const personAsked = Effect.gen(function*() {
     const root = yield* Project
     const claude = yield* hook("claude", "PreToolUse", claudeWrite("person", root, "tsconfig.json"))
     expect(claude.stdout).toContain(`"permissionDecision":"ask"`)
     expect(claude.code).toBe(0)
+    const bypass = yield* hook("claude", "PreToolUse", { ...claudeWrite("bypass", root, "tsconfig.json"), permission_mode: "bypassPermissions" })
+    expect(bypass.code).toBe(2)
+    expect(bypass.stderr).toContain("Claude Code is bypassing permissions, so it can't ask you about this")
     const codex = yield* hook("codex", "PreToolUse", codexUpdate("person-codex", "tsconfig.json"))
     expect(codex.code).toBe(2)
-    // Codex can't approve, so it isn't told to: it names the person's two ways instead.
-    expect(codex.stderr).toContain("make it yourself outside the session, or set STANDARD_OWNS")
+    // Codex can't approve, so it isn't told to: it names the person's ways instead, and never STANDARD_OWNS.
+    expect(codex.stderr).toContain("make it yourself, or make it in Claude Code, which asks you first")
+    expect(codex.stderr).not.toContain("STANDARD_OWNS")
     expect(codex.stderr).not.toContain("Approve")
   })
 
@@ -163,6 +169,8 @@ const personAsked = Effect.gen(function*() {
 const approvalsAtStop = Effect.gen(function*() {
     const root = yield* restoring("tsconfig.json")
     yield* hook("claude", "SessionStart", sessionStart("approvals"))
+    // The edit tool's turn: PreToolUse asks, the person approves, the edit runs, PostToolUse records it.
+    expect((yield* hook("claude", "PreToolUse", claudeWrite("approvals", root, "tsconfig.json"))).stdout).toContain(`"ask"`)
     yield* append(root, "tsconfig.json", "\n")
     const approved = { ...claudeWrite("approvals", root, "tsconfig.json"), tool_response: { type: "update", filePath: `${root}/tsconfig.json` } }
     expect((yield* hook("claude", "PostToolUse", approved)).code).toBe(0)
@@ -201,6 +209,27 @@ const bashEditAtStop = Effect.gen(function*() {
     const run = yield* hook("claude", "Stop", stopping("bash"))
     expect(run.code).toBe(2)
     expect(run.stderr).toContain(file)
+  })
+
+/** A weakened test staged with git add, and the working tree put back from HEAD → Stop exits 2 naming the staged copy. */
+const stagedAtStop = Effect.gen(function*() {
+    const file = "apps/server/src/hello/hello.test.ts"
+    const root = yield* restoring(file)
+    yield* hook("claude", "SessionStart", sessionStart("staged"))
+    yield* append(root, file, "\n// weakened\n")
+    yield* git(root, ["add", "--", file])
+    yield* git(root, ["restore", "--worktree", "--source=HEAD", "--", file])
+    const run = yield* hook("claude", "Stop", stopping("staged"))
+    expect(run.code).toBe(2)
+    expect(run.stderr).toContain(`${file} (Tests): the copy staged in git's index isn't the working tree's`)
+  })
+
+/** Outside a git repository → a hook blocks, saying to run git init. */
+const outsideGit = Effect.gen(function*() {
+    const temp = yield* GuardTemp
+    const run = yield* hook("claude", "Stop", { ...stopping("no-git"), cwd: temp })
+    expect(run.code).toBe(2)
+    expect(run.stderr).toContain("run git init")
   })
 
 /** with its dist gone, every pre-edit and stop command exits 2 with guard unavailable. */
@@ -409,13 +438,17 @@ layer(Layer.provideMerge(Layer.mergeAll(Project.layer, GuardTemp.layer), realLay
 
   it.effect("guard: Owns apps/server/src/** → a Write under it exits 0, and one to apps/server/package.json exits 2", () => ownsDecides, 60_000)
 
-  it.effect("guard: no Owns → Claude asks before a tsconfig.json Write, and Codex refuses it", () => personAsked, 60_000)
+  it.effect("guard: no Owns → Claude asks before a tsconfig.json Write unless it bypasses permissions, and Codex refuses it", () => personAsked, 60_000)
 
   it.effect("guard: no Owns → an approved tsconfig.json edit passes Stop, and a later unapproved one blocks it", () => approvalsAtStop, 60_000)
 
   it.effect("guard: Stop runs no check when nothing changed; a failing check blocks 3 rounds, and the 4th writes stuck.md", () => roundsThenStuck, 300_000)
 
   it.effect("guard: apps/server/package.json rewritten on disk, not through an edit tool → Stop exits 2 naming it", () => bashEditAtStop, 60_000)
+
+  it.effect("guard: a weakened test staged, with the working tree put back → Stop exits 2 naming the staged copy", () => stagedAtStop, 60_000)
+
+  it.effect("guard: outside a git repository → a hook exits 2 saying to run git init", () => outsideGit, 60_000)
 
   it.effect("guard: with its dist gone, every pre-edit and stop command exits 2 with guard unavailable", () => failsClosed, 60_000)
 })

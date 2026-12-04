@@ -81,6 +81,13 @@ layer(realLayer)("template/AGENTS.md", (it) => {
       expect(guide).not.toContain("pnpm check --save-baseline")
       expect(guide).not.toContain("never by a session")
     }))
+
+  it.effect("never tells a person to set STANDARD_OWNS: Claude Code asks, and in Codex they make the change themselves or in Claude Code", () =>
+    Effect.gen(function*() {
+      const flat = (yield* readTemplate("AGENTS.md")).replaceAll("\n", " ")
+      expect(flat).not.toMatch(/set `?STANDARD_OWNS/u)
+      expect(flat).toContain("Codex can't ask, so it refuses: make the change yourself, or make it in Claude Code")
+    }))
 })
 
 /** Every command string in a hook file: hooks.<Event>[].hooks[].command. */

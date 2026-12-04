@@ -45,29 +45,41 @@ The words it uses:
 What's protected:
 
 - never edited by hand: generated files (`pnpm-lock.yaml`, `.copier-answers.yml`, `dist/`, `*.tsbuildinfo`,
-  `node_modules/`, `.standard/fallow*.json`) and the baseline, `.standard/baseline.json`. The message names the
-  command that rewrites each one.
-- only when owned: config (`package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.{ts,mts,js,mjs,cjs}`,
-  `.gitignore`), the guard's wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`), and changes to existing tests
-  and ADRs (new ones are always fine; to change a decision, write a new ADR that supersedes the old one).
-- the map: narrowing it is always fine; widening it only when owned.
+  `node_modules/`, `.standard/fallow*.json`), the baseline, `.standard/baseline.json`, and git's own files (`.git/`).
+  The message names the command that changes each one.
+- only when owned: config (`package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`,
+  `*.config.{ts,mts,cts,js,mjs,cjs}`, `.gitignore`), the guard's wiring (`.claude/`, `.codex/`, `AGENTS.md`,
+  `CLAUDE.md`), and changes to existing tests and ADRs (new ones are always fine; to change a decision, write a new
+  ADR that supersedes the old one).
+- the map: narrowing it, from what it was when the session started, is always fine; widening it only when owned.
+- in a session with an Owns file, never: the harnesses' own settings, where hooks are turned off
+  (`~/.claude/settings*.json`, and `config.toml` and the hooks in `~/.codex/`).
 
 What happens:
 
 - In a person's session, Claude Code asks you before a protected edit, and the edit goes ahead only if you approve
-  it. Codex can't ask, so it refuses: make that change yourself outside the session, or set `STANDARD_OWNS`.
-- When the agent stops, the guard compares every file git sees with the session's start, so an edit made any way (a
-  shell command, say) is caught. The stop fails on a protected change that wasn't owned or approved, a widened map,
-  or a baseline count that grew. If anything changed, the guard also runs the check, `pnpm check && pnpm test`.
+  it. Codex can't ask, so it refuses: make the change yourself, or make it in Claude Code and approve it there.
+  Claude Code bypassing permissions can't ask either, so it refuses too: run it without, and approve the prompt.
+- A protected file that changed since the session started without your approval (by a shell command, say) is
+  refused, not asked about, since approving the edit would approve that change too: put the file back first.
+- When the agent stops, the guard compares every file git sees, and git's index and new commits, with the
+  session's start, so a change made any way (a shell command, or a copy staged or committed and then put back in
+  the working tree) is caught. The stop fails on a protected change that wasn't owned or approved, a widened map,
+  or a baseline count that grew. Once none of those is left, if anything changed, the guard runs the check,
+  `pnpm check && pnpm test`: never before, so a changed script in `package.json` can't run first.
 - A failing stop is sent back to the agent to fix, up to 3 times in a row ("round 1 of 3", then 2, then 3). The
-  next failing stop after those ends the turn, and `stuck.md` (git-ignored) says what still fails.
+  next failing stop after those ends the turn, and `stuck.md` (git-ignored) says what still fails. The agent can
+  end the turn sooner by writing `stuck.md` itself; one left from an earlier session doesn't count.
+- If the guard didn't see the session start (its hooks were turned on mid-session, say), the first stop runs the
+  check whatever changed, and a failing one says the start wasn't recorded.
 - A driver sets `STANDARD_OWNS` to its Owns file, `STANDARD_CHECK` to the check command, `STANDARD_STUCK` to where
   the stuck file goes and `STANDARD_STOP_ROUNDS` to the number of rounds (3 by default).
 - Codex runs a project's hooks only once you trust them, one time per project: trust the project when Codex offers,
   then open `/hooks` in Codex, review the guard's three Codex hooks (session start, before an edit, stop; Codex has
   no after-edit hook) and trust them. Until then Codex runs unguarded.
 - If the guard can't run (no `node_modules`, say), every edit and stop is blocked with "guard unavailable": run
-  `pnpm install`.
+  `pnpm install`. It runs only in a git repository: outside one, every edit and stop is blocked too (Codex says
+  "guard unavailable" there as well), so run `git init` (no commit needed).
 - `pnpm exec check --save-baseline --rule <id> --adr docs/adr/<name>.md` is an ordinary command, but a stop fails if
   any baseline count grew during the session, so a session can't add baseline entries. After a standard upgrade adds
   findings you accept, run it yourself, with an ADR saying why they stay.
