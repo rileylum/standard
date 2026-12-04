@@ -22,6 +22,73 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.2.0 — 2026-12-03
+
+Since 0.1.0. (0.1.1 was never tagged; its changes are part of this release.) One rule is stricter:
+`standard:forbidden-dependency` now covers tool configs (below). No engine moved. The version is minor for the
+stricter rule and for something new: a project template.
+
+`standard:forbidden-dependency` can't be baselined. Before upgrading, fix what it now finds: a module that imports
+a tool config (`*.config.*` at the project root or a workspace package's root), or a tool config that imports a
+module. Move the shared code into a module, and import it from there; packages from npm stay allowed in a config.
+
+Rules and the package:
+
+- `standard:forbidden-dependency` is stricter: the exempt tool configs are a zone of their own that no module may
+  import and that may import no module, so a config can't carry code past the map. A test that imports a config is
+  refused too. Its fix says to move the code into a module, not to widen `mayUse`.
+- `standard:unmapped-file` exempts more: in a pnpm workspace, a `*.config.ts` (`.mts`, `.cts`, `.js`, `.mjs`,
+  `.cjs`) at the root of each workspace package (a folder with a `package.json` that a `packages:` glob of the root
+  `pnpm-workspace.yaml` matches) belongs to no module, like one at the project root. So `apps/ui/vite.config.ts`
+  needs no module; `apps/ui/tools/vite.config.ts` still does. `{a,b}` groups in a `packages:` glob are expanded;
+  a glob with syntax check doesn't read (`[ab]`, `@(a|b)`) exempts no package root at all. Under `check --affected`,
+  a change to `pnpm-workspace.yaml` checks the whole project.
+- effect 4.2.0: the package itself now runs on `effect`, `@effect/platform-node` and `@effect/vitest` 4.2.0
+  (which adds `effect/ui`). Consumers stay free to declare any exact 4.x `effect`; `standard:effect-version` asks
+  only for an exact 4.x, as before.
+- Changed message: `standard:unmapped-file`'s fix names the exemption: a tool config can move to the project root
+  or a workspace package's root.
+- Changed messages: `standard:effect-version`'s fix, and the hint printed for an unreadable dependency section of a
+  `package.json`, give `"4.2.0"` as their example version instead of `"4.1.7"`.
+- Docs: the `effect-v4-only` ADR names effect's real subpaths (`effect/http`, `effect/rpc`, `effect/ui`, …) instead
+  of `effect/unstable/*`.
+
+The project template (new):
+
+- `copier copy` on this repo creates a pnpm workspace that passes `check` as created: `apps/server` (Node, Effect
+  RPC over HTTP), `apps/ui` (Effect UI on Vite), a shared `protocol/`, a `platform/` in each app, the context map in
+  `standard.json`, one example feature (`hello`) end to end, and an `AGENTS.md` that points agents at the rules,
+  Effect's guide and the example. The project pins `@standard/rules` at the tag it was created from, and
+  `copier update` moves the template and the pin together. See the README's "Create a project".
+- The generated server is safe by default, all of it in `apps/server/src/platform/`: it serves this machine only, on
+  `HOST` (default `127.0.0.1`) and `PORT`, and refuses to start unless `HOST` is `localhost`, `127.0.0.1` or `::1`
+  (serving on a LAN or in a container is a project's own change); it answers 403 to a request whose `Host` isn't
+  `localhost`, `127.0.0.1` or `[::1]` (any port), which stops DNS rebinding; it answers 415 to a POST, on any path,
+  whose content type isn't `application/json`, which a page on another site can't send without a preflight; and it
+  reads request bodies up to 1 MiB (413 above).
+- The generated UI: Vite's `/rpc` proxy goes to the server's `HOST` (default `127.0.0.1`, an IPv6 one in brackets)
+  and `PORT`, and Vite answers no CORS preflight, so another local page can't call the RPC through it. `hello` asks
+  for a name instead of calling the server with a blank one, starts one Greet at a time, and shows only the latest
+  outcome. A call no server answers (or a 502 or 504 from a proxy) fails with "Can't reach the server."; a 4xx shows
+  "The server refused the request (<status>)." and a 5xx "The server failed (<status>).". While Greet runs, its
+  button reads "Greeting…", the form is `aria-busy`, and the button stays focusable; the greeting and error regions
+  are always on the page, so screen readers announce their changes.
+- The template's `tsconfig.json` includes the tool configs (`*.config.ts`, `.mts` and `.cts` at the root and at each
+  package's root), so `check` type-checks them.
+- `AGENTS.md` and the project's README say to commit `pnpm-lock.yaml` after the first install; `AGENTS.md` says what
+  `platform/` holds (config, network clients and servers) and that `main.ts` and `ui/shell` wire the runtime, that
+  map changes are reviewed in the diff, how a second feature is wired in (merged RPC groups, a parent component or a
+  second mount point, and the map edges), and that the `effect:unstableApiUsage` warnings are expected only for the
+  modules its ADR lists. The project ships `docs/adr/effect-unstable-apis.md`, which records the unstable Effect
+  APIs it uses. The README says to copy from a release tag only.
+- `pnpm test:real` in this repo now renders the template from a tagged clone, installs it for real and runs it, so
+  it needs uv and network access. It renders into `~/.cache/standard-test/` (or `$XDG_CACHE_HOME/standard-test/`, or
+  `STANDARD_TEST_DIR`), not `/tmp`. It runs `check`, `test` and `build` (each run once), an RPC call, the server's
+  request policy and its refusal of a non-loopback `HOST`, a browser-shaped call through Vite's proxy (also on
+  `::1`, and a foreign origin's refused preflight), a type error in a tool config, and three boundary faults (a
+  relative import that breaks `mayUse`, an import of the other app, and an import by package name that breaks
+  `mayUse`).
+
 ## 0.1.0 — 2026-12-03
 
 First release: `check` and `check --affected` over four engines, one finding format, one baseline.

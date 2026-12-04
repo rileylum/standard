@@ -1,0 +1,73 @@
+import { HelloRpcs } from "@{{ project_name }}/protocol"
+import { Context, Effect, Layer, Match, Predicate } from "effect"
+import { FetchHttpClient, HttpClient } from "effect/http"
+import { RpcClient, RpcSerialization } from "effect/rpc"
+import type { RpcClientError } from "effect/rpc"
+
+const UNREACHABLE = "Can't reach the server."
+
+/** A proxy's answer that the server behind it gave none: Vite's dev proxy sends 502 when the server is down. */
+const GATEWAY_NO_ANSWER: ReadonlySet<number> = new Set([502, 504])
+
+/** The status of the response a StatusCodeError carries as its cause, if it has one. */
+const statusOf = (cause: unknown): number | undefined =>
+  Predicate.hasProperty(cause, "response") && Predicate.hasProperty(cause.response, "status") &&
+    Predicate.isNumber(cause.response.status)
+    ? cause.response.status
+    : undefined
+
+/** What the UI shows for a status from a server that answered: a 4xx refused the request, a 5xx failed on it. */
+const answered = (status: number): string =>
+  status >= 500 ? `The server failed (${status}).` : `The server refused the request (${status}).`
+
+/**
+ * The message the UI shows for a failed call: UNREACHABLE when no server answered (no connection, or a proxy that got
+ * no answer), the status when the server refused the request (4xx) or failed on it (5xx), else the error's own message.
+ */
+const messageOf = (error: RpcClientError.RpcClientError): string =>
+  Match.value(error.reason).pipe(
+    Match.tag("HttpError", (reason) => {
+      if (reason.kind === "TransportError") {
+        return UNREACHABLE
+      }
+      const status = reason.kind === "StatusCodeError" ? statusOf(reason.cause) : undefined
+      if (status !== undefined) {
+        return GATEWAY_NO_ANSWER.has(status) ? UNREACHABLE : answered(status)
+      }
+      return error.message
+    }),
+    Match.orElse(() => error.message)
+  )
+
+/** fetch, with any status other than 2xx failing as a StatusCodeError, so the UI can tell a refusal by its status. */
+const StatusCheckedHttpClient = Layer.effect(
+  HttpClient.HttpClient,
+  Effect.map(HttpClient.HttpClient, HttpClient.filterStatusOk)
+).pipe(Layer.provide(FetchHttpClient.layer))
+
+/** The server's Hello, as the UI calls it. platform/ is the only module that reaches the network. */
+export class HelloClient extends Context.Service<HelloClient, {
+  /** The server's greeting for a name; fails with a message to show: "Can't reach the server." when none answers. */
+  greet(name: string): Effect.Effect<string, string>
+}>()("ui/platform/HelloClient") {
+  /** HelloRpcs over fetch, POST to url with JSON on the wire. */
+  static readonly layerAt = (url: string) => Layer.effect(
+    HelloClient,
+    Effect.gen(function*() {
+      const client = yield* RpcClient.make(HelloRpcs)
+      return HelloClient.of({
+        greet: (name) =>
+          client.Hello({ name }).pipe(
+            Effect.map(({ greeting }) => greeting),
+            Effect.mapError(messageOf)
+          )
+      })
+    })
+  ).pipe(
+    Layer.provide(RpcClient.layerProtocolHttp({ url })),
+    Layer.provide([StatusCheckedHttpClient, RpcSerialization.layerJson])
+  )
+
+  /** HelloRpcs on the page's own /rpc (Vite's proxy sends it to the server). */
+  static readonly layer = HelloClient.layerAt("/rpc")
+}

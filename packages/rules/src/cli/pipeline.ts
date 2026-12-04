@@ -146,6 +146,137 @@ const readMap = (root: string) =>
     return { map: yield* decodeMap(source), source }
   })
 
+/** A YAML scalar as written in a packages: list: quotes and a trailing comment taken off. */
+const scalar = (text: string): string => text.replace(/(?:^|\s)#.*$/u, "").trim().replace(/^(["'])(.*)\1$/u, "$2")
+
+/** A flow list's items: split at each comma outside quotes and outside a {a,b} group. */
+const flowItems = (text: string): ReadonlyArray<string> => {
+  const items: Array<string> = []
+  let quote: string | undefined
+  let depth = 0
+  let start = 0
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]
+    if (quote !== undefined) {
+      quote = char === quote ? undefined : quote
+    } else if (char === "\"" || char === "'") {
+      quote = char
+    } else if (char === "{" || char === "}") {
+      depth += char === "{" ? 1 : -1
+    } else if (char === "," && depth === 0) {
+      items.push(text.slice(start, at))
+      start = at + 1
+    }
+  }
+  return [...items, text.slice(start)]
+}
+
+/**
+ * The globs under pnpm-workspace.yaml's top-level packages: key, in flow style ([apps/*, protocol]) or as a block
+ * sequence (one `- glob` per line). Any other shape gives none, so check exempts no package root: the rule stays as
+ * strict as without a workspace.
+ */
+const workspaceGlobs = (text: string): ReadonlyArray<string> => {
+  const lines = text.replace(/^\uFEFF/u, "").split(/\r?\n/u)
+  const at = lines.findIndex((line) => /^packages\s*:/u.test(line))
+  if (at === -1) {
+    return []
+  }
+  const rest = scalar(lines[at]?.replace(/^packages\s*:/u, "") ?? "")
+  if (rest !== "") {
+    const flow = /^\[(.*)\]$/u.exec(rest)
+    return flow === null ? [] : flowItems(flow[1] ?? "").map(scalar).filter((glob) => glob !== "")
+  }
+  const block: Array<string> = []
+  for (const line of lines.slice(at + 1)) {
+    if (/^\s*(?:#.*)?$/u.test(line)) {
+      continue
+    }
+    const item = /^\s*-\s+(.*)$/u.exec(line)
+    if (item === null) {
+      break
+    }
+    block.push(scalar(item[1] ?? ""))
+  }
+  return block.filter((glob) => glob !== "")
+}
+
+/**
+ * A glob with its {a,b} groups expanded, innermost first (apps/{web,mobile} → apps/web, apps/mobile), or undefined when
+ * a brace is unbalanced or a group has no comma: syntax the matcher doesn't support.
+ */
+const expandBraces = (glob: string): ReadonlyArray<string> | undefined => {
+  const group = /\{([^{}]*)\}/u.exec(glob)
+  if (group === null) {
+    return /[{}]/u.test(glob) ? undefined : [glob]
+  }
+  const options = (group[1] ?? "").split(",")
+  if (options.length < 2) {
+    return undefined
+  }
+  const before = glob.slice(0, group.index)
+  const after = glob.slice(group.index + group[0].length)
+  const expanded = options.map((option) => expandBraces(`${before}${option}${after}`))
+  return expanded.some((each) => each === undefined) ? undefined : expanded.flatMap((each) => each ?? [])
+}
+
+/**
+ * Glob syntax the matcher reads: *, ? and ** (and {a,b}, expanded before this). Classes ([ab]), extglobs (@(a|b)),
+ * escapes and a ! that isn't the leading exclusion are not, and pnpm would read them differently.
+ */
+const SUPPORTED_GLOB = /^[^[\]()|\\!{}]*$/u
+
+/** One glob segment as a RegExp: * and ? match within the segment, never across a /. */
+const segmentPattern = (segment: string): RegExp =>
+  new RegExp(`^${segment.replaceAll(/[.+^$]/gu, String.raw`\$&`).replaceAll("*", ".*").replaceAll("?", ".")}$`, "u")
+
+/** Whether a folder's segments match a pnpm packages glob's: ** matches any number of segments, none included. */
+const matchesGlob = (glob: ReadonlyArray<string>, folder: ReadonlyArray<string>): boolean => {
+  const [head, ...rest] = glob
+  if (head === undefined) {
+    return folder.length === 0
+  }
+  if (head === "**") {
+    return Array.from({ length: folder.length + 1 }, (_, skip) => skip).some((skip) => matchesGlob(rest, folder.slice(skip)))
+  }
+  const [first, ...others] = folder
+  return first !== undefined && segmentPattern(head).test(first) && matchesGlob(rest, others)
+}
+
+const globSegments = (glob: string): ReadonlyArray<string> =>
+  glob.replace(/^\.\//u, "").replace(/\/+$/u, "").split("/")
+
+/** Whether a folder matches the glob, given as globSegments. */
+const matches = (folder: string) => (glob: ReadonlyArray<string>): boolean => matchesGlob(glob, folder.split("/"))
+
+/**
+ * The workspace packages' folders, relative to the root: each folder in git's file list that holds a package.json and
+ * matches one of pnpm-workspace.yaml's packages: globs and none of its ! exclusions, {a,b} groups expanded. The root
+ * itself is left out (its tool configs are exempt anyway), and so is anything under node_modules. A glob with syntax
+ * the matcher doesn't read gives no roots at all: guessing could exempt a folder pnpm doesn't treat as a package.
+ */
+const packageRootsOf = (workspace: string | undefined, seen: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const globs = (workspace === undefined ? [] : workspaceGlobs(workspace)).map((glob) => {
+    const negated = glob.startsWith("!")
+    const expanded = expandBraces(negated ? glob.slice(1) : glob)
+    return expanded?.every((each) => SUPPORTED_GLOB.test(each)) === true ? { negated, expanded } : undefined
+  })
+  if (globs.some((glob) => glob === undefined)) {
+    return []
+  }
+  const parsed = globs.flatMap((glob) => glob === undefined ? [] : [glob])
+  const include = parsed.filter((glob) => !glob.negated).flatMap((glob) => glob.expanded.map(globSegments))
+  const exclude = parsed.filter((glob) => glob.negated).flatMap((glob) => glob.expanded.map(globSegments))
+  const folders = seen.flatMap((file) =>
+    file.endsWith("/package.json") && !file.split("/").includes("node_modules")
+      ? [file.slice(0, -"/package.json".length)]
+      : []
+  )
+  return [...new Set(folders)]
+    .filter((folder) => include.some(matches(folder)) && !exclude.some(matches(folder)))
+    .sort()
+}
+
 /** The files --affected narrows to; a merge-base git can't find is AffectedBaseMissing, with the ways to fix it. */
 const affectedScope = (options: Options) =>
   changedFiles(options.root, options.base).pipe(
@@ -169,9 +300,19 @@ const collect = (options: Options, deps: Deps) =>
     const workspace = yield* readWorkspace(options.root)
     const tsconfig = yield* deps.tsconfig(options.root)
     const scope = options.affected ? Option.some(yield* affectedScope(options)) : Option.none()
+    // Left out when there are none, as with every other optional field of the context.
+    const roots = packageRootsOf(workspace?.text, seen)
+    const packageRoots = roots.length === 0 ? {} : { packageRoots: roots }
     const ctx: EngineContext = Option.match(scope, {
-      onNone: () => ({ root: options.root }),
-      onSome: ({ baseRef, deleted, files }) => ({ root: options.root, files, deleted, baseRef, configs: tsconfig.configs })
+      onNone: () => ({ root: options.root, ...packageRoots }),
+      onSome: ({ baseRef, deleted, files }) => ({
+        root: options.root,
+        files,
+        deleted,
+        baseRef,
+        configs: tsconfig.configs,
+        ...packageRoots
+      })
     })
     const engines = yield* deps.engines(map)
     const untyped = Option.match(tsconfig.files, { onNone: () => [], onSome: (typed) => untypedFiles(map, seen, typed, tsconfig.unchecked) })

@@ -1,0 +1,22 @@
+{
+  "extends": "@standard/rules/tsconfig/base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["es2023", "dom"],
+    "types": ["node"],
+    "erasableSyntaxOnly": true
+  },
+  "include": [
+    "apps/*/src",
+    "protocol/src",
+    "*.config.ts",
+    "*.config.mts",
+    "*.config.cts",
+    "apps/*/*.config.ts",
+    "apps/*/*.config.mts",
+    "apps/*/*.config.cts",
+    "protocol/*.config.ts",
+    "protocol/*.config.mts",
+    "protocol/*.config.cts"
+  ]
+}

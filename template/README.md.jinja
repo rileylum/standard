@@ -1,0 +1,51 @@
+# {{ project_name }}
+
+Two apps and the protocol between them:
+
+- `apps/server`: the server, on Node with Effect (RPC over HTTP on `/rpc`, on `HOST` or 127.0.0.1 and `PORT` or
+  3000). It serves this machine only: it refuses to start unless `HOST` is `localhost`, `127.0.0.1` or `::1`. It
+  answers only requests whose `Host` is one of those names, takes POSTs only as JSON, and reads bodies up to 1 MiB.
+  The `Host` check guards against DNS rebinding (a web page that points its own name at this machine). It isn't
+  access control, since any other client can set `Host` itself. Serving on a LAN or in a container is this project's
+  own change, made in `apps/server/src/platform/`.
+- `apps/ui`: the UI, on Effect UI and Vite.
+- `protocol`: the RPCs both apps share.
+
+Made from the architecture standard's template; `AGENTS.md` says how the project is laid out and checked.
+
+## Install
+
+Needs Node 24 and pnpm 10.
+
+```sh
+git init && pnpm install
+git add -A && git commit -m "copier copy"
+```
+
+Commit `pnpm-lock.yaml` with that first commit, and whenever it changes: it pins what every install gets. `check`
+lists files through git, so commit before the first `pnpm check`.
+
+## Develop
+
+```sh
+pnpm dev       # the server on :3000 and the UI on Vite's port; Vite sends /rpc to the server's HOST (127.0.0.1) and PORT
+pnpm test      # every module's tests
+pnpm check     # the standard's rules: types, Effect diagnostics, lint, module boundaries
+```
+
+## Build
+
+```sh
+pnpm build     # the UI, into apps/ui/dist
+```
+
+The server runs from its sources on Node's type stripping (`node apps/server/src/main.ts`), so it has no build.
+
+## Update
+
+```sh
+uvx --from copier==9.19.1 copier update
+pnpm install && pnpm check
+```
+
+This moves the template and the `@standard/rules` pin to a newer release together.

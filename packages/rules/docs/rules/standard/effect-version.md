@@ -1,6 +1,6 @@
 ---
 id: standard:effect-version
-fix: Declare effect at an exact 4.x version (e.g. "4.1.7"), and move any Effect 3 code to the v4 APIs.
+fix: Declare effect at an exact 4.x version (e.g. "4.2.0"), and move any Effect 3 code to the v4 APIs.
 adr: dependencies
 since: 0.1.0
 ---
@@ -10,7 +10,7 @@ since: 0.1.0
 Reported on a `package.json`, at effect's line.
 
 **What it catches:** `effect` declared, in any `package.json` git sees under the root, at anything other than an
-exact 4.x version: `3.22.6`, `^4.1.7`, `latest`, a git URL.
+exact 4.x version: `3.22.6`, `^4.2.0`, `latest`, a git URL.
 
 A range is also `standard:unpinned-dependency`; both are reported, since they ask for different things.
 

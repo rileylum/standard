@@ -1,0 +1,13 @@
+{
+  "name": "@{{ project_name }}/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/main.ts"
+  },
+  "dependencies": {
+    "@{{ project_name }}/protocol": "workspace:*",
+    "@effect/platform-node": "4.2.0",
+    "effect": "4.2.0"
+  }
+}

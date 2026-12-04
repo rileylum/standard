@@ -1,6 +1,6 @@
 ---
 id: standard:unmapped-file
-fix: Move it into an existing module, or declare a new module for it in standard.json, which is a reviewed change to the map.
+fix: Move it into an existing module; if it is a tool config (*.config.*), to the project root or a workspace package's root, where it is exempt; or declare a new module for it in standard.json, which is a reviewed change to the map.
 adr: context-map
 since: 0.1.0
 ---
@@ -14,11 +14,21 @@ folder can't quietly escape the boundary rules (fallow's `boundaries.coverage.re
 
 **Root tool configs are exempt:** a file at the project root named `*.config.ts`, `.mts`, `.cts`, `.js`, `.mjs` or
 `.cjs` (`vitest.config.ts`, `vite.config.ts`, `eslint.config.mjs` and so on) belongs to no module and isn't
-reported. A config file in a subfolder, such as `tools/vite.config.ts`, still has to be in a module.
+reported. In a pnpm workspace the same holds at the root of each workspace package: a folder with a `package.json`
+that a `packages:` glob of the root `pnpm-workspace.yaml` matches, so `apps/ui/vite.config.ts` is exempt too. A config
+file in a subfolder, such as `tools/vite.config.ts` or `apps/ui/tools/vite.config.ts`, still has to be in a module.
+Braces in a glob (`apps/{web,mobile}`) are expanded; a glob with syntax check doesn't read (`[ab]`, `@(a|b)`)
+exempts no package root at all, rather than guess. Under `--affected`, a change to `pnpm-workspace.yaml` checks the
+whole project.
+
+**Exempt configs are walled off:** they sit in a zone of their own that no module may import and that may import no
+module (packages from npm are fine). Importing one, or importing a module from one, is
+[`standard:forbidden-dependency`](forbidden-dependency.md), so a config can't carry code past the map.
 
 **Example:** `src/reports/ is in no module.`
 
-**Fix:** move the file into an existing module. If it really is a new module, that is a widening of the map: declare
+**Fix:** move the file into an existing module, or, if it is a tool config, to the project root or a workspace
+package's root. If it really is a new module, that is a widening of the map: declare
 it in `standard.json` (its `path` and `mayUse`), give it an `index.ts`, and have the change reviewed like any other
 change to the map.
 

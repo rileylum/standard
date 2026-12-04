@@ -1,0 +1,15 @@
+# Creates a project that conforms to the standard: `copier copy <this repo> <folder>`, then
+# `git init && pnpm install`. The template and @standard/rules share this repo's v<semver> tags, and the
+# project pins the rules at the tag it was made from ({{ _commit }}), so `copier update` moves both.
+_subdirectory: template
+
+project_name:
+  type: str
+  help: The project's name, a lowercase slug; it names the root package and the @<name>/* scope.
+  validator: >-
+    {% if not (project_name | regex_search('^[a-z][a-z0-9-]*$')) %}a lowercase slug: a letter, then letters, digits or -{% endif %}
+
+standard_source:
+  type: str
+  help: The git URL @standard/rules is installed from.
+  default: git+ssh://git@github.com/rileylum/standard.git

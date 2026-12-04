@@ -1,0 +1,14 @@
+import { describe, expect, it } from "@effect/vitest"
+import { HelloRpcs } from "@{{ project_name }}/protocol"
+import { Effect } from "effect"
+import { RpcTest } from "effect/rpc"
+import { HelloLive } from "./index.ts"
+
+describe("server/hello", () => {
+  it.effect("Hello greets the name it is given", () =>
+    Effect.gen(function*() {
+      const client = yield* RpcTest.makeClient(HelloRpcs)
+      const { greeting } = yield* client.Hello({ name: "probe" })
+      expect(greeting).toBe("Hello, probe!")
+    }).pipe(Effect.scoped, Effect.provide(HelloLive)))
+})

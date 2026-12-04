@@ -1,0 +1,7 @@
+import { HelloRpcs } from "@{{ project_name }}/protocol"
+import { Effect } from "effect"
+
+/** The handlers for HelloRpcs. */
+export const HelloLive = HelloRpcs.toLayer({
+  Hello: ({ name }) => Effect.succeed({ greeting: `Hello, ${name}!` })
+})

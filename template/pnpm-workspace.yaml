@@ -1,0 +1,6 @@
+packages:
+  - apps/*
+  - protocol
+
+onlyBuiltDependencies:
+  - "@standard/rules"
