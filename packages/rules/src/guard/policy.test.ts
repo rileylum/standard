@@ -31,6 +31,18 @@ describe("policy: classify (design 5.2)", () => {
     ["test/support/skeleton.ts", "Tests"],
     ["fixtures/violations/x/a.ts", "Tests"],
     ["docs/adr/guards.md", "ADRs"],
+    // The standard's own test names and Vitest's (fix 2): .spec, and every extension.
+    ["src/a.spec.ts", "Tests"],
+    ["src/a.test.mts", "Tests"],
+    ["src/a.test.cts", "Tests"],
+    ["src/a.spec.js", "Tests"],
+    ["apps/ui/src/card.test.tsx", "Tests"],
+    ["vitest.config.cts", "Config"],
+    [".git/config", "Git"],
+    [".git/info/exclude", "Git"],
+    [".git", "Git"],
+    ["vendor/x/.git/HEAD", "Git"],
+    ["src/git.ts", "Everything else"],
     ["src/a/b.ts", "Everything else"],
     ["apps/server/AGENTS.md", "Everything else"],
     ["docs/README.md", "Everything else"]

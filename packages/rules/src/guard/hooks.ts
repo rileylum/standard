@@ -29,10 +29,13 @@ export const stopEvent = (input: string): Effect.Effect<GuardEvent, GuardFailed>
 /** Exit 2 with the reason on stderr: blocks a tool call, and continues the turn on Stop, in both harnesses. */
 export const blocking = (reason: string): Output => ({ stdout: "", stderr: `${reason}\n`, code: 2 })
 
-/** A harness's renderer: Allow exits 0 and says nothing, Block is blocking, and Ask is the harness's own. */
-export const renderWith = (ask: (reason: string) => Output) => (decision: Decision): Output =>
+/**
+ * A harness's renderer: Allow exits 0 and says nothing, Block is blocking, and Ask is the harness's own, told whether
+ * the harness can ask the person now (canAsk, from the PreEdit event; true for any other).
+ */
+export const renderWith = (ask: (reason: string, canAsk: boolean) => Output) => (decision: Decision, canAsk = true): Output =>
   Decision.$match(decision, {
     Allow: () => ({ stdout: "", stderr: "", code: 0 }),
     Block: ({ reason }) => blocking(reason),
-    Ask: ({ reason }) => ask(reason)
+    Ask: ({ reason }) => ask(reason, canAsk)
   })

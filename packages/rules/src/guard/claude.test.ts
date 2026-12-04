@@ -20,7 +20,8 @@ describe("claude adapter: parse", () => {
         GuardEvent.PreEdit({
           session: CLAUDE_SESSION,
           cwd: "/project",
-          edits: [{ path: "/project/b.txt", kind: "create", next: Option.some("hi\n") }]
+          edits: [{ path: "/project/b.txt", kind: "create", next: Option.some("hi\n") }],
+          canAsk: true
         })
       )
     }).pipe(Effect.provide(files)))
@@ -46,6 +47,15 @@ describe("claude adapter: parse", () => {
     Effect.gen(function*() {
       const event = yield* parse("pre-edit", toolCall("NotebookEdit", { notebook_path: "nb/x.ipynb", new_source: "" }))
       expect(event).toMatchObject({ edits: [{ path: "/project/nb/x.ipynb", kind: "update", next: Option.none() }] })
+    }).pipe(Effect.provide(files)))
+
+  it.effect("permission_mode bypassPermissions means the person can't be asked; any other mode, or none, means they can", () =>
+    Effect.gen(function*() {
+      const write = { file_path: "/project/a.txt", content: "new\n" }
+      const bypass = payload("claude-write", { tool_input: write, permission_mode: "bypassPermissions" })
+      expect(yield* parse("pre-edit", bypass)).toMatchObject({ canAsk: false })
+      expect(yield* parse("pre-edit", payload("claude-write", { permission_mode: "default" }))).toMatchObject({ canAsk: true })
+      expect(yield* parse("pre-edit", payload("claude-write"))).toMatchObject({ canAsk: true })
     }).pipe(Effect.provide(files)))
 
   it.effect("a tool that edits nothing gives no edits", () =>
@@ -90,6 +100,14 @@ describe("claude adapter: render", () => {
         permissionDecisionReason: "sure? Approve it only if this change is meant."
       }
     })
+  })
+
+  it("an Ask Claude Code can't put to the person (bypassing permissions) blocks, saying how to make the change", () => {
+    const output = render(Decision.Ask({ reason: "sure?" }), false)
+    expect(output).toMatchObject({ stdout: "", code: 2 })
+    expect(output.stderr).toMatch(/^Blocked: sure\?\nClaude Code is bypassing permissions, so it can't ask you about this/u)
+    expect(output.stderr).toContain("run Claude Code without bypassing permissions and approve the prompt")
+    expect(output.stderr).not.toContain("STANDARD_OWNS")
   })
 
   it("Allow is exit 0 and says nothing", () => {

@@ -1,13 +1,14 @@
 import { resolve } from "node:path"
 import { Effect, Option, Schema } from "effect"
 import { Files } from "../platform/index.ts"
-import { payload, renderWith, sessionStart, stopEvent } from "./hooks.ts"
+import { blocking, payload, renderWith, sessionStart, stopEvent } from "./hooks.ts"
 import { GuardEvent, GuardFailed } from "./model.ts"
 import type { Edit } from "./model.ts"
 
 /**
  * Claude Code's adapter (design 5.1): hook payloads in, GuardEvent out; Decision in, stdout, stderr and an exit code
- * out. The hooks match Edit|Write|NotebookEdit (2.1.336 has no MultiEdit tool).
+ * out. The hooks match Edit|Write|NotebookEdit (2.1.336 has no MultiEdit tool). Every hook payload carries
+ * permission_mode (research §7's recorded PreToolUse has "default"); in bypassPermissions no one is asked.
  */
 
 const EVENTS = ["session-start", "pre-edit", "post-edit", "stop"] as const
@@ -18,8 +19,12 @@ const ToolCall = Schema.Struct({
   session_id: Schema.String,
   cwd: Schema.String,
   tool_name: Schema.String,
-  tool_input: Schema.Record(Schema.String, Schema.Unknown)
+  tool_input: Schema.Record(Schema.String, Schema.Unknown),
+  permission_mode: Schema.optionalKey(Schema.String)
 })
+
+/** Claude Code bypassing permissions shows the person no prompt, so an Ask can't be one. */
+const BYPASS = "bypassPermissions"
 
 const WriteInput = Schema.Struct({ file_path: Schema.String, content: Schema.String })
 const EditInput = Schema.Struct({
@@ -89,7 +94,9 @@ export const parse = (event: ClaudeEvent, input: string): Effect.Effect<GuardEve
         Effect.flatMap((call) =>
           editsOf(call).pipe(
             Effect.mapError((error) => new GuardFailed({ message: `can't read ${error.path}: ${error.message}` })),
-            Effect.map((edits) => GuardEvent.PreEdit({ session: call.session_id, cwd: call.cwd, edits }))
+            Effect.map((edits) =>
+              GuardEvent.PreEdit({ session: call.session_id, cwd: call.cwd, edits, canAsk: call.permission_mode !== BYPASS })
+            )
           )
         )
       )
@@ -105,17 +112,28 @@ export const parse = (event: ClaudeEvent, input: string): Effect.Effect<GuardEve
 /** What the person is told when Claude Code asks them. */
 const APPROVE_HINT = "Approve it only if this change is meant."
 
-/** Block: exit 2 with the reason on stderr. Ask: Claude's permission JSON on stdout, exit 0. Allow: exit 0. */
-export const render = renderWith((reason) => ({
-  stdout: `${
-    JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "ask",
-        permissionDecisionReason: `${reason} ${APPROVE_HINT}`
-      }
-    })
-  }\n`,
-  stderr: "",
-  code: 0
-}))
+/** What an Ask becomes when Claude Code bypasses permissions: no prompt would show, so it blocks. */
+const BYPASS_HINT = "Claude Code is bypassing permissions, so it can't ask you about this, and it is blocked. To make " +
+  "the change, make it yourself, or run Claude Code without bypassing permissions and approve the prompt."
+
+/**
+ * Block: exit 2 with the reason on stderr. Ask: Claude's permission JSON on stdout, exit 0, or a Block when Claude
+ * Code can't ask (bypassing permissions). Allow: exit 0.
+ */
+export const render = renderWith((reason, canAsk) =>
+  canAsk
+    ? {
+      stdout: `${
+        JSON.stringify({
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "ask",
+            permissionDecisionReason: `${reason} ${APPROVE_HINT}`
+          }
+        })
+      }\n`,
+      stderr: "",
+      code: 0
+    }
+    : blocking(`Blocked: ${reason}\n${BYPASS_HINT}`)
+)

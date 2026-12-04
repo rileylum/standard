@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect"
+import { Context, Effect, FileSystem, Layer, Option, Path, Schema } from "effect"
 import type { Scope } from "effect"
 
 export class FileError extends Schema.TaggedError<FileError>()("FileError", {
@@ -7,7 +7,35 @@ export class FileError extends Schema.TaggedError<FileError>()("FileError", {
   message: Schema.String
 }) {}
 
+/** The current user's id, or none where the system has no such ids. */
+export const currentUser = (): number | undefined => process.getuid?.()
+
 const fail = (target: string) => (error: { readonly message: string }) => new FileError({ path: target, message: error.message })
+
+const notPrivate = (target: string) =>
+  new FileError({
+    path: target,
+    message: `${target} has to be a folder of your own that no one else can use: remove it, or point ` +
+      "XDG_RUNTIME_DIR or TMPDIR at a folder of your own."
+  })
+
+/** Files.privateFolder over the file system. */
+const privateFolderWith = (fs: FileSystem.FileSystem) => (target: string) =>
+  fs.makeDirectory(target, { recursive: true, mode: 0o700 }).pipe(
+    Effect.andThen(fs.lstat(target)),
+    Effect.flatMap((info): Effect.Effect<void, { readonly message: string }> => {
+      const user = currentUser()
+      // Without user ids (Windows) there is no owner or mode to check.
+      if (user === undefined) {
+        return Effect.void
+      }
+      if (info.type !== "Directory" || Option.getOrUndefined(info.uid) !== user) {
+        return Effect.fail(notPrivate(target))
+      }
+      return (info.mode & 0o077) === 0 ? Effect.void : fs.chmod(target, 0o700)
+    }),
+    Effect.mapError(fail(target))
+  )
 
 /** The file system as check uses it: whole-file text reads and writes, and recursive listings. */
 export class Files extends Context.Service<Files, {
@@ -30,6 +58,11 @@ export class Files extends Context.Service<Files, {
   readonly hash: (path: string) => Effect.Effect<string, FileError>
   /** A new empty folder outside the project, removed when the scope closes: for files a tool insists on writing. */
   readonly tempDirectory: Effect.Effect<string, FileError, Scope.Scope>
+  /**
+   * Makes the folder (and its missing parents) unless it exists, usable by its owner only (mode 0700), and narrows
+   * an existing folder of the current user's to 0700. Fails when it is a link, or a folder someone else owns.
+   */
+  readonly privateFolder: (path: string) => Effect.Effect<void, FileError>
 }>()("@standard/rules/platform/Files") {
   static readonly layer = Layer.effect(
     Files,
@@ -103,8 +136,9 @@ export class Files extends Context.Service<Files, {
           Effect.mapError(fail(target))
         )
       const tempDirectory = fs.makeTempDirectoryScoped({ prefix: "standard-check-" }).pipe(Effect.mapError(fail("temp directory")))
+      const privateFolder = privateFolderWith(fs)
 
-      return Files.of({ read, write, exists, isFile, list, realPath, rename, hash, tempDirectory })
+      return Files.of({ read, write, exists, isFile, list, realPath, rename, hash, tempDirectory, privateFolder })
     })
   )
 }

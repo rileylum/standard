@@ -13,7 +13,8 @@ export interface Edit {
 /** The core's contract: the only thing the two adapters share. */
 export type GuardEvent = Data.TaggedEnum<{
   SessionStart: { readonly session: string; readonly cwd: string }
-  PreEdit: { readonly session: string; readonly cwd: string; readonly edits: ReadonlyArray<Edit> }
+  /** canAsk: the harness can ask the person now (Claude Code, unless it bypasses permissions; never Codex). */
+  PreEdit: { readonly session: string; readonly cwd: string; readonly edits: ReadonlyArray<Edit>; readonly canAsk: boolean }
   /** Claude only: the edit ran, so the person approved it. */
   PostEdit: { readonly session: string; readonly cwd: string; readonly paths: ReadonlyArray<string> }
   /** continuing is the harness's stop_hook_active: this stop follows one the guard blocked. */
@@ -48,16 +49,31 @@ export class PatchUnreadable extends Schema.TaggedError<PatchUnreadable>()("Patc
 const Hashes = Schema.Record(Schema.String, Schema.String)
 
 /**
- * A session's record, in $TMPDIR/standard-guard/<sha1 of root>/<session>.json (design 5.3). snapshot maps every file
- * git sees (plus ignored files under .claude/ and .codex/) to its sha256; approved maps a path a person approved to its
- * hash after the edit ("absent" when the edit removed it); passed is the snapshot digest at the start or the last pass.
+ * A session's record, in the guard's private folder (design 5.3): $XDG_RUNTIME_DIR/standard-guard, else
+ * <TMPDIR>/standard-guard-<uid>, then <sha1 of root>/<session>.json. The start is what each Stop compares with:
+ * snapshot maps every file git sees (plus ignored files under .claude/ and .codex/) to its sha256, index is git's
+ * index (path → "<mode> <blob> <stage>"), head the commit HEAD named (null before the first), and dirty lists the
+ * paths a commit didn't hold as they were (changed, staged or untracked), which git checkout can't put back.
+ * approved maps a path a person approved to its hash after the last approved edit ("absent" when the edit removed
+ * it), and approvedBlobs keeps the git blob id of every approved edit's result, for the copies git's index and
+ * commits hold; asked lists the paths PreEdit asked about, whose approval PostEdit records. stuck is the stuck file's
+ * hash at the start (null when there was none), so only one written in the session counts. lazy says the first hook
+ * to run made the record, not SessionStart. passed fingerprints the files, the index and HEAD at the start or the last
+ * pass ("" after a lazy start, so the first Stop always runs the check).
  */
 export const SessionState = Schema.Struct({
   owns: Schema.NullOr(Schema.Struct({ file: Schema.String, globs: Schema.Array(Schema.String) })),
   snapshot: Hashes,
+  index: Hashes,
+  head: Schema.NullOr(Schema.String),
+  dirty: Schema.Array(Schema.String),
   map: Schema.NullOr(Schema.String),
   baseline: Schema.NullOr(Schema.String),
   approved: Hashes,
+  approvedBlobs: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  asked: Schema.Array(Schema.String),
+  stuck: Schema.NullOr(Schema.String),
+  lazy: Schema.Boolean,
   passed: Schema.String,
   rounds: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 })

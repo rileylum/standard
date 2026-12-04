@@ -22,11 +22,15 @@ export const GUARD_FAILED_HINT = "The guard blocks whatever it can't check, so t
   "If a setting is named above, fix it; otherwise run pnpm install and try again, and if it still fails, " +
   "tell the person this message."
 
-const guardFailed = (why: string): string => `guard failed: ${why}\n${GUARD_FAILED_HINT}`
+/** The guard works in a git repository only: its root, and what Stop compares, come from git. */
+const NOT_A_REPO_HINT = "The guard works only inside a git repository, and this folder isn't in one: run git init " +
+  "in the project (it needs no commit), then try again."
+
+const guardFailed = (why: string, hint = GUARD_FAILED_HINT): string => `guard failed: ${why}\n${hint}`
 
 interface Dispatched {
   readonly parsed: Effect.Effect<GuardEvent, GuardFailed | PatchUnreadable, Files>
-  readonly render: (decision: Decision) => Output
+  readonly render: (decision: Decision, canAsk: boolean) => Output
 }
 
 /** The harness's parsed event and its renderer, or none for a command line the guard doesn't know. */
@@ -42,11 +46,14 @@ const dispatch = (harness: string, event: string, input: string): Option.Option<
 
 const handle = (event: GuardEvent) =>
   GuardEvent.$match(event, {
-    SessionStart: ({ session, cwd }) => load(session, cwd).pipe(Effect.as(Decision.Allow())),
-    PreEdit: ({ session, cwd, edits }) => preEdit(session, cwd, edits),
+    SessionStart: ({ session, cwd }) => load(session, cwd, true).pipe(Effect.as(Decision.Allow())),
+    PreEdit: ({ canAsk, cwd, edits, session }) => preEdit(session, cwd, edits, canAsk),
     PostEdit: ({ session, cwd, paths }) => postEdit(session, cwd, paths),
     Stop: ({ session, cwd, continuing }) => stop(session, cwd, continuing)
   })
+
+/** Whether the harness can ask the person about this event's edits. */
+const canAskIn = (event: GuardEvent): boolean => !GuardEvent.$is("PreEdit")(event) || event.canAsk
 
 export const run = (argv: ReadonlyArray<string>, input: string): Effect.Effect<Output, never, Files | Git | Process> => {
   const [harness = "", event = ""] = argv
@@ -55,12 +62,14 @@ export const run = (argv: ReadonlyArray<string>, input: string): Effect.Effect<O
     return Effect.succeed({ stdout: "", stderr: `${USAGE}\n`, code: 2 })
   }
   const { parsed, render } = chosen.value
+  const blocked = (reason: string) => Effect.succeed(render(Decision.Block({ reason }), true))
   return parsed.pipe(
-    Effect.flatMap(handle),
-    Effect.catchTag("PatchUnreadable", (error) => Effect.succeed(Decision.Block({ reason: error.message }))),
-    Effect.catch((error) => Effect.succeed(Decision.Block({ reason: guardFailed(error.message) }))),
+    Effect.flatMap((event) => handle(event).pipe(Effect.map((decision) => render(decision, canAskIn(event))))),
+    Effect.catchTag("PatchUnreadable", (error) => blocked(error.message)),
+    Effect.catchTag("GitFailed", (error) =>
+      blocked(guardFailed(error.message, error.message.includes("not a git repository") ? NOT_A_REPO_HINT : GUARD_FAILED_HINT))),
+    Effect.catch((error) => blocked(guardFailed(error.message))),
     // A bug in the guard blocks too, rather than letting the edit through.
-    Effect.catchDefect((defect) => Effect.succeed(Decision.Block({ reason: guardFailed(String(defect)) }))),
-    Effect.map(render)
+    Effect.catchDefect((defect) => blocked(guardFailed(String(defect))))
   )
 }

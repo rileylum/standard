@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { Context, Effect, Layer, Ref, Schema } from "effect"
+import { Context, Effect, Layer, Option, Ref, Schema } from "effect"
 import { Files, Git, GitFailed, Process } from "../index.ts"
 import type { PackageBin, ProcessFailed, ProcessResult } from "../index.ts"
 
@@ -104,7 +104,8 @@ export const filesLayer = (
                 : Effect.succeed(sha256(content))
             })
           ),
-        tempDirectory: Effect.succeed("/tmp/files-layer")
+        tempDirectory: Effect.succeed("/tmp/files-layer"),
+        privateFolder: () => Effect.void
       })
     })
   )
@@ -113,9 +114,9 @@ const unscripted = (method: string) => () =>
   Effect.fail(new GitFailed({ args: [method], message: `gitLayer: ${method} is not scripted` }))
 
 /**
- * A Git whose methods are the given scripts; any other method fails with GitFailed, except hasCommit, which by default
- * says every ref exists, trackedIgnored and missing, which by default find no tracked file ignored or deleted, and
- * ignoredUnder, which by default finds no ignored file.
+ * A Git whose methods are the given scripts; any other method fails with GitFailed, except these defaults: hasCommit
+ * says every ref exists; trackedIgnored, missing and ignoredUnder find nothing; and the index, HEAD and diff queries
+ * see a repo with nothing staged and no commit.
  */
 export const gitLayer = (script: Partial<Git["Service"]>): Layer.Layer<Git> =>
   Layer.succeed(
@@ -130,8 +131,16 @@ export const gitLayer = (script: Partial<Git["Service"]>): Layer.Layer<Git> =>
       trackedIgnored: () => Effect.succeed([]),
       missing: () => Effect.succeed([]),
       show: unscripted("show"),
-      toplevel: unscripted("toplevel"),
+      locate: unscripted("locate"),
       ignoredUnder: () => Effect.succeed([]),
+      index: () => Effect.succeed({}),
+      head: () => Effect.succeed(Option.none()),
+      treeDiff: () => Effect.succeed([]),
+      treeBlobs: () => Effect.succeed({}),
+      blob: unscripted("blob"),
+      unstaged: () => Effect.succeed([]),
+      staged: () => Effect.succeed([]),
+      hashObjects: unscripted("hashObjects"),
       ...script
     })
   )

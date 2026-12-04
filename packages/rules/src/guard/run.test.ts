@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { Files } from "../platform/index.ts"
+import { Effect, Layer } from "effect"
+import { Files, GitFailed } from "../platform/index.ts"
+import { filesLayer, gitLayer, processLayer } from "../platform/testing/index.ts"
 import { run } from "./index.ts"
 import {
   CLAUDE_SESSION,
@@ -9,12 +11,13 @@ import {
   patchCall,
   payload,
   project,
+  ROOT,
   stateFile,
   toolCall,
   withEnv
 } from "./testing/index.ts"
 
-const files = { "package.json": "{}\n", "src/a/index.ts": "export {}\n" }
+const files = { "package.json": "{}\n", "src/a/index.ts": "export {}\n", "src/a/a.test.ts": "it()\n" }
 const env = withEnv({ STANDARD_OWNS: OWNS })
 const inProject = (check = () => ({ stdout: "", stderr: "", code: 0 })) =>
   Effect.provide(project(files, { absolute: { [OWNS]: "src/**\n" }, check }))
@@ -72,12 +75,84 @@ describe("run: dispatch", () => {
       expect(output.stderr).toContain("the check runner broke")
     }).pipe(env, inProject(() => { throw new Error("the check runner broke") })))
 
+  it.effect("outside a git repository, the guard says to run git init, not pnpm install", () =>
+    Effect.gen(function*() {
+      const output = yield* run(["claude", "stop"], payload("claude-stop"))
+      expect(output.code).toBe(2)
+      expect(output.stderr).toContain("guard failed: fatal: not a git repository")
+      expect(output.stderr).toContain("run git init in the project")
+      expect(output.stderr).not.toContain("pnpm install")
+    }).pipe(
+      env,
+      Effect.provide(Layer.mergeAll(
+        gitLayer({
+          locate: () =>
+            Effect.fail(new GitFailed({ args: ["rev-parse"], message: "fatal: not a git repository (or any of the parent directories): .git" }))
+        }),
+        filesLayer({}),
+        processLayer(() => ({ stdout: "", stderr: "", code: 0 }))
+      ))
+    ))
+
   it.effect("an invalid session id blocks: guard failed", () =>
     Effect.gen(function*() {
       const output = yield* run(["claude", "stop"], payload("claude-stop", { session_id: "../x" }))
       expect(output.code).toBe(2)
       expect(output.stderr).toContain("isn't [A-Za-z0-9_-]")
     }).pipe(env, inProject()))
+})
+
+describe("run: Codex patches", () => {
+  const owningLib = Effect.provide(project(files, { absolute: { [OWNS]: "lib/**\n" } }))
+
+  it.effect("an Add over an existing test is blocked, as an Update of it is", () =>
+    Effect.gen(function*() {
+      const add = yield* run(["codex", "pre-edit"], patchCall("*** Begin Patch\n*** Add File: src/a/a.test.ts\n+it.skip()\n*** End Patch"))
+      expect(add.code).toBe(2)
+      expect(add.stderr).toContain("src/a/a.test.ts (Tests)")
+      const update = yield* run(["codex", "pre-edit"], patchCall("*** Begin Patch\n*** Update File: src/a/a.test.ts\n@@\n-it()\n+it.skip()\n*** End Patch"))
+      expect(update.code).toBe(2)
+    }).pipe(env, owningLib))
+
+  it.effect("a header with a trailing space is classified like one without", () =>
+    Effect.gen(function*() {
+      for (const header of ["*** Update File: tsconfig.json", "*** Update File: tsconfig.json "]) {
+        const output = yield* run(["codex", "pre-edit"], patchCall(`*** Begin Patch\n${header}\n@@\n-x\n+y\n*** End Patch`))
+        expect(output.code).toBe(2)
+        expect(output.stderr).toContain("tsconfig.json (Config)")
+      }
+    }).pipe(env, owningLib))
+})
+
+describe("run: Claude's permission mode", () => {
+  const person = Effect.provide(project(files))
+  const write = { file_path: "/project/package.json", content: "{\"x\":1}\n" }
+
+  it.effect("bypassing permissions, a protected edit blocks instead of asking, and nothing is recorded as asked", () =>
+    Effect.gen(function*() {
+      const output = yield* run(["claude", "pre-edit"], payload("claude-write", { tool_input: write, permission_mode: "bypassPermissions" }))
+      expect(output.code).toBe(2)
+      expect(output.stderr).toContain("Blocked: package.json (Config)")
+      expect(output.stderr).toContain("Claude Code is bypassing permissions")
+      expect(yield* (yield* Files).read(stateFile(CLAUDE_SESSION))).toContain("\"asked\":[]")
+    }).pipe(withEnv(), person))
+
+  it.effect("in the default mode, it asks", () =>
+    Effect.gen(function*() {
+      const output = yield* run(["claude", "pre-edit"], payload("claude-write", { tool_input: write, permission_mode: "default" }))
+      expect(output.code).toBe(0)
+      expect(JSON.parse(output.stdout)).toMatchObject({ hookSpecificOutput: { permissionDecision: "ask" } })
+    }).pipe(withEnv(), person))
+})
+
+describe("run: the guard's private folder", () => {
+  it.effect("records go under $XDG_RUNTIME_DIR/standard-guard when it is set", () =>
+    Effect.gen(function*() {
+      yield* run(["claude", "session-start"], payload("claude-session-start"))
+      const sha = createHash("sha1").update(ROOT).digest("hex")
+      expect(yield* (yield* Files).exists(`/run/user/1000/standard-guard/${sha}/${CLAUDE_SESSION}.json`)).toBe(true)
+      expect(yield* (yield* Files).exists(stateFile(CLAUDE_SESSION))).toBe(false)
+    }).pipe(withEnv({ XDG_RUNTIME_DIR: "/run/user/1000" }), Effect.provide(project(files))))
 })
 
 describe("run: the lazy start", () => {

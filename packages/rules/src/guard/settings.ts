@@ -1,6 +1,7 @@
-import { tmpdir } from "node:os"
-import { resolve } from "node:path"
+import { homedir, tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 import { Config, Effect, Option } from "effect"
+import { currentUser } from "../platform/index.ts"
 import { GuardFailed } from "./model.ts"
 
 /**
@@ -14,8 +15,32 @@ const setting = (name: string) =>
 /** STANDARD_OWNS: the absolute path of a file of Owns globs; unset means a person at the keyboard. */
 export const ownsFile = setting("STANDARD_OWNS")
 
-/** Where session records live: $TMPDIR, else the system's temporary folder. */
-export const tempRoot = setting("TMPDIR").pipe(Config.map(Option.getOrElse(() => tmpdir())))
+/**
+ * The guard's private folder for session records, the user's own: $XDG_RUNTIME_DIR/standard-guard, else
+ * standard-guard-<uid> in $TMPDIR or the system's temporary folder.
+ */
+export const stateRoot = Effect.gen(function*() {
+  const runtime = yield* setting("XDG_RUNTIME_DIR")
+  if (Option.isSome(runtime)) {
+    return join(resolve(runtime.value), "standard-guard")
+  }
+  const temp = Option.getOrElse(yield* setting("TMPDIR"), () => tmpdir())
+  return join(resolve(temp), `standard-guard-${currentUser() ?? "user"}`)
+})
+
+/**
+ * The harnesses' own settings folders for the user: Claude Code's ($CLAUDE_CONFIG_DIR, and ~/.claude) and Codex's
+ * ($CODEX_HOME, and ~/.codex).
+ */
+export const harnessFolders = Effect.gen(function*() {
+  const home = Option.getOrElse(yield* setting("HOME"), () => homedir())
+  const claude = yield* setting("CLAUDE_CONFIG_DIR")
+  const codex = yield* setting("CODEX_HOME")
+  return {
+    claude: [...Option.toArray(claude), join(home, ".claude")].map((dir) => resolve(dir)),
+    codex: [...Option.toArray(codex), join(home, ".codex")].map((dir) => resolve(dir))
+  }
+})
 
 /** STANDARD_CHECK: the shell command whose exit 0 means done. */
 export const checkCommand = setting("STANDARD_CHECK").pipe(Config.map(Option.getOrElse(() => "pnpm check && pnpm test")))

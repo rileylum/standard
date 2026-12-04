@@ -1,7 +1,10 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Option, Result } from "effect"
+import { filesLayer } from "../platform/testing/index.ts"
 import { Decision, GuardEvent, operations, parseCodex as parse, renderCodex as render } from "./index.ts"
 import { CODEX_SESSION, patchCall, payload } from "./testing/index.ts"
+
+const files = Effect.provide(filesLayer({ "/project/b.txt": "old\n" }))
 
 describe("codex adapter: parse", () => {
   it.effect("SessionStart and Stop carry the session; Stop reads stop_hook_active", () =>
@@ -13,7 +16,7 @@ describe("codex adapter: parse", () => {
         GuardEvent.Stop({ session: CODEX_SESSION, cwd: "/project", continuing: false })
       )
       expect(yield* parse("stop", payload("codex-stop", { stop_hook_active: true }))).toMatchObject({ continuing: true })
-    }))
+    }).pipe(files))
 
   it.effect("the recorded apply_patch: Add is a create with the + lines, Update an update with no next text", () =>
     Effect.gen(function*() {
@@ -24,16 +27,17 @@ describe("codex adapter: parse", () => {
           edits: [
             { path: "/project/a.txt", kind: "create", next: Option.some("hi\n") },
             { path: "/project/b.txt", kind: "update", next: Option.none() }
-          ]
+          ],
+          canAsk: false
         })
       )
-    }))
+    }).pipe(files))
 
   it.effect("Delete is a delete", () =>
     Effect.gen(function*() {
       const event = yield* parse("pre-edit", patchCall("*** Begin Patch\n*** Delete File: src/old.ts\n*** End Patch\n"))
       expect(event).toMatchObject({ edits: [{ path: "/project/src/old.ts", kind: "delete", next: Option.none() }] })
-    }))
+    }).pipe(files))
 
   it.effect("Update with Move to is a delete of the old path and a create of the new one", () =>
     Effect.gen(function*() {
@@ -44,12 +48,35 @@ describe("codex adapter: parse", () => {
           { path: "/project/package.json", kind: "create", next: Option.none() }
         ]
       })
-    }))
+    }).pipe(files))
+
+  it.effect("header paths are trimmed, as Codex reads them: a trailing space can't dodge the policy", () =>
+    Effect.gen(function*() {
+      const patch = "*** Begin Patch\n*** Update File: tsconfig.json \n@@\n-x\n+y\n*** Delete File:  old.ts\n*** End Patch"
+      expect(yield* parse("pre-edit", patchCall(patch))).toMatchObject({
+        edits: [
+          { path: "/project/tsconfig.json", kind: "update" },
+          { path: "/project/old.ts", kind: "delete" }
+        ]
+      })
+    }).pipe(files))
+
+  it.effect("an Add or a Move onto a file that is there is an update: apply_patch writes over it", () =>
+    Effect.gen(function*() {
+      const add = "*** Begin Patch\n*** Add File: b.txt\n+new\n*** End Patch"
+      expect(yield* parse("pre-edit", patchCall(add))).toMatchObject({
+        edits: [{ path: "/project/b.txt", kind: "update", next: Option.some("new\n") }]
+      })
+      const move = "*** Begin Patch\n*** Update File: a.txt\n*** Move to: b.txt \n@@\n-x\n+y\n*** End Patch"
+      expect(yield* parse("pre-edit", patchCall(move))).toMatchObject({
+        edits: [{ path: "/project/a.txt", kind: "delete" }, { path: "/project/b.txt", kind: "update" }]
+      })
+    }).pipe(files))
 
   it.effect("a shell call edits nothing", () =>
     Effect.gen(function*() {
       expect(yield* parse("pre-edit", payload("codex-bash"))).toMatchObject({ edits: [] })
-    }))
+    }).pipe(files))
 
   it.effect("a malformed patch fails: the guard can't read it", () =>
     Effect.gen(function*() {
@@ -57,7 +84,7 @@ describe("codex adapter: parse", () => {
       expect(error.message).toContain("guard can't read this patch")
       const unterminated = yield* parse("pre-edit", patchCall("*** Begin Patch\n*** Add File: a\n+x")).pipe(Effect.flip)
       expect(unterminated.message).toContain("guard can't read this patch")
-    }))
+    }).pipe(files))
 })
 
 describe("operations", () => {
@@ -79,7 +106,9 @@ describe("codex adapter: render", () => {
     const asked = render(Decision.Ask({ reason: "sure?" }))
     expect(asked).toMatchObject({ stdout: "", code: 2 })
     expect(asked.stderr).toMatch(/^Blocked: sure\?\n/u)
-    expect(asked.stderr).toContain("make it yourself outside the session, or set STANDARD_OWNS")
+    // Decision 4 (fix 2): make it yourself, or use Claude Code; never "set STANDARD_OWNS".
+    expect(asked.stderr).toContain("To make the change, make it yourself, or make it in Claude Code, which asks you first.")
+    expect(asked.stderr).not.toContain("STANDARD_OWNS")
     expect(asked.stderr).not.toContain("Approve")
     expect(render(Decision.Allow())).toEqual({ stdout: "", stderr: "", code: 0 })
   })

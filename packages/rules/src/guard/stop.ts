@@ -2,21 +2,22 @@ import { join, resolve } from "node:path"
 import { Effect, Option } from "effect"
 import { BASELINE_FILE, decode as decodeBaseline } from "../baseline/index.ts"
 import { MAP_FILE } from "../map/index.ts"
-import { Files, Process } from "../platform/index.ts"
+import { Files, Git, Process } from "../platform/index.ts"
 import { Decision } from "./model.ts"
 import type { SessionState } from "./model.ts"
-import { baselineFailures, changedPaths, pathFailures } from "./integrity.ts"
+import { baselineFailures, changedPaths, copyFailures, guardedCopy, pathFailures } from "./integrity.ts"
+import type { Copies, IntegrityInput } from "./integrity.ts"
 import { canonical, under } from "./paths.ts"
-import { digest, load, save, snapshot, textOf } from "./session.ts"
-import type { Session } from "./session.ts"
+import { fingerprint, hashOf, load, save, textOf, tree } from "./session.ts"
+import type { Session, Tree } from "./session.ts"
 import { checkCommand, maxRounds, stuckPath } from "./settings.ts"
 import { describe, recordStuck } from "./stuck.ts"
 import type { Failures } from "./stuck.ts"
 
 /**
- * Stop (design 5.3): skip when nothing changed since the start or the last pass; otherwise the integrity diff and the
- * check, both every time, then pass, or block for up to STANDARD_STOP_ROUNDS failing stops, and on the one after that
- * write the stuck file and let the session end.
+ * Stop (design 5.3): skip when nothing changed since the start or the last pass; otherwise the integrity diff, and
+ * only when that holds the check, then pass, or block for up to STANDARD_STOP_ROUNDS failing stops, and on the one
+ * after that write the stuck file and let the session end.
  */
 
 /** The ADRs the baseline names now, each checked: a file inside the root. */
@@ -32,31 +33,68 @@ const adrsInside = Effect.fnUntraced(function*(root: string, baseline: string | 
   return new Set(inside)
 })
 
-const integrity = Effect.fnUntraced(function*(root: string, state: SessionState, now: Readonly<Record<string, string>>) {
+/** The blob an index entry ("<mode> <blob> <stage>") stages; a conflicted path's stages stay as they are. */
+const stagedBlob = (entry: string): string => (entry.includes(",") ? entry : entry.split(" ")[1] ?? entry)
+
+/** git's copies of the protected paths whose staged or committed copy changed since the start (integrity.ts). */
+const copiesOf = Effect.fnUntraced(function*(root: string, input: IntegrityInput) {
+  const git = yield* Git
+  const { now, start } = input
+  const staged = changedPaths(start.index, now.index).filter((rel) => guardedCopy(rel, input))
+  const moved = now.head === start.head
+    ? []
+    : yield* git.treeDiff(root, Option.fromNullishOr(start.head), Option.fromNullishOr(now.head))
+  const committed = moved.filter((rel) => guardedCopy(rel, input))
+  const paths = [...new Set([...staged, ...committed])]
+  const files = yield* Files
+  const present = yield* Effect.filter(paths, (rel) => files.isFile(join(root, rel)))
+  const worktreeBlobs = yield* git.hashObjects(root, present)
+  const index = Object.fromEntries(staged.flatMap((rel) => Option.toArray(Option.fromNullishOr(now.index[rel])).map((entry) => [rel, stagedBlob(entry)])))
+  const head = now.head === null ? {} : yield* git.treeBlobs(root, now.head, committed)
+  const maps = yield* Effect.forEach([index[MAP_FILE], head[MAP_FILE]].filter((id) => id !== undefined), (id) =>
+    git.blob(root, id).pipe(Effect.map((text) => [id, text] as const)))
+  const copies: Copies = {
+    staged,
+    committed,
+    index,
+    head,
+    start: start.head === null ? {} : yield* git.treeBlobs(root, start.head, paths),
+    worktree: Object.fromEntries(present.map((rel, at) => [rel, worktreeBlobs[at] ?? ""])),
+    maps: Object.fromEntries(maps)
+  }
+  return copies
+})
+
+const integrity = Effect.fnUntraced(function*(root: string, state: SessionState, now: Tree) {
   const stuck = under(root, yield* canonical(yield* stuckPath(root)))
-  const paths = pathFailures({
+  const input: IntegrityInput = {
     owns: Option.fromNullishOr(state.owns?.globs),
-    start: state.snapshot,
+    start: state,
     now,
-    approved: state.approved,
     map: { start: state.map ?? undefined, now: (yield* textOf(join(root, MAP_FILE))) ?? undefined },
     exempt: new Set(Option.toArray(stuck))
-  })
-  if (!changedPaths(state.snapshot, now).includes(BASELINE_FILE)) {
-    return paths
+  }
+  const failures = [...pathFailures(input), ...copyFailures(input, yield* copiesOf(root, input))]
+  if (!changedPaths(state.snapshot, now.files).includes(BASELINE_FILE)) {
+    return failures
   }
   const baseline = yield* textOf(join(root, BASELINE_FILE))
   const inside = yield* adrsInside(root, baseline)
-  return [...paths, ...baselineFailures(state.baseline, baseline, (adr) => inside.has(adr))]
+  return [...failures, ...baselineFailures(input, baseline, (adr) => inside.has(adr))]
 })
 
-/** Runs the check in the root with sh -c: none when it passes, else its exit code and output. */
+/**
+ * Runs the check in the root with sh -c: none when it passes, else its exit code and output. A check that can't
+ * start fails the same way (code null), so it uses up rounds rather than blocking every stop.
+ */
 const runCheck = Effect.fnUntraced(function*(root: string) {
   const command = yield* checkCommand
-  const result = yield* (yield* Process).run("sh", ["-c", command], root)
-  return result.code === 0
-    ? Option.none()
-    : Option.some({ command, code: result.code, output: `${result.stdout}${result.stderr}` })
+  return yield* (yield* Process).run("sh", ["-c", command], root).pipe(
+    Effect.map((result) =>
+      result.code === 0 ? Option.none() : Option.some({ command, code: result.code, output: `${result.stdout}${result.stderr}` })
+    ),
+    Effect.catchTag("ProcessFailed", (error) => Effect.succeed(Option.some({ command, code: null, output: error.message })))
+  )
 })
 
 /**
@@ -68,13 +106,17 @@ const withPerson = (stuck: string): string =>
   `is theirs), tell them what fails and what you need. To end the turn before the guard lets it, write ${stuck} ` +
   "saying the same, and stop."
 
-/** A failing stop: append to a stuck file that exists, block while rounds remain, else write the stuck file. */
+/**
+ * A failing stop: if the session wrote the stuck file (it isn't the one there at the start), add this stop's failures
+ * to it and allow; else block while rounds remain, and after that write the stuck file and allow.
+ */
 const failed = Effect.fnUntraced(function*(session: Session, failures: Failures, max: number) {
   const stuck = yield* stuckPath(session.root)
-  const files = yield* Files
-  if (yield* files.exists(stuck)) {
+  const written = yield* hashOf(stuck)
+  const ours = written !== null && written !== session.state.stuck
+  if (ours) {
     // The agent wrote it: it gave up on purpose, so this stop goes through with its failures on record.
-    yield* recordStuck(stuck, failures, session.state.rounds)
+    yield* recordStuck(stuck, failures, session.state.rounds, true)
     yield* save(session)
     return Decision.Allow()
   }
@@ -86,7 +128,8 @@ const failed = Effect.fnUntraced(function*(session: Session, failures: Failures,
         (session.state.owns === null ? withPerson(stuck) : `Fix it and stop again. If you can't, write ${stuck} saying why, and stop.`)
     })
   }
-  yield* recordStuck(stuck, failures, session.state.rounds)
+  yield* recordStuck(stuck, failures, session.state.rounds, false)
+  // The file just written is the session's own: later failing stops add to it.
   yield* save(session)
   return Decision.Allow()
 })
@@ -96,15 +139,18 @@ export const stop = Effect.fnUntraced(function*(id: string, cwd: string, continu
   const loaded = yield* load(id, cwd)
   // The count is of failing stops in a row: a stop that doesn't follow a blocked one starts over.
   const session: Session = continuing ? loaded : { ...loaded, state: { ...loaded.state, rounds: 0 } }
-  const now = yield* snapshot(session.root)
-  const current = digest(now)
+  const now = yield* tree(session.root)
+  const current = fingerprint(now)
   if (current === session.state.passed) {
     yield* save(session)
     return Decision.Allow()
   }
+  const found = yield* integrity(session.root, session.state, now)
   const failures: Failures = {
-    integrity: yield* integrity(session.root, session.state, now),
-    check: yield* runCheck(session.root)
+    integrity: found,
+    // Integrity first: a check run with a changed package.json would run the agent's script before the Block.
+    check: found.length > 0 ? Option.none() : yield* runCheck(session.root),
+    lazy: session.state.lazy
   }
   if (failures.integrity.length === 0 && Option.isNone(failures.check)) {
     yield* save({ ...session, state: { ...session.state, passed: current, rounds: 0 } })

@@ -59,6 +59,23 @@ describe("Files", () => {
       expect(answers).toEqual([true, true, false, false])
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
+  it.effect("privateFolder makes a folder only its owner can use, narrows one of the user's own, and refuses a link", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const files = yield* Files
+      const dir = yield* fs.makeTempDirectoryScoped()
+      const modeOf = (path: string) => fs.stat(path).pipe(Effect.map((info) => info.mode & 0o777))
+      yield* files.privateFolder(`${dir}/a/standard-guard`)
+      expect(yield* modeOf(`${dir}/a/standard-guard`)).toBe(0o700)
+      yield* fs.makeDirectory(`${dir}/open`)
+      yield* fs.chmod(`${dir}/open`, 0o755)
+      yield* files.privateFolder(`${dir}/open`)
+      expect(yield* modeOf(`${dir}/open`)).toBe(0o700)
+      yield* fs.symlink(`${dir}/open`, `${dir}/link`)
+      const error = yield* Effect.flip(files.privateFolder(`${dir}/link`))
+      expect(error.message).toContain("has to be a folder of your own that no one else can use")
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("refuses to write through a symbolic link, at the file or at its folder, and leaves the target alone", () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem
@@ -110,6 +127,49 @@ describe("Git", () => {
       expect([...(yield* git.trackedIgnored(root, "git"))].sort()).toEqual(["src/platform/index.ts"])
       expect(yield* git.trackedIgnored(root, ".ignore")).toEqual(["src/platform/index.ts"])
     }).pipe(Effect.provide(realLayer)))
+
+  it.effect("answers the index, HEAD, tree and blob queries the guard's Stop compares", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const git = yield* Git
+      const files = yield* Files
+      const process = yield* Process
+      const run = (...args: ReadonlyArray<string>) => process.run("git", args, root)
+      const start = Option.getOrThrow(yield* git.head(root))
+      const indexed = (yield* git.index(root))["standard.json"] ?? ""
+      expect(indexed).toMatch(/^100644 [0-9a-f]{40} 0$/u)
+      const blob = indexed.split(" ")[1] ?? ""
+      expect(yield* git.treeBlobs(root, start, ["standard.json", "nope.json"])).toEqual({ "standard.json": blob })
+      expect(yield* git.blob(root, blob)).toBe(yield* files.read(`${root}/standard.json`))
+      expect(yield* git.hashObjects(root, ["standard.json"])).toEqual([blob])
+
+      yield* files.write(`${root}/standard.json`, "{}\n")
+      expect([yield* git.unstaged(root), yield* git.staged(root)]).toEqual([["standard.json"], []])
+      yield* run("add", "standard.json")
+      expect([yield* git.unstaged(root), yield* git.staged(root)]).toEqual([[], ["standard.json"]])
+      yield* run("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "x")
+      const next = yield* git.head(root)
+      expect(yield* git.treeDiff(root, Option.some(start), next)).toEqual(["standard.json"])
+      expect((yield* git.treeDiff(root, Option.none(), Option.some(start))).length).toBeGreaterThan(1)
+
+      const located = yield* git.locate(`${root}/src`)
+      expect(located).toEqual({ toplevel: located.toplevel, gitDir: `${located.toplevel}/.git`, commonDir: `${located.toplevel}/.git` })
+      const outside = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped())
+      expect((yield* Effect.flip(git.locate(outside))).message).toContain("not a git repository")
+      expect(yield* git.head(outside).pipe(Effect.flip, Effect.map((error) => error._tag))).toBe("GitFailed")
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("before the first commit there is no HEAD, and everything in the index is staged", () =>
+    Effect.gen(function*() {
+      const dir = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped())
+      const process = yield* Process
+      yield* process.run("git", ["init", "--quiet"], dir)
+      yield* (yield* Files).write(`${dir}/a.txt`, "a\n")
+      yield* process.run("git", ["add", "a.txt"], dir)
+      const git = yield* Git
+      expect(yield* git.head(dir)).toEqual(Option.none())
+      expect(yield* git.staged(dir)).toEqual(["a.txt"])
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
   it.effect("seenFiles leaves out a tracked file deleted from the tree without staging the deletion", () =>
     Effect.gen(function*() {
