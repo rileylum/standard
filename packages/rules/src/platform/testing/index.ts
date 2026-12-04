@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Context, Effect, Layer, Ref, Schema } from "effect"
@@ -41,10 +42,12 @@ export const processLayer = (respond: Respond): Layer.Layer<Process | ProcessCal
 
 const prefix = (dir: string) => (dir.endsWith("/") ? dir : `${dir}/`)
 
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
+
 /**
  * An in-memory Files holding the given path → content map: a path it holds is a file, and one that only begins the
- * paths of others is a folder. links maps a symbolic link's path to its target, for realPath; reads don't follow
- * them, so give a linked file's content under the path that's read.
+ * paths of others is a folder. links maps a symbolic link's path to its target, for realPath and hash; reads don't
+ * follow them, so give a linked file's content under the path that's read.
  */
 export const filesLayer = (
   initial: Readonly<Record<string, string>>,
@@ -82,6 +85,25 @@ export const filesLayer = (
           const link = Object.keys(links).find((from) => path === from || path.startsWith(prefix(from)))
           return Effect.succeed(link === undefined ? path : `${links[link] ?? link}${path.slice(link.length)}`)
         },
+        rename: (from, to) =>
+          Ref.get(store).pipe(
+            Effect.flatMap((files) => {
+              const content = files.get(from)
+              return content === undefined
+                ? Effect.die(new Error(`filesLayer: no file ${from}`))
+                : Ref.set(store, new Map([...files].filter(([key]) => key !== from)).set(to, content))
+            })
+          ),
+        hash: (path) =>
+          Ref.get(store).pipe(
+            Effect.flatMap((files) => {
+              const target = links[path]
+              const content = target ?? files.get(path)
+              return content === undefined
+                ? Effect.die(new Error(`filesLayer: no file ${path}`))
+                : Effect.succeed(sha256(content))
+            })
+          ),
         tempDirectory: Effect.succeed("/tmp/files-layer")
       })
     })
@@ -92,7 +114,8 @@ const unscripted = (method: string) => () =>
 
 /**
  * A Git whose methods are the given scripts; any other method fails with GitFailed, except hasCommit, which by default
- * says every ref exists, and trackedIgnored and missing, which by default find no tracked file ignored or deleted.
+ * says every ref exists, trackedIgnored and missing, which by default find no tracked file ignored or deleted, and
+ * ignoredUnder, which by default finds no ignored file.
  */
 export const gitLayer = (script: Partial<Git["Service"]>): Layer.Layer<Git> =>
   Layer.succeed(
@@ -107,6 +130,8 @@ export const gitLayer = (script: Partial<Git["Service"]>): Layer.Layer<Git> =>
       trackedIgnored: () => Effect.succeed([]),
       missing: () => Effect.succeed([]),
       show: unscripted("show"),
+      toplevel: unscripted("toplevel"),
+      ignoredUnder: () => Effect.succeed([]),
       ...script
     })
   )

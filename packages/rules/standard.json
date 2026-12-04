@@ -19,6 +19,7 @@
     },
     "edges": { "path": "src/edges", "mayUse": ["acl/fallow", "findings", "map", "platform"] },
     "findings": { "path": "src/findings", "mayUse": [] },
+    "guard": { "path": "src/guard", "mayUse": ["baseline", "map", "platform"], "entries": ["src/guard/main.ts"] },
     "main": {
       "path": "src/main.ts",
       "mayUse": ["acl/effect-tsgo", "acl/fallow", "acl/oxlint", "acl/tsgo", "cli", "map", "platform"]

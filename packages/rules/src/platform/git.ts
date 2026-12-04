@@ -28,6 +28,10 @@ export class Git extends Context.Service<Git, {
   readonly missing: (root: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
   /** Tracked files that an ignore rule from source matches, though git still tracks them. */
   readonly trackedIgnored: (root: string, source: IgnoreSource) => Effect.Effect<ReadonlyArray<string>, GitFailed>
+  /** The absolute path of the working tree that holds cwd, from git rev-parse --show-toplevel. */
+  readonly toplevel: (cwd: string) => Effect.Effect<string, GitFailed>
+  /** Untracked files under dir (relative to root) that an ignore rule hides, each listed on its own. */
+  readonly ignoredUnder: (root: string, dir: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
   /** The file's content at ref, or none when the file does not exist there. */
   readonly show: (root: string, ref: string, path: string) => Effect.Effect<Option.Option<string>, GitFailed>
 }>()("@standard/rules/platform/Git") {
@@ -77,6 +81,9 @@ export class Git extends Context.Service<Git, {
             "--ignored",
             source === "git" ? "--exclude-standard" : "--exclude-per-directory=.ignore"
           ]),
+        toplevel: (cwd) => git(cwd, ["rev-parse", "--show-toplevel"]).pipe(Effect.map((out) => out.trim())),
+        ignoredUnder: (root, dir) =>
+          paths(root, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", dir]),
         show: (root, ref, path) =>
           git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).pipe(
             Effect.andThen(exec(root, ["cat-file", "-e", `${ref}:./${path}`])),

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { Context, Effect, FileSystem, Layer, Path, Schema } from "effect"
 import type { Scope } from "effect"
 
@@ -20,6 +21,13 @@ export class Files extends Context.Service<Files, {
   readonly list: (dir: string) => Effect.Effect<ReadonlyArray<string>, FileError>
   /** The path with every symbolic link resolved. */
   readonly realPath: (path: string) => Effect.Effect<string, FileError>
+  /** Moves the file to `to`, replacing any file there: a write to a temporary file plus a rename is atomic. */
+  readonly rename: (from: string, to: string) => Effect.Effect<void, FileError>
+  /**
+   * The sha256 of the file's bytes, as hex. A symbolic link hashes the text of its target, without following it,
+   * and a folder (git lists a submodule as one entry) hashes as "dir".
+   */
+  readonly hash: (path: string) => Effect.Effect<string, FileError>
   /** A new empty folder outside the project, removed when the scope closes: for files a tool insists on writing. */
   readonly tempDirectory: Effect.Effect<string, FileError, Scope.Scope>
 }>()("@standard/rules/platform/Files") {
@@ -80,9 +88,23 @@ export class Files extends Context.Service<Files, {
         }).pipe(Effect.mapError(fail(dir)))
 
       const realPath = (target: string) => fs.realPath(target).pipe(Effect.mapError(fail(target)))
+      const rename = (from: string, to: string) => fs.rename(from, to).pipe(Effect.mapError(fail(from)))
+      const hash = (target: string) =>
+        fs.lstat(target).pipe(
+          Effect.flatMap((info) => {
+            if (info.type === "Directory") {
+              return Effect.succeed("dir")
+            }
+            const bytes = info.type === "SymbolicLink"
+              ? fs.readLink(target).pipe(Effect.map((text) => new TextEncoder().encode(text)))
+              : fs.readFile(target)
+            return bytes.pipe(Effect.map((data) => createHash("sha256").update(data).digest("hex")))
+          }),
+          Effect.mapError(fail(target))
+        )
       const tempDirectory = fs.makeTempDirectoryScoped({ prefix: "standard-check-" }).pipe(Effect.mapError(fail("temp directory")))
 
-      return Files.of({ read, write, exists, isFile, list, realPath, tempDirectory })
+      return Files.of({ read, write, exists, isFile, list, realPath, rename, hash, tempDirectory })
     })
   )
 }

@@ -5,6 +5,7 @@ import { inside, isFileModule, sortedNames, StandardMap } from "./schema.ts"
 
 export { renderConfig, toEdgesConfig, toFallowConfig, zoneOwner } from "./fallow.ts"
 export { missingEntries } from "./problems.ts"
+export { narrows } from "./narrows.ts"
 export type { StandardMap } from "./schema.ts"
 
 /**
