@@ -299,7 +299,7 @@ standard upgrade adds findings you accept, run it yourself, with an ADR saying w
 
 Every hook command wraps the guard so that if it can't run (no `node_modules`, a crash) every edit and stop is
 blocked with "guard unavailable: run pnpm install". The guard runs only in a git repository: outside one, every edit
-and stop is blocked too (Codex says "guard unavailable" there as well), so run `git init` (no commit needed). Codex
+and stop is blocked too, so run `git init` (no commit needed). Codex
 runs a project's hooks only once you trust them, one time
 per project: trust the project when Codex offers, then open `/hooks` in Codex, review the guard's three Codex hooks
 (session start, before an edit, stop; Codex has no after-edit hook) and trust them. Until then Codex runs unguarded.
