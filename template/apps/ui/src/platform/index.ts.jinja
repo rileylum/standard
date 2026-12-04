@@ -16,12 +16,13 @@ const statusOf = (cause: unknown): number | undefined =>
     ? cause.response.status
     : undefined
 
-/** What the UI shows for a status from a server that answered. */
-const refused = (status: number): string => `The server refused the request (${status}).`
+/** What the UI shows for a status from a server that answered: a 4xx refused the request, a 5xx failed on it. */
+const answered = (status: number): string =>
+  status >= 500 ? `The server failed (${status}).` : `The server refused the request (${status}).`
 
 /**
  * The message the UI shows for a failed call: UNREACHABLE when no server answered (no connection, or a proxy that got
- * no answer), the status when the server refused the request, else the error's own message.
+ * no answer), the status when the server refused the request (4xx) or failed on it (5xx), else the error's own message.
  */
 const messageOf = (error: RpcClientError.RpcClientError): string =>
   Match.value(error.reason).pipe(
@@ -31,7 +32,7 @@ const messageOf = (error: RpcClientError.RpcClientError): string =>
       }
       const status = reason.kind === "StatusCodeError" ? statusOf(reason.cause) : undefined
       if (status !== undefined) {
-        return GATEWAY_NO_ANSWER.has(status) ? UNREACHABLE : refused(status)
+        return GATEWAY_NO_ANSWER.has(status) ? UNREACHABLE : answered(status)
       }
       return error.message
     }),

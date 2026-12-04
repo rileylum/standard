@@ -49,6 +49,12 @@ describe("ui/platform", () => {
       expect(yield* greetAt(`http://127.0.0.1:${port}/rpc`)).toBe("The server refused the request (413).")
     }).pipe(Effect.scoped))
 
+  it.effect("a server that answers 500 → \"The server failed (500).\"", () =>
+    Effect.gen(function*() {
+      const port = yield* answeringWith(500)
+      expect(yield* greetAt(`http://127.0.0.1:${port}/rpc`)).toBe("The server failed (500).")
+    }).pipe(Effect.scoped))
+
   it.effect("a proxy's 502 (Vite's, when the server is down) → \"Can't reach the server.\"", () =>
     Effect.gen(function*() {
       const port = yield* answeringWith(502)
@@ -60,7 +66,7 @@ describe("ui/platform", () => {
       // Outside a page, a relative URL can't be sent: the request never leaves, so no server is to blame.
       const message = yield* greetAt("/rpc")
       expect(message).not.toBe("Can't reach the server.")
-      expect(message).not.toMatch(/^The server refused/)
+      expect(message).not.toMatch(/^The server (refused|failed)/)
       expect(message).not.toBe("")
     }))
 })

@@ -169,8 +169,10 @@ interface RawPost {
   readonly body: string
   /** Sent in two chunks with no Content-Length. */
   readonly chunked?: boolean
-  /** The address to connect to: 127.0.0.1 unless set. */
+  /** The address to connect to: 127.0.0.1 unless set (postStatus), or localhost (postText). */
   readonly address?: string
+  /** POST unless set (postText only). */
+  readonly method?: string
 }
 
 export const postStatus = (port: string, { address, body, chunked, headers, path }: RawPost): Effect.Effect<number | "closed"> =>
@@ -189,19 +191,30 @@ export const postStatus = (port: string, { address, body, chunked, headers, path
     }
   })
 
+/** A response as postText reads it: status, headers (lower-case names) and body. */
+interface TextResponse {
+  readonly status: number
+  readonly headers: Readonly<Record<string, string | ReadonlyArray<string> | undefined>>
+  readonly body: string
+}
+
 /**
- * A POST to localhost, as a browser on the page's URL sends it (either address family), with its status and body;
- * fails when nothing answers, so it can be retried while the server starts.
+ * A POST (or another method) to localhost, as a browser on the page's URL sends it (either address family), with its
+ * status, headers and body; fails when nothing answers, so it can be retried while the server starts.
  */
-export const postText = (port: string, { body, headers, path }: RawPost) =>
-  Effect.callback<{ readonly status: number; readonly body: string }, string>((resume) => {
-    const req = request({ host: "localhost", port, path, method: "POST", headers }, (response) => {
+export const postText = (port: string, { address, body, headers, method, path }: RawPost) =>
+  Effect.callback<TextResponse, string>((resume) => {
+    const req = request({ host: address ?? "localhost", port, path, method: method ?? "POST", headers }, (response) => {
       const chunks: Array<Buffer> = []
       response.on("data", (chunk: Buffer) => chunks.push(chunk))
       response.on("end", () =>
-        resume(Effect.succeed({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") })))
+        resume(Effect.succeed({
+          status: response.statusCode ?? 0,
+          headers: response.headers,
+          body: Buffer.concat(chunks).toString("utf8")
+        })))
     })
-    req.on("error", (error) => resume(Effect.fail(`POST ${path} on ${port}: ${error.message}`)))
+    req.on("error", (error) => resume(Effect.fail(`${method ?? "POST"} ${path} on ${port}: ${error.message}`)))
     req.end(body)
   })
 

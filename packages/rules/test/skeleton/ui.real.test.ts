@@ -12,7 +12,8 @@ import {
   rulesOf,
   runOnce,
   SKELETON_NAME,
-  startProcess
+  startProcess,
+  write
 } from "../support/index.ts"
 
 /**
@@ -24,6 +25,79 @@ import {
 class Project extends Context.Service<Project, string>()("skeleton-ui/Project") {
   static readonly layer = Layer.effect(Project, renderSkeleton())
 }
+
+/** One Hello request in RpcSerialization.layerJson's wire format, as the page's client sends it. */
+const HELLO_CALL = `{"_tag":"Request","id":"0","tag":"Hello","payload":{"name":"probe"},"headers":[]}`
+
+/**
+ * Starts the rendered server and Vite (node_modules/.bin/vite, so the finaliser kills Vite itself) with env on free
+ * ports, both killed when the scope closes, and returns Vite's port once its proxy has reached the server.
+ */
+const serveThroughVite = (env: Record<string, string>) =>
+  Effect.gen(function*() {
+    const root = yield* Project
+    const serverPort = String(yield* freePort)
+    const vitePort = String(yield* freePort)
+    // Vite gets only HOST (when set) and PORT, so its proxy aims at where the server listens.
+    yield* startProcess("node", ["apps/server/src/main.ts"], root, { ...env, PORT: serverPort })
+    yield* startProcess("node_modules/.bin/vite", ["--port", vitePort, "--strictPort"], `${root}/apps/ui`, { ...env, PORT: serverPort })
+    const answer = yield* greetViaVite(vitePort).pipe(
+      Effect.filterOrFail((response) => response.status === 200, (response) => `status ${response.status}`),
+      Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 })
+    )
+    return { vitePort, answer }
+  })
+
+/** What the page's HelloClient sends: its own origin, JSON, to the path its RPC client posts to. */
+const greetViaVite = (vitePort: string) =>
+  postText(vitePort, {
+    path: "/rpc/",
+    headers: { origin: `http://localhost:${vitePort}`, "content-type": "application/json" },
+    body: HELLO_CALL
+  })
+
+const greetsThroughVite = (env: Record<string, string>) =>
+  Effect.gen(function*() {
+    const { answer } = yield* serveThroughVite(env)
+    expect(answer.body).toContain("\"greeting\":\"Hello, probe!\"")
+  })
+
+/** A page on another localhost origin asks to POST JSON to the RPC: no CORS grant, while the page's own POST works. */
+const refusesForeignPreflight = Effect.gen(function*() {
+  const { vitePort } = yield* serveThroughVite({})
+  const preflight = yield* postText(vitePort, {
+    method: "OPTIONS",
+    path: "/rpc/",
+    headers: {
+      origin: "http://evil.localhost",
+      "access-control-request-method": "POST",
+      "access-control-request-headers": "content-type"
+    },
+    body: ""
+  })
+  expect(preflight.headers["access-control-allow-origin"]).toBeUndefined()
+  const own = yield* greetViaVite(vitePort)
+  expect(own.body).toContain("\"greeting\":\"Hello, probe!\"")
+})
+
+/** Each config gets one type error at a package root: check names exactly that file, and exits 1. */
+const typeChecksToolConfigs = Effect.gen(function*() {
+  const root = yield* Project
+  const fs = yield* FileSystem.FileSystem
+  const typeError = "export const notANumber: number = \"x\"\n"
+  const existing = "apps/ui/vite.config.ts"
+  for (const file of [existing, "protocol/probe.config.ts", "apps/ui/probe.config.mts"]) {
+    const restore = file === existing
+      ? git(root, ["checkout", "--", file]).pipe(Effect.asVoid)
+      : fs.remove(`${root}/${file}`).pipe(Effect.orDie)
+    yield* file === existing ? append(root, file, typeError) : write(root, file, typeError)
+    // Put back before the expectations, so a failing one still leaves the project as it was.
+    const run = yield* check(root, ["--format", "json"]).pipe(Effect.ensuring(restore))
+    const errors = findingsOf(run).filter((finding) => finding.rule === "type-error").map((finding) => finding.file)
+    expect({ file, errors }).toEqual({ file, errors: [file] })
+    expect(run.code).toBe(1)
+  }
+})
 
 layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excludeTestServices: true })("the template's UI", (it) => {
   it.effect("pnpm check → no errors, and every warning is effect:unstableApiUsage", () =>
@@ -53,35 +127,16 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
     }), 120_000)
 
   it.effect("pnpm dev's shape: a browser's POST through Vite's proxy reaches the server and gets Hello, probe!", () =>
-    Effect.gen(function*() {
-      const root = yield* Project
-      const serverPort = String(yield* freePort)
-      const vitePort = String(yield* freePort)
-      // Both are killed when the test's scope closes. Vite gets only PORT, so its proxy aims at its default host.
-      yield* startProcess("node", ["apps/server/src/main.ts"], root, { PORT: serverPort })
-      yield* startProcess("node_modules/.bin/vite", ["--port", vitePort, "--strictPort"], `${root}/apps/ui`, { PORT: serverPort })
-      // What the page's HelloClient sends: its own origin, JSON, to the path its RPC client posts to.
-      const browser = { origin: `http://localhost:${vitePort}`, "content-type": "application/json" }
-      // One Hello request in RpcSerialization.layerJson's wire format, as the page's client sends it.
-      const call = `{"_tag":"Request","id":"0","tag":"Hello","payload":{"name":"probe"},"headers":[]}`
-      // Retried while Vite and the server start: until Vite answers, and until its proxy reaches the server.
-      const answer = yield* postText(vitePort, { path: "/rpc/", headers: browser, body: call }).pipe(
-        Effect.filterOrFail((response) => response.status === 200, (response) => `status ${response.status}`),
-        Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 })
-      )
-      expect(answer.body).toContain("\"greeting\":\"Hello, probe!\"")
-    }), 60_000)
+    greetsThroughVite({}), 60_000)
 
-  it.effect("a type error in apps/ui/vite.config.ts → ts:type-error (tool configs are type-checked)", () =>
-    Effect.gen(function*() {
-      const root = yield* Project
-      const file = "apps/ui/vite.config.ts"
-      yield* Effect.addFinalizer(() => git(root, ["checkout", "--", file]).pipe(Effect.asVoid))
-      yield* append(root, file, "export const notANumber: number = \"x\"\n")
-      const run = yield* check(root, ["--format", "json"])
-      expect(findingsOf(run).filter((finding) => finding.rule === "type-error").map((finding) => finding.file)).toEqual([file])
-      expect(run.code).toBe(1)
-    }), 120_000)
+  it.effect("HOST=::1 for both: Vite's proxy aims at http://[::1]:<port>, and the page still gets Hello, probe!", () =>
+    greetsThroughVite({ HOST: "::1" }), 60_000)
+
+  it.effect("Vite answers no CORS preflight: another localhost origin gets no Access-Control-Allow-Origin", () =>
+    refusesForeignPreflight, 60_000)
+
+  it.effect("a type error in a tool config at a package root → ts:type-error, for .ts and .mts (tool configs are type-checked)", () =>
+    typeChecksToolConfigs, 240_000)
 
   it.effect(`ui/hello importing @${SKELETON_NAME}/server → fallow:unresolved-import`, () =>
     Effect.gen(function*() {
