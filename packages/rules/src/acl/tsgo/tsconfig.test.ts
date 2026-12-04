@@ -258,8 +258,20 @@ describe("acl/tsgo --showConfig recordings", () => {
 
 const ShownJson = Schema.fromJsonString(Shown)
 
+/**
+ * Shown as tsgo writes it: --showConfig keeps only the compiler options it knows, so every compilerOptions key is an
+ * option name (TypeScript 7.0.2 drops unknown keys such as "\t", "\\" and "notAnOption": probed 2026-12-04). The
+ * arbitrary keeps to that because Node 24.13's own JSON.parse misreads a one-character escaped key ("\t", "\u0000")
+ * as "\\" once it has parsed an object of the same shape with the key "\\" (Node 26 reads it right), which failed
+ * this property (seed -3836230923538047) on keys tsgo never writes. Nested values keep any key: tsgo passes them on.
+ */
+const ShownByTsgo = Schema.Struct({
+  ...Shown.fields,
+  compilerOptions: Schema.optionalKey(Schema.Record(Schema.String.check(Schema.isPattern(/^[A-Za-z]+$/u)), Schema.Json))
+})
+
 describe("acl/tsgo --showConfig properties", () => {
-  it.prop("the --showConfig Schema round-trips through JSON", { config: Shown }, ({ config }) => {
+  it.prop("the --showConfig Schema round-trips through JSON", { config: ShownByTsgo }, ({ config }) => {
     // Compared as JSON: the arbitrary can generate -0, which JSON writes as 0.
     const json = Schema.encodeSync(ShownJson)(config)
     expect(Schema.encodeSync(ShownJson)(Schema.decodeUnknownSync(ShownJson)(json))).toBe(json)
