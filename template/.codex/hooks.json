@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$(git rev-parse --show-toplevel)/node_modules/@standard/rules/dist/guard/main.js\" codex session-start; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s"
+            "command": "r=$(git rev-parse --show-toplevel 2>/dev/null) || { echo \"guard: not a git repository: run git init (no commit needed), then try again\" >&2; exit 2; }; node \"$r/node_modules/@standard/rules/dist/guard/main.js\" codex session-start; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s"
           }
         ]
       }
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$(git rev-parse --show-toplevel)/node_modules/@standard/rules/dist/guard/main.js\" codex pre-edit; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s"
+            "command": "r=$(git rev-parse --show-toplevel 2>/dev/null) || { echo \"guard: not a git repository: run git init (no commit needed), then try again\" >&2; exit 2; }; node \"$r/node_modules/@standard/rules/dist/guard/main.js\" codex pre-edit; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s"
           }
         ]
       }
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$(git rev-parse --show-toplevel)/node_modules/@standard/rules/dist/guard/main.js\" codex stop; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s",
+            "command": "r=$(git rev-parse --show-toplevel 2>/dev/null) || { echo \"guard: not a git repository: run git init (no commit needed), then try again\" >&2; exit 2; }; node \"$r/node_modules/@standard/rules/dist/guard/main.js\" codex stop; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s",
             "timeout": 900
           }
         ]

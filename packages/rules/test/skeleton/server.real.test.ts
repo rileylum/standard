@@ -42,6 +42,8 @@ type HookEvent = "SessionStart" | "PreToolUse" | "PostToolUse" | "Stop"
 interface GuardEnv {
   readonly owns?: ReadonlyArray<string>
   readonly check?: string
+  /** The session's folder: the harness runs the hook there and sends it as the payload's cwd (the project unless given). */
+  readonly cwd?: string
 }
 
 const HOOK_FILES: Record<Harness, string> = { claude: ".claude/settings.json", codex: ".codex/hooks.json" }
@@ -62,8 +64,9 @@ const hookCommand = (root: string, harness: Harness, event: HookEvent) =>
 const collect = (stream: Stream.Stream<Uint8Array, unknown>) => stream.pipe(Stream.decodeText(), Stream.mkString)
 
 /**
- * Runs the rendered hook file's command for an event as the harness does: sh -c in the project, the payload on stdin,
- * CLAUDE_PROJECT_DIR set for Claude, and the guard's settings in the environment (STANDARD_CHECK=true unless given).
+ * Runs the rendered hook file's command for an event as the harness does: sh -c in the session's folder (the project
+ * unless given), the payload on stdin, CLAUDE_PROJECT_DIR set for Claude, and the guard's settings in the environment
+ * (STANDARD_CHECK=true unless given).
  */
 const hook = (harness: Harness, event: HookEvent, payload: object, env: GuardEnv = {}) =>
   Effect.gen(function*() {
@@ -86,11 +89,12 @@ const hook = (harness: Harness, event: HookEvent, payload: object, env: GuardEnv
       STANDARD_STUCK: "",
       STANDARD_STOP_ROUNDS: ""
     }
-    const input = Stream.make(new TextEncoder().encode(JSON.stringify({ cwd: root, hook_event_name: event, ...payload })))
+    const cwd = env.cwd ?? root
+    const input = Stream.make(new TextEncoder().encode(JSON.stringify({ cwd, hook_event_name: event, ...payload })))
     return yield* Effect.scoped(Effect.gen(function*() {
       const handle = yield* spawner.spawn(
         ChildProcess.make("sh", ["-c", yield* hookCommand(root, harness, event)], {
-          cwd: root,
+          cwd,
           env: harness === "claude" ? { ...vars, CLAUDE_PROJECT_DIR: root } : vars,
           extendEnv: true,
           stdin: input
@@ -227,9 +231,24 @@ const stagedAtStop = Effect.gen(function*() {
 /** Outside a git repository → a hook blocks, saying to run git init. */
 const outsideGit = Effect.gen(function*() {
     const temp = yield* GuardTemp
-    const run = yield* hook("claude", "Stop", { ...stopping("no-git"), cwd: temp })
+    const run = yield* hook("claude", "Stop", stopping("no-git"), { cwd: temp })
     expect(run.code).toBe(2)
     expect(run.stderr).toContain("run git init")
+  })
+
+/** Codex runs its hooks in the session's folder: outside a git repository, each one blocks saying to run git init. */
+const outsideGitCodex = Effect.gen(function*() {
+    const temp = yield* GuardTemp
+    const runs = [
+      yield* hook("codex", "SessionStart", sessionStart("no-git-codex"), { cwd: temp }),
+      yield* hook("codex", "PreToolUse", codexUpdate("no-git-codex", "apps/server/src/hello/index.ts"), { cwd: temp }),
+      yield* hook("codex", "Stop", stopping("no-git-codex"), { cwd: temp })
+    ]
+    for (const run of runs) {
+      expect(run.code).toBe(2)
+      expect(run.stderr).toContain("not a git repository: run git init (no commit needed)")
+      expect(run.stderr).not.toContain("guard unavailable")
+    }
   })
 
 /** with its dist gone, every pre-edit and stop command exits 2 with guard unavailable. */
@@ -449,6 +468,8 @@ layer(Layer.provideMerge(Layer.mergeAll(Project.layer, GuardTemp.layer), realLay
   it.effect("guard: a weakened test staged, with the working tree put back → Stop exits 2 naming the staged copy", () => stagedAtStop, 60_000)
 
   it.effect("guard: outside a git repository → a hook exits 2 saying to run git init", () => outsideGit, 60_000)
+
+  it.effect("guard: outside a git repository → each Codex hook exits 2 saying to run git init", () => outsideGitCodex, 60_000)
 
   it.effect("guard: with its dist gone, every pre-edit and stop command exits 2 with guard unavailable", () => failsClosed, 60_000)
 })
