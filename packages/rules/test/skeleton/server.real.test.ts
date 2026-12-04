@@ -81,6 +81,20 @@ const servesOnIpv6Loopback = Effect.gen(function*() {
   expect(status).toBe(200)
 })
 
+/** HOST=" 127.0.0.1": the server binds the trimmed value its loopback check read, and answers there. */
+const servesOnTrimmedHost = Effect.gen(function*() {
+  const root = yield* Project
+  const port = String(yield* freePort)
+  yield* startProcess("node", ["apps/server/src/main.ts"], root, { HOST: " 127.0.0.1", PORT: port })
+  const own = { "content-type": "application/json", host: `127.0.0.1:${port}` }
+  // Retried while the server starts: "closed" until it listens.
+  const status = yield* postStatus(port, { path: "/rpc", headers: own, body: HELLO_CALL }).pipe(
+    Effect.filterOrFail((answer) => answer !== "closed", () => "not listening yet"),
+    Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 40 })
+  )
+  expect(status).toBe(200)
+})
+
 /** HOST=0.0.0.0: the server refuses to start, and says where a project changes that. */
 const refusesNonLoopback = Effect.gen(function*() {
   const run = yield* runOnce("node", ["apps/server/src/main.ts"], yield* Project, { HOST: "0.0.0.0", PORT: String(yield* freePort) })
@@ -91,15 +105,17 @@ const refusesNonLoopback = Effect.gen(function*() {
   expect(output).toContain("apps/server/src/platform/")
 })
 
+/** The project pins @standard/rules at the tag it was rendered from, in Copier's answers and in package.json. */
+const pinsItsTag = Effect.gen(function*() {
+  const root = yield* Project
+  const tag = yield* skeletonTag
+  expect(yield* read(`${root}/.copier-answers.yml`)).toContain(`_commit: ${tag}\n`)
+  const manifest = JSON.parse(yield* read(`${root}/package.json`))
+  expect(manifest.devDependencies["@standard/rules"]).toMatch(new RegExp(`#${tag}&path:packages/rules$`))
+})
+
 layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excludeTestServices: true })("the template's server", (it) => {
-  it.effect("the project pins @standard/rules at the tag it was rendered from", () =>
-    Effect.gen(function*() {
-      const root = yield* Project
-      const tag = yield* skeletonTag
-      expect(yield* read(`${root}/.copier-answers.yml`)).toContain(`_commit: ${tag}\n`)
-      const manifest = JSON.parse(yield* read(`${root}/package.json`))
-      expect(manifest.devDependencies["@standard/rules"]).toMatch(new RegExp(`#${tag}&path:packages/rules$`))
-    }))
+  it.effect("the project pins @standard/rules at the tag it was rendered from", () => pinsItsTag)
 
   it.effect("pnpm check → no errors, and every warning is effect:unstableApiUsage", () =>
     Effect.gen(function*() {
@@ -157,6 +173,9 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
 
   it.effect("HOST=::1 → the server listens on ::1, and a request to it with its own Host gets 200", () =>
     servesOnIpv6Loopback, 60_000)
+
+  it.effect("HOST=\" 127.0.0.1\" → the server starts on the trimmed value and a Hello call gets 200", () =>
+    servesOnTrimmedHost, 60_000)
 
   it.effect("HOST=0.0.0.0 → the server exits non-zero: it serves loopback only, and LAN serving is apps/server/src/platform/'s change", () =>
     refusesNonLoopback, 60_000)

@@ -25,6 +25,14 @@ describe("server/platform", () => {
       expect(HttpServer.formatAddress(server.address)).toBe(`http://127.0.0.1:${port}`)
     }).pipe(Effect.scoped))
 
+  it.effect("HOST=\" 127.0.0.1\" → the server listens on the trimmed value it checked, 127.0.0.1", () =>
+    Effect.gen(function*() {
+      const port = yield* freePort
+      const config = ConfigProvider.layer(ConfigProvider.fromUnknown({ HOST: " 127.0.0.1", PORT: String(port) }))
+      const server = yield* HttpServer.HttpServer.pipe(Effect.provide(layer.pipe(Layer.provide(config))))
+      expect(HttpServer.formatAddress(server.address)).toBe(`http://127.0.0.1:${port}`)
+    }).pipe(Effect.scoped))
+
   it.effect("HOST=0.0.0.0 → the server refuses to start: LAN or container serving is the project's own change", () =>
     Effect.gen(function*() {
       const port = yield* freePort

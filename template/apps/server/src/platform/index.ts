@@ -20,13 +20,15 @@ class ServerConfig extends Context.Service<ServerConfig, {
   readonly host: string
   readonly port: number
 }>()("server/platform/ServerConfig") {
-  /** HOST, or 127.0.0.1; any HOST but localhost, 127.0.0.1 or ::1 fails with HostNotLoopback. PORT, or 3000. */
+  /** HOST, trimmed and lower-cased, or 127.0.0.1; any HOST but localhost, 127.0.0.1 or ::1 fails with HostNotLoopback. PORT, or 3000. */
   static readonly layer = Layer.effect(
     ServerConfig,
     Effect.gen(function*() {
-      const host = yield* Config.String("HOST").pipe(Config.withDefault("127.0.0.1"))
-      if (!LOOPBACK_HOSTS.includes(host.trim().toLowerCase())) {
-        return yield* new HostNotLoopback({ host })
+      const raw = yield* Config.String("HOST").pipe(Config.withDefault("127.0.0.1"))
+      // The value checked is the value bound: " 127.0.0.1" and "LOCALHOST" bind as 127.0.0.1 and localhost.
+      const host = raw.trim().toLowerCase()
+      if (!LOOPBACK_HOSTS.includes(host)) {
+        return yield* new HostNotLoopback({ host: raw })
       }
       const port = yield* Config.Port("PORT").pipe(Config.withDefault(3000))
       return ServerConfig.of({ host, port })
