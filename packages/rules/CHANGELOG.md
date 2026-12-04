@@ -53,22 +53,32 @@ Rules and the package:
   files (`.standard/fallow*.json`, `pnpm-lock.yaml`, `dist/`, `*.tsbuildinfo`, `node_modules/`,
   `.copier-answers.yml`), the baseline and git's own files (`.git/`) are never edited by hand; `standard.json` may
   always be narrowed from the session start's map, and widened only when owned; config (`package.json`,
-  `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.{ts,mts,cts,js,mjs,cjs}`, `.gitignore`), the guard's own
-  wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`), tests (`*.{test,spec}.*` for every extension Vitest
-  runs, `testing/`, `fixtures/`, `test/`) and ADRs only when owned, though a test or ADR absent at the session's
-  start may always be created. With an Owns list, the harnesses' own settings (`~/.claude/settings*.json`, and
-  `config.toml` and the hooks in `~/.codex/`) are blocked too. With no Owns list, Claude Code asks the person
+  `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.{ts,mts,cts,js,mjs,cjs}`, `.npmrc`, `.pnpmfile.cjs`, and
+  `.gitignore` and `.ignore` in any folder), the guard's own wiring (`.claude/`, `.codex/`, `AGENTS.md`,
+  `CLAUDE.md`), tests (`*.{test,spec}.*` for every extension Vitest runs, and `__snapshots__/`, `testing/`,
+  `fixtures/` and `test/` folders at any depth) and ADRs only when owned, though a test or ADR absent at the
+  session's start may always be created. With an Owns list, the harnesses' own settings (`~/.claude/settings*.json`,
+  and `config.toml` and the hooks in `~/.codex/`) are blocked too. With no Owns list, Claude Code asks the person
   (and refuses in its bypassPermissions mode, which can't ask), and Codex refuses, saying to make the change
   yourself or in Claude Code. A protected file changed since the start without approval is refused rather than
-  asked about, so approving an edit can't approve that change too.
-- At Stop, the guard compares every file git sees, and git's index and HEAD, with the session's start, so a change
-  made by any route (a shell command, or a copy staged or committed and then put back) is caught. It fails the
-  stop on a protected change that wasn't allowed or approved, on a widened map, and on any baseline count that
-  grew, saying how to put each file back. Only then does it run the check, so a changed script never runs before
-  the Block. A failing stop, a check that can't start included, is blocked up to 3 times in a row ("round n of
-  3"); the 4th writes `stuck.md` with the reason and lets the session end. A stuck file the agent writes ends the
-  turn too; one left from before the session doesn't. A turn that changed nothing since the start or the last pass
-  runs no check, but a session whose start the guard didn't see runs it at its first stop.
+  asked about, so approving an edit can't approve that change too. An edit the guard can't read is refused: a Codex
+  patch it can't parse, or a Claude Code edit tool whose input doesn't decode (MultiEdit included).
+- The session's git root is pinned when it starts: its record is keyed by the session id, and every later hook
+  judges paths, compares and runs the check at that root, whatever working folder its payload names (a `git init`
+  in a subfolder and a `cd` into it change nothing). A record a later hook makes takes its root from
+  `CLAUDE_PROJECT_DIR` in Claude Code, else from that hook's working folder.
+- At Stop, the guard compares every file git sees (and the ignore files git hides, a `.gitignore` that ignores
+  itself included), and git's index and HEAD, with the session's start, so a change made by any route (a shell
+  command, or a copy staged or committed and then put back) is caught. It fails the stop on a protected change that
+  wasn't allowed or approved, on a widened map, and on any baseline count that grew, in the working tree, the
+  index or a new commit, Owns or not, saying how to put each file back and telling the agent to leave a change the
+  person made and tell them. Only then does it run the check, so a changed script never runs before the Block. A
+  failing stop, a check that can't start or a git error while comparing included, is blocked up to 3 times in a
+  row ("round n of 3"); the 4th writes `stuck.md` with the reason and lets the session end. A stuck file the agent
+  writes ends the turn too; one left from before the session doesn't. Every stop let through with the work still
+  failing shows the person a message (the hook's `systemMessage`; `codex exec` doesn't print it). A turn that
+  changed nothing since the start or the last pass runs no check, but a session whose start the guard didn't see
+  runs it at its first stop.
 - The guard's environment, for callers that drive a session: `STANDARD_OWNS` (absolute path to a file of Owns
   globs, one per line, relative to the git root; read once at session start; the file itself can't be edited;
   unset means an interactive session), `STANDARD_CHECK` (the shell command whose exit 0 means done; default
@@ -86,11 +96,14 @@ The project template:
   blocks with "guard unavailable: run pnpm install".
 - `stuck.md` is git-ignored.
 - `AGENTS.md` gains a "Guards" section: what's protected and why, that interactive sessions ask before config and
-  test edits, Codex's one-time step (trust the project, then review the hooks with `/hooks`), and that baseline
-  entries after a standard upgrade are written by the person, with `pnpm exec check --save-baseline --rule <id> --adr …`.
+  test edits, Codex's one-time step (trust the project, then review the hooks with `/hooks`), that baseline
+  entries after a standard upgrade are written by the person, with
+  `pnpm exec check --save-baseline --rule <id> --adr …`, and that the person's own protected changes (a baseline
+  save, `copier update`) belong between sessions.
 - `pnpm test:real` in this repo runs the rendered project's committed hook commands on recorded payloads: blocks,
-  asks (and the refusal when Claude Code bypasses permissions), the Stop rounds, a weakened test staged and put
-  back, the stuck file, a folder outside git and the fail-closed wrapper.
+  asks (and the refusal when Claude Code bypasses permissions), the Stop rounds and the message when the guard
+  gives up, a weakened test staged and put back, a session that moved into a repository made inside the project,
+  a nested `.gitignore` that hides itself, the stuck file, a folder outside git and the fail-closed wrapper.
 
 ## 0.2.0 — 2026-12-03
 
