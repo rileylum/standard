@@ -138,6 +138,9 @@ loops forever.
   between sessions or through the prompt.
 - `codex exec` prints no hook output, so a stop the guard lets through with the work still failing tells no one
   there; a driver reads `stuck.md`.
+- The root is the one the session started in, whatever folder a later hook runs from. A Claude subagent working in
+  its own git worktree (under `.claude/worktrees/`) shares the session, so its edits are judged against the main
+  project, where `.claude/` is the guard's wiring: every one is blocked. Run such work in its own session instead.
 - A shell edit is caught at Stop, not when it happens.
 - Stop hashes every file git sees and reads git's index and HEAD. That is small next to the check it gates, but it
   grows with the repo.
