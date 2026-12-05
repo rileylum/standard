@@ -42,8 +42,9 @@ export const processLayer = (respond: Respond): Layer.Layer<Process | ProcessCal
 const prefix = (dir: string) => (dir.endsWith("/") ? dir : `${dir}/`)
 
 /**
- * An in-memory Files holding the given path → content map. links maps a symbolic link's path to its target, for
- * realPath; reads don't follow them, so give a linked file's content under the path that's read.
+ * An in-memory Files holding the given path → content map: a path it holds is a file, and one that only begins the
+ * paths of others is a folder. links maps a symbolic link's path to its target, for realPath; reads don't follow
+ * them, so give a linked file's content under the path that's read.
  */
 export const filesLayer = (
   initial: Readonly<Record<string, string>>,
@@ -68,6 +69,7 @@ export const filesLayer = (
           Ref.get(store).pipe(
             Effect.map((files) => files.has(path) || [...files.keys()].some((key) => key.startsWith(prefix(path))))
           ),
+        isFile: (path) => Ref.get(store).pipe(Effect.map((files) => files.has(path))),
         list: (dir) =>
           Ref.get(store).pipe(
             Effect.map((files) =>

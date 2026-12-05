@@ -13,6 +13,6 @@ oxlint's built-in `no-console`, on everywhere and off under `**/platform/**` by 
 
 **Fix:** Log through a platform/ service and inject it where it's needed; only platform/ may touch console.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/no-console`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/no-console --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [platform-boundary](../../../adr/platform-boundary.md).

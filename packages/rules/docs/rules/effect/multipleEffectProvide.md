@@ -13,6 +13,6 @@ Reported by `effect-tsgo diagnostics` at **warning** severity (the @effect/tsgo 
 
 **Fix:** Merge the layers and call Effect.provide once.
 
-**Baselinable:** Yes: `check --save-baseline --rule effect:multipleEffectProvide`.
+**Baselinable:** Yes: `check --save-baseline --rule effect:multipleEffectProvide --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [effect-stack](../../adr/effect-stack.md).

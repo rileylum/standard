@@ -51,6 +51,8 @@ describe("suppressions.scan", () => {
       for (const finding of findings) {
         expect(finding).toMatchObject({ engine: "standard", rule: "inline-suppression", severity: "error" })
         expect(finding.fix).toContain("baseline")
+        // The baseline command it teaches names the ADR, which --rule requires.
+        expect(finding.fix).toContain("check --save-baseline --rule <id> --adr docs/adr/<name>.md")
       }
     }))
 

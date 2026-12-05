@@ -75,6 +75,8 @@ export const describeFailure = (failure: Failure): string =>
       CatalogInvalid: (error) => inFile(error._tag, error.file, error.message),
       BaselineInvalid: (error) => inFile(error._tag, error.file, error.message),
       SaveRefused: (error) => error.message,
+      AdrRequired: (error) => error.message,
+      AdrMissing: (error) => error.message,
       GrowthBaseMissing: (error) =>
         baseMissing(
           "The baseline growth check (on by default when CI is set)",
@@ -155,6 +157,10 @@ const flags = {
     Flag.optional,
     Flag.withDescription("With --save-baseline: replace only this rule's counts, e.g. oxlint:eslint/max-lines.")
   ),
+  adr: Flag.String("adr").pipe(
+    Flag.optional,
+    Flag.withDescription("With --save-baseline --rule: the ADR that says why the rule's findings are tolerated, e.g. docs/adr/legacy-big-files.md.")
+  ),
   failOnBaselineGrowth: Flag.Boolean("fail-on-baseline-growth").pipe(
     Flag.optional,
     Flag.withDescription("Fail when the baseline allows more than at the base ref. On by default when CI is set.")
@@ -170,20 +176,29 @@ interface Parsed {
   readonly base: string
   readonly saveBaseline: boolean
   readonly rule: Option.Option<string>
+  readonly adr: Option.Option<string>
   readonly failOnBaselineGrowth: Option.Option<boolean>
 }
 
-const toOptions = (parsed: Parsed, ci: boolean): Effect.Effect<Options, UsageError> =>
-  Option.isSome(parsed.rule) && !parsed.saveBaseline
-    ? Effect.fail(new UsageError({ message: "--rule only applies with --save-baseline." }))
-    : Effect.succeed({
-      root: resolve(parsed.root),
-      affected: parsed.affected,
-      base: parsed.base,
-      saveBaseline: parsed.saveBaseline,
-      rule: parsed.rule,
-      failOnBaselineGrowth: Option.getOrElse(parsed.failOnBaselineGrowth, () => ci)
-    })
+const toOptions = (parsed: Parsed, ci: boolean): Effect.Effect<Options, UsageError> => {
+  if (Option.isSome(parsed.rule) && !parsed.saveBaseline) {
+    return Effect.fail(new UsageError({ message: "--rule only applies with --save-baseline." }))
+  }
+  if (Option.isSome(parsed.adr) && (!parsed.saveBaseline || Option.isNone(parsed.rule))) {
+    return Effect.fail(new UsageError({
+      message: "--adr only applies with --save-baseline --rule <id>: it records the ADR that explains that rule's counts."
+    }))
+  }
+  return Effect.succeed({
+    root: resolve(parsed.root),
+    affected: parsed.affected,
+    base: parsed.base,
+    saveBaseline: parsed.saveBaseline,
+    rule: parsed.rule,
+    adr: parsed.adr,
+    failOnBaselineGrowth: Option.getOrElse(parsed.failOnBaselineGrowth, () => ci)
+  })
+}
 
 /** Runs one check: prints the findings (stdout) or the failure (stderr) and gives the exit code. */
 const checkOnce = (parsed: Parsed, deps: RunDeps): Effect.Effect<ExitCode, never, Process | Files | Git> =>

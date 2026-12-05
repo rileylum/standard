@@ -1,6 +1,6 @@
 ---
 id: standard:inline-suppression
-fix: Remove the comment and fix the finding it hides. If the rule is baselinable, baseline it instead (check --save-baseline --rule <id>) and record why in an ADR; if the rule is wrong for this code, change the rule in the standard.
+fix: Remove the comment and fix the finding it hides. If the rule is baselinable, baseline it instead with the ADR that says why (check --save-baseline --rule <id> --adr docs/adr/<name>.md); if the rule is wrong for this code, change the rule in the standard.
 adr: no-suppressions
 since: 0.1.0
 ---
@@ -24,7 +24,8 @@ The same words inside a string, a template literal or a regex are not comments a
 is scanned, also under `check --affected`: the scan is cheap, and a suppression anywhere hides a finding.
 
 **Fix:** delete the comment and fix what it was hiding. If the hidden finding's rule can be baselined (oxlint,
-fallow, Effect warnings), run `check --save-baseline --rule <id>` instead, and record the reason in an ADR. Type
+fallow, Effect warnings), write an ADR with the reason and run
+`check --save-baseline --rule <id> --adr docs/adr/<name>.md` instead. Type
 errors, Effect errors and `standard:*` findings can't be baselined: fix them. If the rule itself is wrong for this
 code, the change belongs in the standard, with an ADR.
 

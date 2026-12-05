@@ -13,6 +13,6 @@ oxlint's built-in `max-lines-per-function`, set to `max: 80` with `skipBlankLine
 
 **Fix:** Split the function into named steps of at most 80 lines each; blank lines and comments don't count.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/max-lines-per-function`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/max-lines-per-function --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [size-limits](../../../adr/size-limits.md).

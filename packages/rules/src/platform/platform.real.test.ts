@@ -48,6 +48,17 @@ describe("Files", () => {
       expect((yield* Effect.flip(files.read(`${dir}/nope`)))._tag).toBe("FileError")
     }).pipe(Effect.provide(realLayer)))
 
+  it.effect("isFile is true for a file and a link to one, and false for a folder or nothing", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const files = yield* Files
+      const dir = yield* fs.makeTempDirectoryScoped()
+      yield* files.write(`${dir}/docs/a.md`, "a")
+      yield* fs.symlink(`${dir}/docs/a.md`, `${dir}/link.md`)
+      const answers = yield* Effect.forEach(["docs/a.md", "link.md", "docs", "nope.md"], (path) => files.isFile(`${dir}/${path}`))
+      expect(answers).toEqual([true, true, false, false])
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
   it.effect("refuses to write through a symbolic link, at the file or at its folder, and leaves the target alone", () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem

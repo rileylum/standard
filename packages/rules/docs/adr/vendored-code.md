@@ -46,4 +46,4 @@ ours, and fixing them would break the byte-close copy this ADR keeps. So, as the
   the same change, and review sees the baseline's diff.
 - A finding that a re-sync adds in vendored code shows as baseline growth in CI, like any other.
 - The same rule applies to any later vendored code: copy it as it is, map it, and baseline it with a link to this
-  ADR.
+  ADR: `check --save-baseline --rule <id> --adr docs/adr/vendored-code.md`.

@@ -23,4 +23,4 @@ The oxlint preset sets, at error:
 
 - Code over a limit is split, not annotated: inline suppressions fail `check` (`standard:inline-suppression`).
 - Existing code that exceeds a limit when a project adopts the standard, or when a limit tightens, goes into the
-  project's baseline (`check --save-baseline --rule <id>`), so it doesn't break the build but can't grow.
+  project's baseline (`check --save-baseline --rule <id> --adr docs/adr/<name>.md`, the ADR saying why), so it doesn't break the build but can't grow.

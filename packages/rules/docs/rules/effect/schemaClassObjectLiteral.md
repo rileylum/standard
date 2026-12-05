@@ -13,6 +13,6 @@ Reported by `effect-tsgo diagnostics` at **warning** severity (the @effect/tsgo 
 
 **Fix:** Build the instance with the class (new or make) instead of an object literal.
 
-**Baselinable:** Yes: `check --save-baseline --rule effect:schemaClassObjectLiteral`.
+**Baselinable:** Yes: `check --save-baseline --rule effect:schemaClassObjectLiteral --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [effect-stack](../../adr/effect-stack.md).

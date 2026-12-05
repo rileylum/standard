@@ -13,6 +13,6 @@ Reported by `effect-tsgo diagnostics` at **warning** severity (the @effect/tsgo 
 
 **Fix:** Turn the Promise into an Effect with Effect.promise or Effect.tryPromise instead of returning it as a value.
 
-**Baselinable:** Yes: `check --save-baseline --rule effect:promiseInEffectSuccess`.
+**Baselinable:** Yes: `check --save-baseline --rule effect:promiseInEffectSuccess --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [effect-stack](../../adr/effect-stack.md).

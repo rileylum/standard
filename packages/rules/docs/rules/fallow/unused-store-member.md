@@ -11,7 +11,8 @@ url: https://fallow.tools/docs/rules/unused-store-member/
 Store member is never accessed by any consumer. Reported by fallow, which `check` runs with `fallow/base.json` and the config it generates
 from standard.json. The finding's own fix comes from fallow's suggested action when it has one.
 
-**Baselinable:** yes, as `check --save-baseline --rule fallow:unused-store-member`.
+**Baselinable:** yes, with an ADR saying why:
+`check --save-baseline --rule fallow:unused-store-member --adr docs/adr/<name>.md`.
 
 **Why:** [context-map](../../adr/context-map.md).
 

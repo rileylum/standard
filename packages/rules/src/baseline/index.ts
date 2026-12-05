@@ -1,3 +1,4 @@
+import { isAbsolute, relative, resolve } from "node:path"
 import { Effect, Option, Schema } from "effect"
 import { ruleId } from "../findings/index.ts"
 import type { Finding, Slack } from "../findings/index.ts"
@@ -14,10 +15,15 @@ const Count = Schema.Int.check(Schema.isGreaterThan(0))
 const Counts = Schema.Record(Schema.String, Schema.Record(Schema.String, Count))
 type Counts = typeof Counts.Type
 
-/** The baseline file: `{ version: 1, counts }`. */
+/** rule id → the ADR (a path relative to the root) that explains why the rule's counts are tolerated. */
+const Adrs = Schema.Record(Schema.String, Schema.String)
+type Adrs = typeof Adrs.Type
+
+/** The baseline file: `{ version: 1, counts, adrs? }`. */
 const Baseline = Schema.Struct({
   version: Schema.Literal(1),
-  counts: Counts
+  counts: Counts,
+  adrs: Schema.optionalKey(Adrs)
 })
 export type Baseline = typeof Baseline.Type
 
@@ -30,6 +36,18 @@ export class BaselineInvalid extends Schema.TaggedError<BaselineInvalid>()("Base
 
 /** A save under --affected: scoped findings would erase the counts of every file that wasn't checked. */
 export class SaveRefused extends Schema.TaggedError<SaveRefused>()("SaveRefused", {
+  message: Schema.String
+}) {}
+
+/** --save-baseline --rule without --adr: an exception has to name the ADR that explains it. */
+export class AdrRequired extends Schema.TaggedError<AdrRequired>()("AdrRequired", {
+  rule: Schema.String,
+  message: Schema.String
+}) {}
+
+/** --adr names no file, or one outside the project root. */
+export class AdrMissing extends Schema.TaggedError<AdrMissing>()("AdrMissing", {
+  adr: Schema.String,
   message: Schema.String
 }) {}
 
@@ -103,38 +121,136 @@ const normalise = (counts: Counts): Counts =>
     )
   )
 
+/** Each ADR kept only for a rule that still has counts, sorted; none at all is left out. */
+const normaliseAdrs = (counts: Counts, adrs: Adrs | undefined): Adrs | undefined => {
+  const kept = sorted(Object.fromEntries(Object.entries(adrs ?? {}).filter(([rule]) => counts[rule] !== undefined)))
+  return Object.keys(kept).length === 0 ? undefined : kept
+}
+
+/** The baseline in its stored shape: zero counts and empty rules dropped, ADRs only for rules with counts. */
+const normaliseBaseline = (counts: Counts, adrs: Adrs | undefined): Baseline => {
+  const kept = normalise(counts)
+  const explained = normaliseAdrs(kept, adrs)
+  return explained === undefined ? { version: 1, counts: kept } : { version: 1, counts: kept, adrs: explained }
+}
+
 interface SaveOptions {
-  /** Replace only this rule's counts and keep the others from previous. */
+  /** Replace only this rule's counts and keep the others from previous. Needs adr. */
   readonly rule?: string
+  /** With rule: the ADR that explains it, relative to root (or absolute, inside it). */
+  readonly adr?: string
+  /** The consumer root, absolute: where adr must exist. */
+  readonly root?: string
   /** The baseline being replaced; needed with rule. */
   readonly previous?: Baseline
   /** True under --affected: the save is refused. */
   readonly scoped?: boolean
 }
 
+const ADR_EXAMPLE = "docs/adr/<name>.md"
+
+/** Whether a path relative to the root leaves it (or is the root itself, which is no file). */
+const outside = (path: string): boolean => path === "" || path === ".." || path.startsWith("../") || isAbsolute(path)
+
+/**
+ * The ADR path to record for rule: adr relative to root, once it is known to name a file inside root (its real path
+ * too, so a link can't point outside), and a file, not a folder. Any name or extension is allowed.
+ */
+const checkAdr = Effect.fnUntraced(function*(
+  root: string,
+  rule: string,
+  adr: string | undefined
+): Effect.fn.Return<string, AdrRequired | AdrMissing | FileError, Files> {
+  if (adr === undefined) {
+    return yield* new AdrRequired({
+      rule,
+      message: `--save-baseline --rule ${rule} needs --adr ${ADR_EXAMPLE}: the ADR that says why this rule's findings ` +
+        `are tolerated. Write it, then run check --save-baseline --rule ${rule} --adr ${ADR_EXAMPLE}.`
+    })
+  }
+  const files = yield* Files
+  const absolute = resolve(root, adr)
+  const stored = relative(root, absolute)
+  if (outside(stored)) {
+    return yield* new AdrMissing({
+      adr,
+      message: `--adr ${adr} is outside the project root ${root}: the ADR must be one of the project's own files, ` +
+        `such as ${ADR_EXAMPLE}.`
+    })
+  }
+  if (!(yield* files.exists(absolute))) {
+    return yield* new AdrMissing({
+      adr,
+      message: `--adr ${adr}: no such file in ${root}. Write the ADR that says why ${rule}'s findings are tolerated ` +
+        "there first, then save again."
+    })
+  }
+  const real = yield* files.realPath(absolute)
+  if (outside(relative(yield* files.realPath(root), real))) {
+    return yield* new AdrMissing({
+      adr,
+      message: `--adr ${adr} links to a file outside the project root ${root}: the ADR must be one of the project's own files.`
+    })
+  }
+  if (!(yield* files.isFile(real))) {
+    return yield* new AdrMissing({
+      adr,
+      message: `--adr ${adr} isn't a file (a folder, say): name the ADR's own file, such as ${ADR_EXAMPLE}.`
+    })
+  }
+  return stored
+})
+
 /**
  * The baseline that covers exactly these findings. Zero counts are dropped, so a fixed finding leaves the
- * baseline when it's next saved. Findings that can't be baselined are never saved.
+ * baseline when it's next saved. Findings that can't be baselined are never saved. Saving one rule needs the ADR
+ * that explains it, and records it; saving every rule keeps the ADRs of the rules that remain.
  */
 export const save = (
   findings: ReadonlyArray<Finding>,
   options: SaveOptions = {}
-): Effect.Effect<Baseline, SaveRefused> => {
-  if (options.scoped === true) {
-    return Effect.fail(
-      new SaveRefused({
+): Effect.Effect<Baseline, SaveRefused | AdrRequired | AdrMissing | FileError, Files> =>
+  Effect.gen(function*() {
+    if (options.scoped === true) {
+      return yield* new SaveRefused({
         message: "--save-baseline can't run with --affected: it would drop the counts of every unchecked file. Run it without --affected."
       })
-    )
-  }
-  const current = tally(findings)
-  if (options.rule === undefined) {
-    return Effect.succeed({ version: 1, counts: normalise(current) })
-  }
-  const { [options.rule]: _replaced, ...kept } = options.previous?.counts ?? {}
-  const counts = current[options.rule] === undefined ? kept : { ...kept, [options.rule]: current[options.rule] ?? {} }
-  return Effect.succeed({ version: 1, counts: normalise(counts) })
-}
+    }
+    const current = tally(findings)
+    const previousAdrs = options.previous?.adrs
+    if (options.rule === undefined) {
+      return normaliseBaseline(current, previousAdrs)
+    }
+    const adr = yield* checkAdr(options.root ?? ".", options.rule, options.adr)
+    const { [options.rule]: _replaced, ...kept } = options.previous?.counts ?? {}
+    const counts = current[options.rule] === undefined ? kept : { ...kept, [options.rule]: current[options.rule] ?? {} }
+    return normaliseBaseline(counts, { ...previousAdrs, [options.rule]: adr })
+  })
+
+const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`
+
+/**
+ * standard:baseline-unexplained warnings, one per rule with counts whose ADR is unrecorded, or recorded but
+ * missing (exists says whether a recorded path names a file in the project).
+ */
+export const unexplained = (baseline: Baseline, exists: (adr: string) => boolean): ReadonlyArray<Finding> =>
+  Object.entries(normalise(baseline.counts)).flatMap(([rule, byFile]): ReadonlyArray<Finding> => {
+    const adr = baseline.adrs?.[rule]
+    if (adr !== undefined && exists(adr)) {
+      return []
+    }
+    const count = plural(Object.values(byFile).reduce((sum, n) => sum + n, 0), "baselined finding")
+    return [{
+      engine: "standard",
+      rule: "baseline-unexplained",
+      file: BASELINE_FILE,
+      severity: "warning",
+      message: adr === undefined
+        ? `${rule} has ${count} but no ADR.`
+        : `${rule} has ${count}, but its ADR ${adr} doesn't exist.`,
+      fix: `re-save it with --save-baseline --rule ${rule} --adr ${ADR_EXAMPLE}`
+    }]
+  })
 
 /**
  * standard:baseline-growth findings, one per (rule, file) whose count is higher now than at the base ref
@@ -245,7 +361,8 @@ export const standardVersionAt = Effect.fnUntraced(function*(
   return Option.some(named ?? installed)
 })
 
-const decodeBaseline = (file: string, text: string) =>
+/** A baseline file's text, decoded; file names it in the error. */
+export const decode = (file: string, text: string): Effect.Effect<Baseline, BaselineInvalid> =>
   Schema.decodeUnknownEffect(Schema.fromJsonString(Baseline))(text).pipe(
     Effect.mapError((error) => new BaselineInvalid({ file, message: error.message }))
   )
@@ -261,7 +378,7 @@ export const read = Effect.fnUntraced(function*(
   if (!(yield* files.exists(path))) {
     return empty
   }
-  return yield* decodeBaseline(BASELINE_FILE, yield* files.read(path))
+  return yield* decode(BASELINE_FILE, yield* files.read(path))
 })
 
 /** The consumer's baseline at ref, through git; no file there is the empty baseline. */
@@ -274,12 +391,12 @@ export const readAt = Effect.fnUntraced(function*(
   if (Option.isNone(text)) {
     return empty
   }
-  return yield* decodeBaseline(`${ref}:${BASELINE_FILE}`, text.value)
+  return yield* decode(`${ref}:${BASELINE_FILE}`, text.value)
 })
 
-/** The file's text: sorted keys, two-space indent, trailing newline, so saves diff cleanly. */
+/** The file's text: sorted keys, two-space indent, trailing newline, so saves diff cleanly; no adrs key when none. */
 export const encode = (baseline: Baseline): string =>
-  `${JSON.stringify({ version: baseline.version, counts: normalise(baseline.counts) }, null, 2)}\n`
+  `${JSON.stringify(normaliseBaseline(baseline.counts, baseline.adrs), null, 2)}\n`
 
 /** Writes the baseline to `<root>/.standard/baseline.json`. */
 export const write = (root: string, baseline: Baseline): Effect.Effect<void, FileError, Files> =>

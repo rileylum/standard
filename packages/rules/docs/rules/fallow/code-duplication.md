@@ -15,7 +15,7 @@ is one finding, and its message names the other copies.
 put the function in a module both may use; if there is none, choosing where it lives is a change to `standard.json`,
 reviewed as such.
 
-**Baselinable:** yes, as `check --save-baseline --rule fallow:code-duplication`.
+**Baselinable:** yes, as `check --save-baseline --rule fallow:code-duplication --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [context-map](../../adr/context-map.md).
 

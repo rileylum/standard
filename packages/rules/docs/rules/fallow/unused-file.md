@@ -22,7 +22,7 @@ a tool loads by path), declare it as an entry point: in `package.json`'s `main`,
 module's `entries` in `standard.json`, one existing file per line (no globs). Adding an entry widens the map, so it
 gets the review a new `mayUse` edge gets.
 
-**Baselinable:** yes, as `check --save-baseline --rule fallow:unused-file`.
+**Baselinable:** yes, as `check --save-baseline --rule fallow:unused-file --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [context-map](../../adr/context-map.md).
 

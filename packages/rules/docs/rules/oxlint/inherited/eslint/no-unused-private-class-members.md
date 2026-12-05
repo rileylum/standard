@@ -13,6 +13,7 @@ nkzw base it extends; the standard keeps it as they set it. The message is oxlin
 
 **Fix:** follow the rule's documentation: https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-unused-private-class-members.html
 
-**Baselinable:** yes, like every oxlint rule (`check --save-baseline --rule oxlint:eslint/no-unused-private-class-members`).
+**Baselinable:** yes, like every oxlint rule, with an ADR saying why:
+`check --save-baseline --rule oxlint:eslint/no-unused-private-class-members --adr docs/adr/<name>.md`.
 
 **Why:** [cloudflare-config](../../../../adr/cloudflare-config.md).

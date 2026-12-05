@@ -4,17 +4,19 @@ import type { NotAGitRepo } from "../affected/index.ts"
 import {
   apply,
   baselinable,
+  empty,
   read as readBaseline,
   readAt,
   save,
   slack as slackOf,
   standardVersionAt,
+  unexplained,
   write as writeBaseline,
   growth as growthAgainst,
   isNewSince
 } from "../baseline/index.ts"
 import { SaveRefused } from "../baseline/index.ts"
-import type { Baseline, BaselineInvalid } from "../baseline/index.ts"
+import type { AdrMissing, AdrRequired, Baseline, BaselineInvalid } from "../baseline/index.ts"
 import { load } from "../catalog/index.ts"
 import type { Catalog, CatalogInvalid, MissingCatalogEntry } from "../catalog/index.ts"
 import { check as checkEdges } from "../edges/index.ts"
@@ -57,6 +59,8 @@ export interface Options {
   readonly saveBaseline: boolean
   /** With saveBaseline: replace only this rule's counts. */
   readonly rule: Option.Option<string>
+  /** With rule: the ADR that explains it, relative to the root. */
+  readonly adr: Option.Option<string>
   readonly failOnBaselineGrowth: boolean
 }
 
@@ -119,6 +123,8 @@ export type PipelineFailure =
   | MissingCatalogEntry
   | BaselineInvalid
   | SaveRefused
+  | AdrRequired
+  | AdrMissing
   | GrowthBaseMissing
   | AffectedBaseMissing
   | Unsupported
@@ -343,12 +349,31 @@ const currentBaseline = (options: Options, findings: ReadonlyArray<Finding>) =>
     if (!options.saveBaseline) {
       return { baseline: previous, saved: Option.none<Baseline>() }
     }
-    const saved = yield* save(findings, {
-      previous,
-      scoped: options.affected,
-      ...Option.match(options.rule, { onNone: () => ({}), onSome: (rule) => ({ rule }) })
-    })
+    const saved = yield* save(findings, { ...saveOptions(options), previous })
     return { baseline: saved, saved: Option.some(saved) }
+  })
+
+/** What save needs from the options besides the findings and the previous baseline. */
+const saveOptions = (options: Options) => ({
+  root: options.root,
+  scoped: options.affected,
+  ...Option.match(options.rule, { onNone: () => ({}), onSome: (rule) => ({ rule }) }),
+  ...Option.match(options.adr, { onNone: () => ({}), onSome: (adr) => ({ adr }) })
+})
+
+/** Whether a recorded ADR path stays inside the root: relative, with no .. segment. */
+const inside = (adr: string): boolean => !adr.startsWith("/") && !adr.split("/").includes("..")
+
+/**
+ * standard:baseline-unexplained for the applied baseline: an ADR path counts only when it names a file (not a folder)
+ * inside the root, as save and Stop require.
+ */
+const unexplainedOf = (root: string, baseline: Baseline) =>
+  Effect.gen(function*() {
+    const files = yield* Files
+    const recorded = [...new Set(Object.values(baseline.adrs ?? {}))]
+    const found = yield* Effect.filter(recorded, (adr) => inside(adr) ? files.isFile(`${root}/${adr}`) : Effect.succeed(false))
+    return unexplained(baseline, (adr) => found.includes(adr))
   })
 
 /**
@@ -410,11 +435,14 @@ export const pipeline = (
     const catalog = yield* load(deps.docsDir, { displayDir: deps.displayDir })
     if (options.saveBaseline && Option.isSome(options.rule)) {
       yield* refuseRule(options.rule.value, catalog, deps)
+      // The ADR too: a missing --adr, or one that names no file, stops the run before any engine does.
+      yield* save([], { ...saveOptions(options), previous: empty })
     }
     const { baseRef, findings } = yield* collect(options, deps)
     const enriched = yield* catalog.enrich(findings)
     const { baseline, saved } = yield* currentBaseline(options, enriched)
     const left = apply(enriched, baseline)
+    const explained = yield* catalog.enrich(yield* unexplainedOf(options.root, baseline))
     const growth = options.failOnBaselineGrowth
       ? yield* catalog.enrich(yield* growthOf(options, deps, { catalog, baseline, knownBaseRef: baseRef }))
       : []
@@ -424,5 +452,5 @@ export const pipeline = (
     }
     // A scoped run finds nothing in the files it skips, so only a whole run can tell slack from skipped files.
     const slack = options.affected ? [] : slackOf(enriched, baseline)
-    return { findings: sorted([...left, ...growth]), saved, slack }
+    return { findings: sorted([...left, ...explained, ...growth]), saved, slack }
   })

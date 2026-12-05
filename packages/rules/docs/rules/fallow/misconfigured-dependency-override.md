@@ -11,7 +11,8 @@ url: https://fallow.tools/docs/rules/misconfigured-dependency-override/
 Package-manager override has an unparsable key or value. Reported by fallow, which `check` runs with `fallow/base.json` and the config it generates
 from standard.json. The finding's own fix comes from fallow's suggested action when it has one.
 
-**Baselinable:** yes, as `check --save-baseline --rule fallow:misconfigured-dependency-override`.
+**Baselinable:** yes, with an ADR saying why:
+`check --save-baseline --rule fallow:misconfigured-dependency-override --adr docs/adr/<name>.md`.
 
 **Why:** [context-map](../../adr/context-map.md).
 

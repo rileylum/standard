@@ -13,6 +13,6 @@ oxlint's built-in `no-restricted-properties`, configured by the preset for `proc
 
 **Fix:** Read it through a platform/ service and inject it: process.env through the Config service (platform/config), Date.now through the Clock.
 
-**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/no-restricted-properties`), with an ADR saying why.
+**Baselinable:** yes (`check --save-baseline --rule oxlint:eslint/no-restricted-properties --adr docs/adr/<name>.md`), with an ADR saying why.
 
 **Why:** [platform-boundary](../../../adr/platform-boundary.md).

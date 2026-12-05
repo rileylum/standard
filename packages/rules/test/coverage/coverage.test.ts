@@ -5,7 +5,7 @@ import { CHECK_KINDS } from "../../src/acl/fallow/index.ts"
 import { decode as decodeOxlint, INHERITED_FIX } from "../../src/acl/oxlint/index.ts"
 import { printConfigRecording, recordings as oxlintRecordings } from "../../src/acl/oxlint/testing/index.ts"
 import { load } from "../../src/catalog/index.ts"
-import { layer as platformLayer } from "../../src/platform/index.ts"
+import { Files, layer as platformLayer } from "../../src/platform/index.ts"
 import { packageDir } from "../support/index.ts"
 import {
   changelogHeading,
@@ -24,6 +24,14 @@ import {
 } from "./index.ts"
 
 /** P7: every rule check can report has a catalog entry, and the generated entries are current. */
+
+/** Each `--save-baseline --rule <id>` in the texts that isn't followed by --adr, as "path: command". */
+const withoutAdr = (texts: ReadonlyArray<{ readonly path: string; readonly text: string }>): ReadonlyArray<string> =>
+  texts.flatMap(({ path, text }) =>
+    [...text.matchAll(/--save-baseline --rule (\S+)(\s+--adr)?/gu)].flatMap((match) =>
+      match[2] === undefined ? [`${path}: ${match[0]}`] : []
+    )
+  )
 
 describe("the shipped catalog: every doc", () => {
   it.effect("links its upstream url in its body, since a finding's See: is the shipped doc", () =>
@@ -49,10 +57,27 @@ describe("the shipped catalog: every doc", () => {
       expect(yield* changelogHeading(version)).toContain(`## ${version}`)
     }).pipe(Effect.provide(platformLayer)))
 
+  it.effect("teaches --save-baseline --rule only with --adr", () =>
+    Effect.gen(function*() {
+      const files = yield* Files
+      const dir = `${packageDir}/docs/rules`
+      const docs = (yield* files.list(dir)).filter((path) => path.endsWith(".md"))
+      const texts = yield* Effect.forEach(docs, (path) => files.read(`${dir}/${path}`).pipe(Effect.map((text) => ({ path, text }))))
+      expect(withoutAdr(texts)).toEqual([])
+      expect(texts.filter(({ text }) => text.includes("--save-baseline --rule")).length).toBeGreaterThan(200)
+    }).pipe(Effect.provide(platformLayer)))
+
+  it("the --adr check catches a command that leaves it out", () => {
+    expect(withoutAdr([{ path: "a.md", text: "run `check --save-baseline --rule oxlint:eslint/curly` once" }])).toEqual([
+      "a.md: --save-baseline --rule oxlint:eslint/curly`"
+    ])
+    expect(withoutAdr([{ path: "b.md", text: "run `check --save-baseline --rule <id> --adr docs/adr/<name>.md`" }])).toEqual([])
+  })
+
   it.effect("the since check catches a doc ahead of the version", () =>
     Effect.gen(function*() {
       expect((yield* docsSinceAfter("0.0.9")).length).toBeGreaterThan(0)
-      expect(yield* docsSinceAfter("0.1.0")).toEqual([])
+      expect(yield* docsSinceAfter("0.3.0")).toEqual([])
       expect(yield* docsSinceAfter("1.0.0")).toEqual([])
     }).pipe(Effect.provide(platformLayer)))
 })

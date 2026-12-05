@@ -13,6 +13,6 @@ Reported by `effect-tsgo diagnostics` at **warning** severity (the @effect/tsgo 
 
 **Fix:** Build the layer with Layer.scoped (or provide the Scope) when its constructor needs a Scope.
 
-**Baselinable:** Yes: `check --save-baseline --rule effect:scopeInLayerEffect`.
+**Baselinable:** Yes: `check --save-baseline --rule effect:scopeInLayerEffect --adr docs/adr/<name>.md`, with an ADR saying why.
 
 **Why:** [effect-stack](../../adr/effect-stack.md).

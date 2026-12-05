@@ -304,7 +304,8 @@ export const inheritedDocs = (
       "",
       `**Fix:** follow the rule's documentation: ${url}`,
       "",
-      "**Baselinable:** yes, like every oxlint rule (`check --save-baseline --rule " + id + "`).",
+      "**Baselinable:** yes, like every oxlint rule, with an ADR saying why:",
+      "`check --save-baseline --rule " + id + " --adr docs/adr/<name>.md`.",
       "",
       "**Why:** [cloudflare-config](../../../../adr/cloudflare-config.md).",
       ""

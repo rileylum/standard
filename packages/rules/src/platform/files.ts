@@ -14,6 +14,8 @@ export class Files extends Context.Service<Files, {
   /** Writes the file, creating its parent directories; refuses (FileError) when the file or its folder is a symbolic link. */
   readonly write: (path: string, content: string) => Effect.Effect<void, FileError>
   readonly exists: (path: string) => Effect.Effect<boolean, FileError>
+  /** Whether the path names a regular file, following symbolic links: false for a folder, or when nothing is there. */
+  readonly isFile: (path: string) => Effect.Effect<boolean, FileError>
   /** Every file under dir, recursively, as sorted '/'-separated paths relative to dir. */
   readonly list: (dir: string) => Effect.Effect<ReadonlyArray<string>, FileError>
   /** The path with every symbolic link resolved. */
@@ -59,6 +61,11 @@ export class Files extends Context.Service<Files, {
           )
         )
       const exists = (target: string) => fs.exists(target).pipe(Effect.mapError(fail(target)))
+      const isFile = (target: string) =>
+        fs.exists(target).pipe(
+          Effect.flatMap((present) => present ? fs.stat(target).pipe(Effect.map((info) => info.type === "File")) : Effect.succeed(false)),
+          Effect.mapError(fail(target))
+        )
       const list = (dir: string) =>
         Effect.gen(function*() {
           const names = yield* fs.readDirectory(dir, { recursive: true })
@@ -75,7 +82,7 @@ export class Files extends Context.Service<Files, {
       const realPath = (target: string) => fs.realPath(target).pipe(Effect.mapError(fail(target)))
       const tempDirectory = fs.makeTempDirectoryScoped({ prefix: "standard-check-" }).pipe(Effect.mapError(fail("temp directory")))
 
-      return Files.of({ read, write, exists, list, realPath, tempDirectory })
+      return Files.of({ read, write, exists, isFile, list, realPath, tempDirectory })
     })
   )
 }

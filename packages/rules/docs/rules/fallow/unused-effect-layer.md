@@ -11,7 +11,8 @@ url: https://fallow.tools/docs/rules/unused-effect-layer/
 An Effect layer is composed only into layers that nothing uses. Reported by fallow, which `check` runs with `fallow/base.json` and the config it generates
 from standard.json. The finding's own fix comes from fallow's suggested action when it has one.
 
-**Baselinable:** yes, as `check --save-baseline --rule fallow:unused-effect-layer`.
+**Baselinable:** yes, with an ADR saying why:
+`check --save-baseline --rule fallow:unused-effect-layer --adr docs/adr/<name>.md`.
 
 **Why:** [context-map](../../adr/context-map.md).
 
