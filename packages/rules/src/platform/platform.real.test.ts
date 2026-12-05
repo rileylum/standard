@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Option } from "effect"
 import { copyFixture, realLayer } from "../../test/support/index.ts"
-import { Files, Git, Process, seenFiles } from "./index.ts"
+import { Files, Git, Process, seenFiles, worktreeFolders, worktreeLayout } from "./index.ts"
 
 describe("Process", () => {
   it.effect("reports stdout, stderr and a non-zero exit code as a result", () =>
@@ -153,7 +153,9 @@ describe("Git", () => {
       expect((yield* git.treeDiff(root, Option.none(), Option.some(start))).length).toBeGreaterThan(1)
 
       const located = yield* git.locate(`${root}/src`)
-      expect(located).toEqual({ toplevel: located.toplevel, gitDir: `${located.toplevel}/.git`, commonDir: `${located.toplevel}/.git` })
+      const dir = `${located.toplevel}/.git`
+      expect(located).toEqual({ toplevel: located.toplevel, gitDir: dir, commonDir: dir, prefix: "src" })
+      expect((yield* git.locate(root)).prefix).toBe("")
       const outside = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped())
       expect((yield* Effect.flip(git.locate(outside))).message).toContain("not a git repository")
       expect(yield* git.head(outside).pipe(Effect.flip, Effect.map((error) => error._tag))).toBe("GitFailed")
@@ -227,5 +229,58 @@ describe("Git: worktrees", () => {
       expect(yield* seenFiles(root)).toEqual(["a.txt", "indep/"])
       yield* fs.remove(`${root}/wt`, { recursive: true })
       expect(yield* git.worktrees(root)).toEqual([`${root}/.claude/worktrees/agent-x`])
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("under a folder of the checkout (check --root), only the worktrees in it count, relative to it", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const files = yield* Files
+      const process = yield* Process
+      const git = yield* Git
+      const base = yield* files.realPath(yield* fs.makeTempDirectoryScoped())
+      const root = `${base}/R`
+      const run = (args: ReadonlyArray<string>, cwd = root) =>
+        process.run("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], cwd).pipe(
+          Effect.tap((result) => Effect.sync(() => expect(result.stderr).not.toMatch(/fatal/u)))
+        )
+      yield* files.write(`${root}/pkg/a.txt`, "a\n")
+      yield* files.write(`${root}/pkg/wt/b.txt`, "b\n")
+      yield* run(["init", "--quiet"])
+      yield* run(["add", "pkg/a.txt"])
+      yield* run(["commit", "--quiet", "-m", "a"])
+      yield* fs.remove(`${root}/pkg/wt`, { recursive: true })
+      yield* run(["worktree", "add", "--quiet", "--detach", "wt"])
+      yield* run(["worktree", "add", "--quiet", "--detach", "pkg/inner"])
+      // A toplevel wt/ doesn't hide <root>/pkg/wt/, which isn't a worktree.
+      yield* files.write(`${root}/pkg/wt/b.txt`, "b\n")
+      expect(yield* git.worktrees(`${root}/pkg`)).toEqual([`${root}/pkg/inner`])
+      expect(yield* worktreeFolders(`${root}/pkg`)).toEqual(["inner"])
+      expect(yield* seenFiles(`${root}/pkg`)).toEqual(["a.txt", "wt/b.txt"])
+      expect(yield* worktreeFolders(root)).toEqual(["pkg/inner", "wt"])
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("a folder a shell registered as a worktree over tracked files stays the project's (review 1, R1)", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const files = yield* Files
+      const process = yield* Process
+      const base = yield* files.realPath(yield* fs.makeTempDirectoryScoped())
+      const root = `${base}/R`
+      const run = (args: ReadonlyArray<string>, cwd = root) =>
+        process.run("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], cwd).pipe(
+          Effect.tap((result) => Effect.sync(() => expect(result.stderr).not.toMatch(/fatal/u)))
+        )
+      yield* files.write(`${root}/src/a.ts`, "export const a = 1\n")
+      yield* run(["init", "--quiet"])
+      yield* run(["add", "src/a.ts"])
+      yield* run(["commit", "--quiet", "-m", "a"])
+      yield* run(["worktree", "add", "--quiet", "--detach", `${base}/elsewhere`])
+      yield* run(["worktree", "add", "--quiet", "--detach", "wt"])
+      yield* fs.rename(`${base}/elsewhere/.git`, `${root}/src/.git`)
+      yield* run(["worktree", "repair", "src"])
+      yield* files.write(`${root}/src/new.ts`, "export const n = 1\n")
+      expect(yield* worktreeLayout(root)).toEqual({ worktrees: ["wt"], holdingTracked: [{ folder: "src", path: "src/a.ts" }] })
+      // The folder stays the project's, so its untracked files are seen too.
+      expect(yield* seenFiles(root)).toEqual(["src/a.ts", "src/new.ts"])
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })

@@ -230,7 +230,7 @@ describe("acl/oxlint engine", () => {
       "--ignore-pattern",
       "a[*]b/w[?][[]x][{]y[}]/**",
       "--ignore-pattern",
-      String.raw`\!wt/**`
+      String.raw`[\!]wt/**`
     ])
   })
 })

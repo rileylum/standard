@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Option, Ref } from "effect"
 import { BaselineInvalid } from "../baseline/index.ts"
 import { MissingCatalogEntry } from "../catalog/index.ts"
-import { EngineFailed, TsconfigInvalid, TsconfigMissing } from "../findings/index.ts"
+import { EngineFailed, TsconfigInvalid, TsconfigMissing, Unsupported } from "../findings/index.ts"
 import type { EngineContext, Finding } from "../findings/index.ts"
 import { MapInvalid, MapMissing } from "../map/index.ts"
 import { NotAGitRepo } from "../affected/index.ts"
@@ -153,6 +153,20 @@ describe("pipeline: worktrees under the root", () => {
         changed: ["src/app/index.ts", "wt/x.ts"],
         deleted: ["src/gone.ts", "wt/y.ts"]
       }))))
+
+  it.effect("a folder registered as a worktree that holds a tracked path stops the run before any engine (review 1, R1)", () =>
+    withEngine([], (d, calls) =>
+      Effect.gen(function*() {
+        const error = yield* Effect.flip(pipeline(options(), d))
+        expect(error).toBeInstanceOf(Unsupported)
+        expect(error).toMatchObject({
+          message: expect.stringContaining(
+            "src/app/ is registered as a linked git worktree, but the project tracks src/app/index.ts in it"
+          )
+        })
+        expect(String(error.message)).not.toContain("wt/")
+        expect(yield* Ref.get(calls)).toEqual([])
+      })).pipe(Effect.provide(platform({ worktrees: ["src/app", "wt"] }))))
 })
 
 describe("pipeline: what stops it before any engine runs", () => {

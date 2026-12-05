@@ -57,11 +57,12 @@ const GLOB_SYNTAX = /[*?[{}]/gu
 
 /**
  * The glob for everything in a worktree's folder (relative to the root): `<folder>/**`, with glob syntax in the
- * folder's name escaped as a one-character class, which oxlint's and fallow's globs both read, and a leading `!`
- * escaped with a backslash, so an ignore list doesn't take it as an exception.
+ * folder's name escaped as a one-character class, which oxlint's and fallow's globs both read. A leading `!` becomes
+ * `[\!]`, so an ignore list doesn't take it as an exception: fallow 3.52 rejects `\!wt/**` as an absolute path and
+ * reads `[!]` as an unclosed negated class, and both tools match `[\!]wt/**` to `!wt/` only (run-checked).
  */
 export const worktreeGlob = (folder: string): string =>
-  `${folder.replaceAll(GLOB_SYNTAX, (char) => `[${char}]`).replace(/^!/u, String.raw`\!`)}/**`
+  `${folder.replaceAll(GLOB_SYNTAX, (char) => `[${char}]`).replace(/^!/u, String.raw`[\!]`)}/**`
 
 /** What the check of the project's tsconfig.json gives, before the engines run. */
 export interface TsconfigReport {

@@ -103,7 +103,7 @@ export const platform = (setup: Setup = {}) =>
       tracked: () => Effect.succeed(Object.keys(project).map((path) => path.slice(ROOT.length + 1))),
       untracked: () => Effect.succeed(setup.untracked ?? []),
       worktrees: () => Effect.succeed((setup.worktrees ?? []).map((folder) => `${ROOT}/${folder}`)),
-      locate: () => Effect.succeed({ toplevel: ROOT, gitDir: `${ROOT}/.git`, commonDir: `${ROOT}/.git` }),
+      locate: () => Effect.succeed({ toplevel: ROOT, gitDir: `${ROOT}/.git`, commonDir: `${ROOT}/.git`, prefix: "" }),
       mergeBase: () =>
         setup.noMergeBase === true
           ? Effect.fail(new GitFailed({ args: ["merge-base", "HEAD", "main"], message: "fatal: Not a valid object name main" }))
