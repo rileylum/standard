@@ -22,5 +22,10 @@
     "oxlint:unicorn/consistent-function-scoping": {
       "oxlint/plugins/anti-slop/effect/rules/prefer-effect-match.js": 1
     }
+  },
+  "adrs": {
+    "oxlint:anti-slop/no-runtime-typeof": "docs/adr/vendored-code.md",
+    "oxlint:eslint/curly": "docs/adr/vendored-code.md",
+    "oxlint:unicorn/consistent-function-scoping": "docs/adr/vendored-code.md"
   }
 }

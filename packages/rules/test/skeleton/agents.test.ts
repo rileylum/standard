@@ -105,6 +105,47 @@ layer(realLayer)("template/AGENTS.md", (it) => {
     }))
 })
 
+/** The backticked words of a guide's Guards "What's protected" list: up to the next blank line. */
+const protectedList = (text: string): ReadonlyArray<string> => {
+  const from = text.indexOf("What's protected:\n\n")
+  const to = text.indexOf("\n\n", from + "What's protected:\n\n".length)
+  expect(from).toBeGreaterThan(-1)
+  return [...text.slice(from, to).matchAll(/`([^`]+)`/g)].map(([, word = ""]) => word)
+}
+
+layer(realLayer)("README.md and template/AGENTS.md Guards", (it) => {
+  it.effect("protect the same paths, and spell the baseline command the same way", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const readme = yield* fs.readFileString(path.resolve(packageDir, "../../README.md")).pipe(Effect.orDie)
+      const guide = yield* readTemplate("AGENTS.md")
+      expect(protectedList(readme).length).toBeGreaterThan(10)
+      expect(protectedList(guide)).toEqual(protectedList(readme))
+      // pnpm's config and ignore files at any depth are config; snapshots and test folders are tests.
+      expect(protectedList(readme)).toEqual(expect.arrayContaining([".npmrc", ".pnpmfile.cjs", ".gitignore", ".ignore", "__snapshots__/", "test/"]))
+      expect(readme.replaceAll(/\s+/gu, " ").toLowerCase()).toContain(PERSON_MADE_IT)
+      expect(readme).toContain("pnpm exec check --save-baseline")
+      expect(readme).not.toContain("pnpm check --save-baseline")
+    }))
+
+  it.effect("README, AGENTS.md and the guards ADR never tell a person to set STANDARD_OWNS, which is a driver's", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const docs = [
+        yield* fs.readFileString(path.resolve(packageDir, "../../README.md")).pipe(Effect.orDie),
+        yield* fs.readFileString(path.resolve(packageDir, "docs/adr/guards.md")).pipe(Effect.orDie),
+        yield* readTemplate("AGENTS.md")
+      ]
+      for (const doc of docs) {
+        const flat = doc.replaceAll(/\s+/gu, " ")
+        expect(flat).not.toMatch(/\bor sets? `?STANDARD_OWNS/u)
+        expect(flat).toContain("in Claude Code")
+      }
+    }))
+})
+
 /** Every command string in a hook file: hooks.<Event>[].hooks[].command. */
 const commandsOf = (text: string): ReadonlyArray<string> => {
   const parsed: { hooks: Record<string, ReadonlyArray<{ hooks: ReadonlyArray<{ command: string }> }>> } = JSON.parse(text)

@@ -14,9 +14,10 @@ command, `check`. It runs four engines, prints every finding in one format, and 
 
 TSX and JSX aren't supported yet: `check` reports each `.tsx` or `.jsx` file as `standard:unsupported-file`.
 
-Every error says what's wrong, how to fix it, and where the rule's doc and ADR are. The docs ship inside the
-package, so they can be read offline. Warnings come after the errors, one line per rule with its count and fix;
-`--warnings` lists each one in full, and `--format json` always has every finding:
+Every error says what's wrong, how to fix it, and where the rule's doc and ADR (architecture decision record: why
+the rule exists) are. The docs ship inside the package, so they can be read offline. Warnings come after the errors,
+one line per rule with its count and fix; `--warnings` lists each one in full, and `--format json` always has every
+finding:
 
 ```
 src/billing/index.ts:11:76  error  oxlint:eslint/no-restricted-properties
@@ -185,7 +186,8 @@ pnpm exec check --affected         # lint and analyse only what this branch chan
 | `--affected` | oxlint gets only the files changed since the merge-base with `--base`, plus untracked files, and fallow gets `--changed-since` (the whole project when `standard.json` or a `package.json` changed, or a file was deleted). tsc, effect-tsgo, unused edges, pins and suppressions always cover the whole project. |
 | `--base <ref>` | the branch `--affected` and the growth check measure from (default `main`) |
 | `--save-baseline` | write `.standard/baseline.json` from this run's baselinable findings, and say on stderr what it allows. Refused with `--affected`. Nothing is written when the run stops (exit 2). |
-| `--rule <id>` | with `--save-baseline`: replace only this rule's counts. Refused (exit 2) for an id no rule has, or a rule that can't be baselined. |
+| `--rule <id>` | with `--save-baseline`: replace only this rule's counts. Refused (exit 2) for an id no rule has, or a rule that can't be baselined, and without `--adr`. |
+| `--adr <path>` | with `--save-baseline --rule <id>`: the ADR that says why the rule is tolerated, a file inside the project. Recorded in the baseline; refused (exit 2) when the file doesn't exist. |
 | `--fail-on-baseline-growth`, `--no-fail-on-baseline-growth` | compare the baseline with the base ref's. On by default when `CI` is set. |
 
 Exit codes: `0` when no error is left after the baseline (warnings alone pass), `1` when at least one is, and `2` when
@@ -209,6 +211,28 @@ TypeScript errors, Effect errors and `standard:*` findings can't be baselined. I
 (`oxlint-disable`, `@ts-expect-error`, `fallow-ignore`, `@effect-diagnostics` and the rest) are findings
 themselves (`standard:inline-suppression`). Baseline the finding instead and record why in an ADR.
 
+### Baseline exceptions
+
+A baselined finding is an exception, and every exception says why. Write an ADR in the project
+(`docs/adr/<name>.md`: what the findings are, why they stay, when they go), then baseline the rule with it:
+
+```sh
+pnpm exec check --save-baseline --rule <id> --adr docs/adr/<name>.md
+```
+
+The baseline records the link per rule, next to the counts:
+
+```json
+{ "version": 1,
+  "counts": { "oxlint:eslint/max-lines": { "src/legacy/big.ts": 1 } },
+  "adrs":   { "oxlint:eslint/max-lines": "docs/adr/legacy-big-files.md" } }
+```
+
+One ADR explains why a rule is tolerated, and the counts say exactly where. A rule with counts but no ADR, or one
+whose ADR is gone, gets a `standard:baseline-unexplained` warning, whose fix is the command above.
+`--save-baseline` without `--rule` (adopting a whole project) keeps the ADRs of the rules that remain.
+This repo's own baseline links each rule to `docs/adr/vendored-code.md`.
+
 ### In CI
 
 With `CI` set, `check` also runs the growth check, which compares `.standard/baseline.json` with the one at the
@@ -220,6 +244,89 @@ and says so. Fix it in one of these ways:
 - name the base branch as the checkout has it (`git branch -a` lists them): `--base origin/main`;
 - check out with full history: `actions/checkout` with `fetch-depth: 0`, or `git fetch --unshallow origin main`;
 - turn the growth check off for that run: `--no-fail-on-baseline-growth` (only where another job runs it).
+
+## Guards
+
+A project made from the template ships hooks for Claude Code (`.claude/settings.json`) and Codex
+(`.codex/hooks.json`) that run the package's guard, so a coding agent can't make the build green by loosening the
+standard. The guard runs at four points: when a session starts (it records every file), before each file edit (it
+blocks or asks), after each edit (Claude Code only: it records what the person approved) and when the agent stops
+(it checks the whole change). Its messages say what to do instead.
+
+The words it uses:
+
+- An ADR (architecture decision record) is a short file in `docs/adr/` that records one decision and why.
+- The map is `standard.json`: the modules, and which modules each one may import (`mayUse`). Narrowing the map
+  removes a module or an allowed import; widening it adds one.
+- The Owns file is a list of globs, one per line, naming the files a session may change. A tool that runs sessions
+  for you (a driver, such as medrengard, which runs one session per planned step) passes its path in
+  `STANDARD_OWNS`. A file the list matches is owned. With no Owns file, the session is a person's, at the keyboard.
+
+What's protected:
+
+- never edited by hand: generated files (`pnpm-lock.yaml`, `.copier-answers.yml`, `dist/`, `*.tsbuildinfo`,
+  `node_modules/`, `.standard/fallow*.json`), the baseline, `.standard/baseline.json`, and git's own files (`.git/`).
+  The message names the command that changes each one.
+- only when owned: config (`package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`,
+  `*.config.{ts,mts,cts,js,mjs,cjs}`, pnpm's `.npmrc` and `.pnpmfile.cjs`, and `.gitignore` and `.ignore` in any
+  folder), the guard's wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`), and changes to existing tests
+  (snapshots in `__snapshots__/`, and the helpers in `test/`, `testing/` and `fixtures/` folders, included) and ADRs
+  (new ones are always fine; to change a decision, write a new ADR that supersedes the old one).
+- the map: narrowing it, from what it was when the session started, is always fine; widening it only when owned.
+- in a session with an Owns file, never: the harnesses' own settings, where hooks are turned off
+  (`~/.claude/settings*.json`, and `config.toml` and the hooks in `~/.codex/`).
+
+In a person's session, Claude Code asks before a protected edit, and the edit goes ahead only if the person
+approves it. Codex can't ask, so it refuses: the person makes the change themselves, or makes it in Claude Code and
+approves it there. Claude Code bypassing permissions can't ask either, so it refuses too: run it without, and
+approve the prompt. A protected file that changed since the session started without the person's approval (by a
+shell command, say) is refused, not asked about, since approving the edit would approve that change too: put the
+file back first.
+
+When the agent stops, the guard compares every file git sees, and git's index and new commits, with the session's
+start, so a change made any way (a shell command, or a copy staged or committed and then put back in the working
+tree) is caught. It always judges the project the session started in, wherever the agent's commands have moved
+since. The stop fails on a protected change that wasn't owned or approved, a widened map, or a baseline count that
+grew (in the file, a staged copy or a new commit), and says how to put each file back. Once none of those is left,
+if anything changed, the guard runs the check: never before, so a changed script in `package.json` can't run
+first. A failing stop is sent back to the agent to fix, up to 3 times in a row ("round 1 of 3", then 2, then 3). The
+next failing stop after those ends the turn, and `stuck.md` (git-ignored) says what still fails. The agent can end
+the turn sooner by writing `stuck.md` itself; one left from an earlier session doesn't count. Each turn that ends
+with the work still failing shows the person a message saying so. If the guard didn't see the session start (its
+hooks were turned on mid-session, say), the first stop runs the check whatever changed, and a failing one says the
+start wasn't recorded.
+
+So a session can't add baseline entries: `pnpm exec check --save-baseline` is an ordinary command (see
+[Baseline exceptions](#baseline-exceptions)), but a stop fails if any count grew during the session. After a
+standard upgrade adds findings you accept, run it yourself, between sessions, with an ADR saying why they stay. The
+guard can't tell the person's change from the agent's, so a protected change made by hand during a session (a
+baseline save, `copier update`, an edit in an editor) fails the next stop too, and the stop's message tells the
+agent: if the person made this change, leave it and tell them; protected changes belong between sessions or through
+the prompt.
+
+Every hook command wraps the guard so that if it can't run (no `node_modules`, a crash) every edit and stop is
+blocked with "guard unavailable: run pnpm install". The guard runs only in a git repository: outside one, every edit
+and stop is blocked too, so run `git init` (no commit needed). Codex
+runs a project's hooks only once you trust them, one time
+per project: trust the project when Codex offers, then open `/hooks` in Codex, review the guard's three Codex hooks
+(session start, before an edit, stop; Codex has no after-edit hook) and trust them. Until then Codex runs unguarded.
+
+A driver passes the rest through the environment:
+
+| Env | Meaning | Default |
+| --- | --- | --- |
+| `STANDARD_OWNS` | absolute path to the Owns file: globs relative to the git root, one per line (`#` comments). Read once at session start; the file itself can't be edited in the session. `*` stays inside one folder, `**` crosses folders. | unset: a person's session, which asks |
+| `STANDARD_CHECK` | the shell command whose exit 0 means done | `pnpm check && pnpm test` |
+| `STANDARD_STUCK` | where the stuck file goes | `<root>/stuck.md` |
+| `STANDARD_STOP_ROUNDS` | failing stops in a row sent back to the agent before the guard gives up | `3` |
+
+A driver sets them in Claude Code in a `--settings` file's `env`, and in Codex on the `codex` process. The guard
+keeps each session's record in a folder of the user's own, mode 0700: `$XDG_RUNTIME_DIR/standard-guard`, else
+`standard-guard-<uid>` in the temporary folder (`TMPDIR`); it refuses a folder another user owns. A repo without the
+package installed can run the guard by path, where `<standard>` is a clone of this repo, built with `pnpm install`
+and `pnpm -C packages/rules build`: `node <standard>/packages/rules/dist/guard/main.js <claude|codex>
+<session-start|pre-edit|post-edit|stop>`, with the hook payload on stdin. The reasoning, and what the guard doesn't
+stop, are in `docs/adr/guards.md` in the package.
 
 ## This repo
 
