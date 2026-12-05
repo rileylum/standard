@@ -4,7 +4,7 @@ import { Files } from "./files.ts"
 import { Git } from "./git.ts"
 import { Process } from "./process.ts"
 
-export { FileError, Files } from "./files.ts"
+export { currentUser, FileError, Files } from "./files.ts"
 export { Git, GitFailed, seenFiles } from "./git.ts"
 export { type PackageBin, Process, ProcessFailed, type ProcessResult } from "./process.ts"
 

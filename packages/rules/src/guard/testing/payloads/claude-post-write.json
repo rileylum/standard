@@ -1,0 +1,14 @@
+{
+  "session_id": "996119d6-c197-4eb2-b79e-2e659866a384",
+  "cwd": "/project",
+  "hook_event_name": "PostToolUse",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "/project/b.txt",
+    "content": "hi\n"
+  },
+  "tool_response": {
+    "type": "create",
+    "filePath": "/project/b.txt"
+  }
+}

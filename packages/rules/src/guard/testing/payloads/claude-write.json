@@ -1,0 +1,10 @@
+{
+  "session_id": "996119d6-c197-4eb2-b79e-2e659866a384",
+  "cwd": "/project",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "/project/b.txt",
+    "content": "hi\n"
+  }
+}

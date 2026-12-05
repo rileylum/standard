@@ -1,0 +1,9 @@
+{
+  "session_id": "01a23f09-ed12-7ae2-9dcf-590681c718b7",
+  "cwd": "/project",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "apply_patch",
+  "tool_input": {
+    "command": "*** Begin Patch\n*** Add File: a.txt\n+hi\n*** Update File: b.txt\n@@\n-old\n+bye\n*** End Patch"
+  }
+}
