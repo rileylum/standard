@@ -1,3 +1,4 @@
+import { relative } from "node:path"
 import { Context, Effect, Layer, Option, Schema } from "effect"
 import { Process } from "./process.ts"
 import type { ProcessResult } from "./process.ts"
@@ -32,6 +33,37 @@ const treeEntries = (out: string) =>
     const object = entry.slice(0, tab).split(" ")[2]
     return tab > 0 && object !== undefined ? [[entry.slice(tab + 1), object] as const] : []
   }))
+
+/** Whether path lies strictly under folder: inside it, not the folder itself. */
+const isUnder = (folder: string, path: string): boolean => path.startsWith(folder.endsWith("/") ? folder : `${folder}/`)
+
+/**
+ * Folders, as path segments, in name order, except that a folder comes before any folder holding it (innermost
+ * first), so the first one holding a path is the innermost.
+ */
+const innermostFirst = (a: string, b: string): number => {
+  const left = a.split("/")
+  const right = b.split("/")
+  for (let at = 0; at < Math.min(left.length, right.length); at += 1) {
+    const [x = "", y = ""] = [left[at], right[at]]
+    if (x !== y) {
+      return x < y ? -1 : 1
+    }
+  }
+  return right.length - left.length
+}
+
+/**
+ * `worktree list --porcelain -z` records ("worktree <path>", then "HEAD …", "branch …", "prunable …" and so on, each
+ * line NUL-ended, a record ended by an empty line) as each worktree's path, those git calls prunable (its folder is
+ * gone) left out.
+ */
+const worktreeRecords = (out: string): ReadonlyArray<string> =>
+  out.split("\0\0").flatMap((record) => {
+    const lines = record.split("\0")
+    const path = lines.find((line) => line.startsWith("worktree "))?.slice("worktree ".length)
+    return path === undefined || lines.some((line) => line.startsWith("prunable")) ? [] : [path]
+  })
 
 /** How the layer runs git in a root: the raw result, its stdout when it exits 0, or its NUL-separated paths. */
 interface Runner {
@@ -69,6 +101,15 @@ const historyQueries = ({ exec, git, paths }: Runner) => ({
       : git(root, ["hash-object", "--", ...files]).pipe(Effect.map((out) => out.split("\n").filter((id) => id !== "")))
 })
 
+/** The linked worktrees strictly under a root, as Git.worktrees says. */
+const worktreesOf = (git: Runner["git"]) => (root: string) =>
+  Effect.all([
+    git(root, ["rev-parse", "--path-format=absolute", "--show-toplevel"]),
+    git(root, ["worktree", "list", "--porcelain", "-z"])
+  ]).pipe(
+    Effect.map(([toplevel, list]) => worktreeRecords(list).filter((path) => isUnder(toplevel.trim(), path)).sort(innermostFirst))
+  )
+
 /** Read-only git queries. Every path in and out is relative to root. */
 export class Git extends Context.Service<Git, {
   readonly mergeBase: (root: string, ref: string) => Effect.Effect<string, GitFailed>
@@ -89,6 +130,12 @@ export class Git extends Context.Service<Git, {
   readonly locate: (
     cwd: string
   ) => Effect.Effect<{ readonly toplevel: string; readonly gitDir: string; readonly commonDir: string }, GitFailed>
+  /**
+   * The real path of every linked worktree of root's repository that lies strictly under root (a git toplevel): the
+   * main checkout, root itself, worktrees outside root and ones whose folder is gone are left out. Sorted, innermost
+   * first when one holds another. Unlike the other queries, these paths are absolute.
+   */
+  readonly worktrees: (root: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
   /** Untracked files under dir (relative to root) that an ignore rule hides, each listed on its own. */
   readonly ignoredUnder: (root: string, dir: string) => Effect.Effect<ReadonlyArray<string>, GitFailed>
   /**
@@ -144,6 +191,7 @@ export class Git extends Context.Service<Git, {
 
       return Git.of({
         ...historyQueries({ exec, git, paths }),
+        worktrees: worktreesOf(git),
         mergeBase: (root, ref) => git(root, ["merge-base", "HEAD", ref]).pipe(Effect.map((out) => out.trim())),
         hasCommit: (root, ref) => {
           const args = ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]
@@ -206,15 +254,38 @@ export class Git extends Context.Service<Git, {
 }
 
 /**
+ * The linked worktrees under root (Git.worktrees), as folders relative to root, innermost first. git gives their real
+ * paths, so they are taken relative to the real toplevel git finds for root, which is root when it has no symbolic link.
+ */
+export const worktreeFolders = (root: string): Effect.Effect<ReadonlyArray<string>, GitFailed, Git> =>
+  Effect.gen(function*() {
+    const git = yield* Git
+    const found = yield* git.worktrees(root)
+    if (found.length === 0) {
+      return []
+    }
+    const { toplevel } = yield* git.locate(root)
+    return found.map((path) => relative(toplevel, path))
+  })
+
+/** Whether a path relative to the root lies in one of folders (relative to the root too), or is one of them. */
+export const inFolders = (folders: ReadonlyArray<string>) => (path: string): boolean =>
+  folders.some((folder) => path === folder || isUnder(folder, path))
+
+/**
  * Every file git sees under root that is in the working tree: tracked, or untracked and not ignored, each once. A
- * tracked file deleted without staging the deletion is left out: git still lists it, but no tool sees it.
+ * tracked file deleted without staging the deletion is left out: git still lists it, but no tool sees it. Untracked
+ * paths inside a linked worktree under root are left out too: the worktree is another checkout, not part of the project.
+ * A path the project tracks stays, even in a worktree's folder.
  */
 export const seenFiles = (root: string): Effect.Effect<ReadonlyArray<string>, GitFailed, Git> =>
   Effect.gen(function*() {
     const git = yield* Git
-    const [tracked, untracked, missing] = yield* Effect.all([git.tracked(root), git.untracked(root), git.missing(root)], {
-      concurrency: 3
-    })
+    const [tracked, untracked, missing, worktrees] = yield* Effect.all(
+      [git.tracked(root), git.untracked(root), git.missing(root), worktreeFolders(root)],
+      { concurrency: 4 }
+    )
     const gone = new Set(missing)
-    return [...new Set([...tracked, ...untracked])].filter((file) => !gone.has(file))
+    const inWorktree = inFolders(worktrees)
+    return [...new Set([...tracked, ...untracked.filter((path) => !inWorktree(path))])].filter((file) => !gone.has(file))
   })

@@ -198,3 +198,34 @@ describe("Git: ignore files", () => {
       expect(yield* Git.use((git) => git.ignoredNamed(dir, [".gitignore", ".ignore"]))).toEqual(["lib/.gitignore", "lib/.ignore"])
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
+
+describe("Git: worktrees", () => {
+  it.effect("worktrees lists the linked worktrees under the root by real path, not the root, ones outside it, nested repos or gone ones", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const files = yield* Files
+      const process = yield* Process
+      const git = yield* Git
+      const base = yield* files.realPath(yield* fs.makeTempDirectoryScoped())
+      const root = `${base}/R`
+      const run = (args: ReadonlyArray<string>, cwd = root) =>
+        process.run("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], cwd).pipe(
+          Effect.tap((result) => Effect.sync(() => expect(result.stderr).not.toMatch(/fatal/u)))
+        )
+      yield* files.write(`${root}/a.txt`, "a\n")
+      yield* run(["init", "--quiet"])
+      yield* run(["add", "a.txt"])
+      yield* run(["commit", "--quiet", "-m", "a"])
+      expect(yield* git.worktrees(root)).toEqual([])
+      yield* run(["worktree", "add", "--quiet", "wt"])
+      yield* run(["worktree", "add", "--quiet", ".claude/worktrees/agent-x"])
+      yield* run(["worktree", "add", "--quiet", "../outside"])
+      yield* files.write(`${root}/indep/b.txt`, "b\n")
+      yield* run(["init", "--quiet"], `${root}/indep`)
+      expect(yield* git.worktrees(root)).toEqual([`${root}/.claude/worktrees/agent-x`, `${root}/wt`])
+      // seenFiles leaves the worktrees' folders out (git lists each as one untracked "<folder>/"); a nested repo stays.
+      expect(yield* seenFiles(root)).toEqual(["a.txt", "indep/"])
+      yield* fs.remove(`${root}/wt`, { recursive: true })
+      expect(yield* git.worktrees(root)).toEqual([`${root}/.claude/worktrees/agent-x`])
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})

@@ -115,7 +115,7 @@ const unscripted = (method: string) => () =>
 
 /**
  * A Git whose methods are the given scripts; any other method fails with GitFailed, except these defaults: hasCommit
- * says every ref exists; trackedIgnored, missing, ignoredUnder and ignoredNamed find nothing; and the index, HEAD and
+ * says every ref exists; trackedIgnored, missing, worktrees, ignoredUnder and ignoredNamed find nothing; and the index, HEAD and
  * diff queries see a repo with nothing staged and no commit.
  */
 export const gitLayer = (script: Partial<Git["Service"]>): Layer.Layer<Git> =>
@@ -132,6 +132,7 @@ export const gitLayer = (script: Partial<Git["Service"]>): Layer.Layer<Git> =>
       missing: () => Effect.succeed([]),
       show: unscripted("show"),
       locate: unscripted("locate"),
+      worktrees: () => Effect.succeed([]),
       ignoredUnder: () => Effect.succeed([]),
       ignoredNamed: () => Effect.succeed([]),
       index: () => Effect.succeed({}),

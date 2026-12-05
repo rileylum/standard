@@ -75,6 +75,86 @@ describe("pipeline: stages", () => {
 
 })
 
+const SUPPRESSION = "oxlint-" + "disable"
+
+/** A project with a linked worktree at wt: git lists its files as untracked, and Git.worktrees names it. */
+const withWorktree = (more: { readonly files?: Record<string, string>; readonly untracked?: ReadonlyArray<string> } = {}) =>
+  platform({
+    worktrees: ["wt"],
+    untracked: ["wt/apps/a/src/x.ts", "wt/stray.ts", "wt/apps/b/package.json", ...(more.untracked ?? [])],
+    files: {
+      [`${ROOT}/wt/apps/a/src/x.ts`]: `// ${SUPPRESSION}\nexport const x = 1\n`,
+      [`${ROOT}/wt/stray.ts`]: "export const stray = 1\n",
+      [`${ROOT}/wt/apps/b/package.json`]: "{}\n",
+      [`${DOCS}/rules/standard/inline-suppression.md`]: doc("standard:inline-suppression"),
+      [`${DOCS}/rules/standard/unsupported-file.md`]: doc("standard:unsupported-file"),
+      ...more.files
+    }
+  })
+
+describe("pipeline: worktrees under the root", () => {
+  it.effect("the engines get the worktrees' folders, and no check that reads git's file list sees a file in one", () =>
+    withEngine([], (d, calls) =>
+      Effect.gen(function*() {
+        const outcome = yield* pipeline(options(), d)
+        expect(yield* Ref.get(calls)).toEqual([{ root: ROOT, worktrees: ["wt"] }])
+        expect(outcome.findings).toEqual([])
+      })).pipe(Effect.provide(withWorktree({
+        files: { [`${ROOT}/pnpm-workspace.yaml`]: "packages:\n  - \"wt/apps/*\"\n" }
+      }))))
+
+  it.effect("the same suppression in a file of the project is still found", () =>
+    withEngine([], (d) =>
+      Effect.gen(function*() {
+        const outcome = yield* pipeline(options(), d)
+        expect(outcome.findings.map((f) => `${f.file} ${f.engine}:${f.rule}`)).toEqual([
+          "apps/a/src/x.ts standard:inline-suppression"
+        ])
+      })).pipe(Effect.provide(withWorktree({
+        untracked: ["apps/a/src/x.ts"],
+        files: { [`${ROOT}/apps/a/src/x.ts`]: `// ${SUPPRESSION}\nexport const x = 1\n` }
+      }))))
+
+  it.effect("a module whose only files are in a worktree is missing; an entry only a worktree holds stops the run", () =>
+    withEngine([], (d) =>
+      Effect.gen(function*() {
+        const outcome = yield* pipeline(options(), d)
+        expect(outcome.findings.map((f) => `${f.engine}:${f.rule}`)).toEqual(["standard:missing-module"])
+        const entry = yield* Effect.flip(pipeline(options(), d).pipe(Effect.provide(withWorktree({
+          files: {
+            [`${ROOT}/standard.json`]:
+              `{ "modules": { "app": { "path": "src/app", "mayUse": [], "entries": ["wt/stray.ts"] } } }\n`
+          }
+        }))))
+        expect(entry).toBeInstanceOf(MapInvalid)
+      })).pipe(Effect.provide(withWorktree({
+        files: {
+          [`${ROOT}/standard.json`]:
+            `{ "modules": { "app": { "path": "src/app", "mayUse": [] }, "wta": { "path": "wt/apps/a/src", "mayUse": [] } } }\n`
+        }
+      }))))
+
+  it.effect("--affected leaves a changed or deleted file in a worktree out of the engines' files and deleted", () =>
+    withEngine([], (d, calls) =>
+      Effect.gen(function*() {
+        yield* pipeline(options({ affected: true }), d)
+        expect(yield* Ref.get(calls)).toEqual([
+          {
+            root: ROOT,
+            files: ["src/app/index.ts"],
+            deleted: ["src/gone.ts"],
+            baseRef: "base-sha",
+            configs: ["tsconfig.json", "tsconfig.base.json"],
+            worktrees: ["wt"]
+          }
+        ])
+      })).pipe(Effect.provide(platform({
+        worktrees: ["wt"],
+        changed: ["src/app/index.ts", "wt/x.ts"],
+        deleted: ["src/gone.ts", "wt/y.ts"]
+      }))))
+})
+
 describe("pipeline: what stops it before any engine runs", () => {
   it.effect("an entry that names no file in the project → MapInvalid, before any engine runs (R12)", () =>
     withEngine([], (d, calls) =>

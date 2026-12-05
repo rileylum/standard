@@ -1,3 +1,4 @@
+import { worktreeGlob } from "../findings/index.ts"
 import { isFileModule, sortedNames } from "./schema.ts"
 import type { Module, StandardMap } from "./schema.ts"
 
@@ -151,10 +152,15 @@ const liftedPatterns = (map: StandardMap): ReadonlyArray<string> =>
  * each module's entries are entry points. A module under a folder fallow skips by default (coverage/, dist/, build/)
  * is brought back into the analysis. Tool configs at the root, and at the root of each of packageRoots (the workspace
  * packages' folders, relative to the root), are exempt from requireAllFiles, and sit in the tool-config zone, after
- * every module's zones (so a module whose folder holds a config keeps it), whose rule allows nothing.
+ * every module's zones (so a module whose folder holds a config keeps it), whose rule allows nothing. Each folder of
+ * worktrees (the linked worktrees under the root, relative to it) is in ignorePatterns, after the lifted folders.
  * Modules and roots come in name order, so the output depends only on the map's content and the roots.
  */
-export const toFallowConfig = (map: StandardMap, packageRoots: ReadonlyArray<string> = []): FallowConfig => {
+export const toFallowConfig = (
+  map: StandardMap,
+  packageRoots: ReadonlyArray<string> = [],
+  worktrees: ReadonlyArray<string> = []
+): FallowConfig => {
   const parts = sortedNames(map).flatMap((name) => {
     const module = map.modules[name]
     return module === undefined ? [] : [moduleZones(map, name, module)]
@@ -169,13 +175,16 @@ export const toFallowConfig = (map: StandardMap, packageRoots: ReadonlyArray<str
       coverage: { requireAllFiles: true, allowUnmatched: configs }
     }
   }
-  const lifted = liftedPatterns(map)
-  return lifted.length === 0 ? config : { ...config, ignorePatterns: lifted }
+  const ignored = [...liftedPatterns(map), ...worktrees.map(worktreeGlob)]
+  return ignored.length === 0 ? config : { ...config, ignorePatterns: ignored }
 }
 
-/** The same zones with every allow list empty: each cross-zone import is then reported, so it shows a real edge. */
-export const toEdgesConfig = (map: StandardMap): FallowConfig => {
-  const config = toFallowConfig(map)
+/**
+ * The same zones with every allow list empty: each cross-zone import is then reported, so it shows a real edge. The
+ * worktrees' folders are left out as in toFallowConfig.
+ */
+export const toEdgesConfig = (map: StandardMap, worktrees: ReadonlyArray<string> = []): FallowConfig => {
+  const config = toFallowConfig(map, [], worktrees)
   return {
     ...config,
     boundaries: { ...config.boundaries, rules: config.boundaries.rules.map((rule) => ({ from: rule.from, allow: [] })) }

@@ -45,7 +45,7 @@ import {
 import type { StandardMap } from "../map/index.ts"
 import { check as checkPins, read as readPins, readWorkspace } from "../pins/index.ts"
 import type { PackageJsonInvalid, PackageJsonMissing } from "../pins/index.ts"
-import { Files, seenFiles } from "../platform/index.ts"
+import { Files, inFolders, seenFiles, worktreeFolders } from "../platform/index.ts"
 import type { FileError, Git, GitFailed, Process } from "../platform/index.ts"
 import { ignoredFiles, scan, unsupportedFiles } from "../suppressions/index.ts"
 
@@ -283,14 +283,21 @@ const packageRootsOf = (workspace: string | undefined, seen: ReadonlyArray<strin
     .sort()
 }
 
-/** The files --affected narrows to; a merge-base git can't find is AffectedBaseMissing, with the ways to fix it. */
-const affectedScope = (options: Options) =>
-  changedFiles(options.root, options.base).pipe(
+/**
+ * The files --affected narrows to, those in a worktree's folder left out as the engines leave them out; a merge-base
+ * git can't find is AffectedBaseMissing, with the ways to fix it.
+ */
+const affectedScope = (options: Options, worktrees: ReadonlyArray<string>) => {
+  const inWorktree = inFolders(worktrees)
+  const outside = (path: string) => !inWorktree(path)
+  return changedFiles(options.root, options.base).pipe(
+    Effect.map((affected) => ({ ...affected, files: affected.files.filter(outside), deleted: affected.deleted.filter(outside) })),
     Effect.catchTag("GitFailed", (error) =>
       Effect.fail(
         error.args[0] === "merge-base" ? new AffectedBaseMissing({ base: options.base, message: error.message }) : error
       ))
   )
+}
 
 /** Every finding of every stage, before the catalog and the baseline. */
 const collect = (options: Options, deps: Deps) =>
@@ -298,6 +305,8 @@ const collect = (options: Options, deps: Deps) =>
     const { map, source } = yield* readMap(options.root)
     // Read before any engine runs, so a missing repository or package.json stops check with its own message.
     const seen = yield* seenFiles(options.root).pipe(Effect.mapError(asNotAGitRepo(options.root)))
+    // Other checkouts of the project, which seen already leaves out; the engines and the edges run leave them out too.
+    const worktrees = yield* worktreeFolders(options.root).pipe(Effect.mapError(asNotAGitRepo(options.root)))
     const absentEntries = missingEntries(map, seen)
     if (absentEntries.length > 0) {
       return yield* new MapInvalid({ problems: absentEntries })
@@ -305,19 +314,21 @@ const collect = (options: Options, deps: Deps) =>
     const packageJsons = yield* readPins(options.root)
     const workspace = yield* readWorkspace(options.root)
     const tsconfig = yield* deps.tsconfig(options.root)
-    const scope = options.affected ? Option.some(yield* affectedScope(options)) : Option.none()
+    const scope = options.affected ? Option.some(yield* affectedScope(options, worktrees)) : Option.none()
     // Left out when there are none, as with every other optional field of the context.
     const roots = packageRootsOf(workspace?.text, seen)
     const packageRoots = roots.length === 0 ? {} : { packageRoots: roots }
+    const others = worktrees.length === 0 ? {} : { worktrees }
     const ctx: EngineContext = Option.match(scope, {
-      onNone: () => ({ root: options.root, ...packageRoots }),
+      onNone: () => ({ root: options.root, ...packageRoots, ...others }),
       onSome: ({ baseRef, deleted, files }) => ({
         root: options.root,
         files,
         deleted,
         baseRef,
         configs: tsconfig.configs,
-        ...packageRoots
+        ...packageRoots,
+        ...others
       })
     })
     const engines = yield* deps.engines(map)
@@ -331,7 +342,7 @@ const collect = (options: Options, deps: Deps) =>
         ...untyped
       ]),
       Effect.forEach(engines, (engine) => engine.run(ctx), { concurrency: "unbounded" }).pipe(Effect.map((all) => all.flat())),
-      checkEdges(map, source, options.root),
+      checkEdges(map, source, options.root, worktrees),
       Effect.succeed(checkPins(packageJsons, { typescript: deps.typescript, workspace })),
       scan(options.root),
       ignoredFiles(options.root)

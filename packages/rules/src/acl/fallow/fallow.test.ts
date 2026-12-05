@@ -407,3 +407,27 @@ describe("acl/fallow engine: workspace package roots", () => {
       ])
     }).pipe(Effect.provide(fakes(() => recordings.clean))))
 })
+
+describe("acl/fallow: worktrees under the root", () => {
+  it.effect("ctx.worktrees → each folder's <folder>/** in the written config's ignorePatterns; none → no ignorePatterns", () =>
+    Effect.gen(function*() {
+      const engine = yield* make(cleanMap)
+      const files = yield* Files
+      yield* engine.run({ root: ROOT, worktrees: ["wt", ".claude/worktrees/agent-x"] })
+      expect(JSON.parse(yield* files.read(`${ROOT}/.standard/fallow.json`)).ignorePatterns).toEqual([
+        "wt/**",
+        ".claude/worktrees/agent-x/**"
+      ])
+      yield* engine.run({ root: ROOT })
+      expect(JSON.parse(yield* files.read(`${ROOT}/.standard/fallow.json`))).not.toHaveProperty("ignorePatterns")
+    }).pipe(Effect.provide(fakes(() => recordings.clean))))
+
+  it.effect("usedEdges with worktrees → the edges config ignores each folder too; none → no ignorePatterns", () =>
+    Effect.gen(function*() {
+      const files = yield* Files
+      yield* usedEdges(cleanMap, ROOT, ["wt"])
+      expect(JSON.parse(yield* files.read(`${ROOT}/.standard/fallow-edges.json`)).ignorePatterns).toEqual(["wt/**"])
+      yield* usedEdges(cleanMap, ROOT)
+      expect(JSON.parse(yield* files.read(`${ROOT}/.standard/fallow-edges.json`))).not.toHaveProperty("ignorePatterns")
+    }).pipe(Effect.provide(fakes(() => edgesRecordings.clean))))
+})

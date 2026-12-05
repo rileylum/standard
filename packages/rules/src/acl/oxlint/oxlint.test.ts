@@ -4,6 +4,7 @@ import { ProcessCalls, processLayer } from "../../platform/testing/index.ts"
 import {
   decode,
   inheritedDocs,
+  lintArgs,
   ignorePath,
   make,
   Output,
@@ -210,6 +211,28 @@ describe("acl/oxlint engine", () => {
       const [args] = argsOf(yield* Ref.get(yield* ProcessCalls))
       expect(args?.slice(6)).toEqual(["--", ...files.slice(0, 8)])
     }).pipe(Effect.provide(processLayer(() => recordings.clean))))
+
+  it.effect("ctx.worktrees → one --ignore-pattern <folder>/** each, after --ignore-path and before --", () =>
+    Effect.gen(function*() {
+      const engine = yield* make
+      const worktrees = ["wt", ".claude/worktrees/agent-x"]
+      yield* engine.run({ root: ROOT, files: ["src/billing/index.ts"], worktrees })
+      yield* engine.run({ root: ROOT, worktrees })
+      const ignores = ["--ignore-pattern", "wt/**", "--ignore-pattern", ".claude/worktrees/agent-x/**"]
+      expect(argsOf(yield* Ref.get(yield* ProcessCalls))).toEqual([
+        ["-c", presetPath, "-f", "json", "--ignore-path", ignorePath, ...ignores, "--", "src/billing/index.ts"],
+        ["-c", presetPath, "-f", "json", "--ignore-path", ignorePath, ...ignores]
+      ])
+    }).pipe(Effect.provide(processLayer(() => recordings.clean))))
+
+  it("a worktree folder's glob syntax is escaped, so the pattern matches that folder only", () => {
+    expect(lintArgs(undefined, ["a*b/w?[x]{y}", "!wt"]).slice(6)).toEqual([
+      "--ignore-pattern",
+      "a[*]b/w[?][[]x][{]y[}]/**",
+      "--ignore-pattern",
+      String.raw`\!wt/**`
+    ])
+  })
 })
 
 describe("the shipped oxlint catalog", () => {

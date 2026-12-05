@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Ref } from "effect"
 import { edgesRecordings } from "../acl/fallow/testing/index.ts"
 import { decode as decodeMap } from "../map/index.ts"
+import { Files } from "../platform/index.ts"
 import { filesLayer, ProcessCalls, processLayer } from "../platform/testing/index.ts"
 import { check, unused } from "./index.ts"
 
@@ -80,5 +81,13 @@ describe("edges check", () => {
       const calls = yield* Ref.get(yield* ProcessCalls)
       expect(calls.map((call) => call.args[0])).toEqual(["architecture"])
       expect(calls.flatMap((call) => call.args)).not.toContain("--changed-since")
+    }).pipe(Effect.provide(Layer.mergeAll(processLayer(() => edgesRecordings.clean), filesLayer({})))))
+
+  it.effect("the worktrees' folders are left out of the edges run", () =>
+    Effect.gen(function*() {
+      const map = yield* decodeMap(cleanJson)
+      expect(yield* check(map, cleanJson, "/fixture", ["wt"])).toEqual([])
+      const written = JSON.parse(yield* (yield* Files).read("/fixture/.standard/fallow-edges.json"))
+      expect(written.ignorePatterns).toEqual(["wt/**"])
     }).pipe(Effect.provide(Layer.mergeAll(processLayer(() => edgesRecordings.clean), filesLayer({})))))
 })

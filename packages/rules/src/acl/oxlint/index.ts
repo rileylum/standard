@@ -1,6 +1,7 @@
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { Effect, Schema } from "effect"
+import { worktreeGlob } from "../../findings/index.ts"
 import type { Engine, EngineFailed, Finding } from "../../findings/index.ts"
 import type { ProcessResult } from "../../platform/index.ts"
 import { Process } from "../../platform/index.ts"
@@ -48,15 +49,17 @@ export const resolveCommand = (): Command => ({
  * The arguments after the oxlint binary for a lint run; files left out lints the whole project. The file list comes
  * after `--`, so a committed file named like a flag (`--ignore-pattern=**.ts`) is linted as a path, not obeyed.
  * --ignore-path replaces the project's .eslintignore with the package's empty one, so a committed ignore file can't
- * take files out of the lint.
+ * take files out of the lint. Each worktree folder under the root (relative to it) gets an --ignore-pattern: a worktree
+ * is another checkout, not part of the project.
  */
-export const lintArgs = (files?: ReadonlyArray<string>): ReadonlyArray<string> => [
+export const lintArgs = (files?: ReadonlyArray<string>, worktrees: ReadonlyArray<string> = []): ReadonlyArray<string> => [
   "-c",
   presetPath,
   "-f",
   "json",
   "--ignore-path",
   ignorePath,
+  ...worktrees.flatMap((folder) => ["--ignore-pattern", worktreeGlob(folder)]),
   ...(files === undefined ? [] : ["--", ...files])
 ]
 
@@ -160,7 +163,7 @@ export const decode = (result: ProcessResult, root: string): Effect.Effect<Reado
 
 /**
  * Runs the preset on the whole project, or on ctx.files when given; [] means nothing changed. Only JS and TS
- * files are passed on, so a change to Markdown alone runs nothing.
+ * files are passed on, so a change to Markdown alone runs nothing. ctx.worktrees' folders are left out.
  */
 export const make: Effect.Effect<Engine, never, Process> = Effect.gen(function*() {
   const process = yield* Process
@@ -173,7 +176,7 @@ export const make: Effect.Effect<Engine, never, Process> = Effect.gen(function*(
       }
       return Effect.try({ try: resolveCommand, catch: (error) => failed(`cannot resolve oxlint: ${String(error)}`) }).pipe(
         Effect.flatMap((command) =>
-          process.run(command.cmd, [...command.prefix, ...lintArgs(files)], ctx.root).pipe(
+          process.run(command.cmd, [...command.prefix, ...lintArgs(files, ctx.worktrees)], ctx.root).pipe(
             Effect.mapError((error) => failed(error.message))
           )
         ),

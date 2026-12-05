@@ -45,7 +45,23 @@ export interface EngineContext {
    * itself left out). Tool configs at their roots are exempt from standard:unmapped-file, as at the project root.
    */
   readonly packageRoots?: ReadonlyArray<string>
+  /**
+   * The folders of the linked git worktrees under the root, relative to it: other checkouts of the project, not part
+   * of it, so an engine that walks the tree leaves them out (worktreeGlob). Left out when there are none.
+   */
+  readonly worktrees?: ReadonlyArray<string>
 }
+
+/** Characters a glob reads as syntax, each matched literally inside a one-character class: `*` → `[*]`. */
+const GLOB_SYNTAX = /[*?[{}]/gu
+
+/**
+ * The glob for everything in a worktree's folder (relative to the root): `<folder>/**`, with glob syntax in the
+ * folder's name escaped as a one-character class, which oxlint's and fallow's globs both read, and a leading `!`
+ * escaped with a backslash, so an ignore list doesn't take it as an exception.
+ */
+export const worktreeGlob = (folder: string): string =>
+  `${folder.replaceAll(GLOB_SYNTAX, (char) => `[${char}]`).replace(/^!/u, String.raw`\!`)}/**`
 
 /** What the check of the project's tsconfig.json gives, before the engines run. */
 export interface TsconfigReport {
