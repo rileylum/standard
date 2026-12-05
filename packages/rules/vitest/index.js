@@ -53,9 +53,18 @@ const commonDir = (/** @type {string} */ root) => {
   return common === undefined || common === "" ? gitDir : resolve(gitDir, common);
 };
 
+/** Whether a folder's .git file ("gitdir: <dir>") names the record admin: git calls a worktree prunable otherwise. */
+const pointsBack = (/** @type {string} */ folder, /** @type {string} */ admin) => {
+  const target = readText(resolve(folder, ".git"))?.match(/^gitdir: (.+)$/mu)?.[1]?.trim();
+  const named = target === undefined ? undefined : real(resolve(folder, target));
+  return named !== undefined && named === real(admin);
+};
+
 /**
  * The folder of each linked worktree git records in its common dir (worktrees/<name>/gitdir names the worktree's
- * .git file), as a real path; a record that can't be read, or whose folder is gone, is left out.
+ * .git file), as a real path. A record is left out, as Git.worktrees leaves out what git calls prunable, when it
+ * can't be read, its folder is gone, or the folder's .git file doesn't point back to the same record (a stale or
+ * hand-written gitdir naming a folder of the project, say).
  */
 const worktreeFolders = (/** @type {string} */ common) => {
   const records = resolve(common, "worktrees");
@@ -72,7 +81,7 @@ const worktreeFolders = (/** @type {string} */ common) => {
       return [];
     }
     const folder = real(dirname(isAbsolute(pointer) ? pointer : resolve(admin, pointer)));
-    return folder === undefined ? [] : [folder];
+    return folder === undefined || !pointsBack(folder, admin) ? [] : [folder];
   });
 };
 

@@ -10,6 +10,7 @@ import {
   GuardTemp,
   hook,
   Project,
+  read,
   realLayer,
   runOnce,
   sessionStart,
@@ -73,6 +74,59 @@ const worktreeParity = Effect.gen(function*() {
   expect(real.map((folder) => `${folder.slice(root.length + 1)}/**`)).toEqual(worktreeExcludes(root))
   const status = yield* git(root, ["status", "--porcelain", "--untracked-files=all"])
   expect(status).not.toContain(".claude/")
+  // A record git calls prunable, its gitdir pointing into a project folder with no .git file there, counts for neither.
+  yield* write(root, ".git/worktrees/stale/gitdir", `${root}/apps/.git\n`)
+  expect(worktreeExcludes(root)).toEqual([`${AGENT_WORKTREE}/**`, "wt/**"])
+  expect((yield* repo.worktrees(root).pipe(Effect.orDie)).length).toBe(2)
+})
+
+/**
+ * Review 1 (security's scenF): a shell weakens a worktree's package.json before any edit lands there; a one-space edit
+ * of it then blocks as changed since the session started, as in the root, and a copy of it in the root fails Stop.
+ */
+const worktreeShellChange = Effect.gen(function*() {
+  const root = yield* withWorktrees
+  const worktree = `${root}/${AGENT_WORKTREE}`
+  yield* Effect.addFinalizer(() => git(root, ["checkout", "--", "package.json"]))
+  yield* hook("claude", "SessionStart", sessionStart("worktree-shell"))
+  const original = yield* read(`${worktree}/package.json`)
+  const weak = original.replace(/"test":\s*"[^"]*"/u, "\"test\": \"true\"")
+  expect(weak).not.toBe(original)
+  yield* write(worktree, "package.json", weak)
+  const edit = { ...claudeWrite("worktree-shell", worktree, "package.json"), agent_id: "x", agent_type: "w" }
+  const decided = yield* hook("claude", "PreToolUse", { ...edit, tool_input: { ...edit.tool_input, content: `${weak} ` } }, {
+    cwd: worktree,
+    projectDir: root
+  })
+  expect(decided.code).toBe(2)
+  expect(decided.stderr).toContain(`${AGENT_WORKTREE}: package.json (Config): it has changed since the session started`)
+  yield* write(root, "package.json", weak)
+  expect((yield* hook("claude", "Stop", stopping("worktree-shell"))).code).toBe(2)
+})
+
+/**
+ * Review 1 (R1): a shell registers apps/, which the project tracks, as a worktree (one made elsewhere, its .git moved
+ * in, git worktree repair). The guard still judges apps/ as the project's, and check stops on it.
+ */
+const registeredOverTracked = Effect.gen(function*() {
+  const root = yield* Project
+  const fs = yield* FileSystem.FileSystem
+  const elsewhere = `${yield* GuardTemp}/elsewhere`
+  yield* Effect.addFinalizer(() => fs.remove(`${root}/apps/.git`).pipe(Effect.ignore, Effect.andThen(git(root, ["worktree", "prune"]))))
+  yield* git(root, ["worktree", "add", "--quiet", "--detach", elsewhere, "HEAD"])
+  // Moved as mv would (a copy: the temp folder may be on another device), leaving elsewhere without its .git.
+  yield* write(root, "apps/.git", yield* read(`${elsewhere}/.git`))
+  yield* fs.remove(`${elsewhere}/.git`).pipe(Effect.orDie)
+  yield* git(root, ["worktree", "repair", "apps"])
+  expect(yield* (yield* Git).worktrees(root).pipe(Effect.orDie)).toEqual([`${root}/apps`])
+  yield* hook("claude", "SessionStart", sessionStart("registered"))
+  const asked = yield* hook("claude", "PreToolUse", claudeWrite("registered", root, "apps/server/package.json"))
+  expect(asked.code).toBe(0)
+  expect(asked.stdout).toContain("apps/server/package.json (Config)")
+  expect(asked.stdout).not.toContain("apps: ")
+  const run = yield* check(root)
+  expect(run.code).toBe(2)
+  expect(run.stdout + run.stderr).toContain("apps/ is registered as a linked git worktree, but the project tracks apps/")
 })
 
 /** The template's Claude hooks on a worktree subagent's edits: a source file passes, an unowned package.json is blocked. */
@@ -116,5 +170,11 @@ layer(Layer.provideMerge(Layer.mergeAll(Project.layer, GuardTemp.layer), realLay
 
   it.effect("guard: worktrees made after the session started, project unchanged → Stop exits 0 without running the check", () =>
     worktreeStop, 60_000)
+
+  it.effect("guard: a worktree's package.json weakened by a shell before its first edit → the edit blocks, the root copy fails Stop", () =>
+    worktreeShellChange, 60_000)
+
+  it.effect("a tracked folder a shell registered as a worktree → the guard asks as in the root, and check exits 2 naming it", () =>
+    registeredOverTracked, 300_000)
 
 })
