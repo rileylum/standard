@@ -305,7 +305,9 @@ A git worktree of the project inside its folder (a Claude Code subagent's under 
 person or another tool made) is a copy of the project. An edit inside it gets the same decision the same file would
 get in the project, by its path inside the worktree, so an Owns glob such as `apps/*/src/**` grants the worktree's
 `apps/*/src/` too, and every ask or block names the copy (`.claude/worktrees/agent-x: tsconfig.json (Config)`).
-Worktrees change nothing the checks see: `check` leaves them out, the template's root `vitest.config.ts` leaves them
+A protected file a shell changed in a worktree before its first edit is blocked there as changed since the session
+started, as in the project. A folder holding files the project tracks is never a worktree, whatever git says, and
+`check` stops on one registered as such. Worktrees change nothing the checks see: `check` leaves them out, the template's root `vitest.config.ts` leaves them
 out of the tests, and Stop ignores them. Their work is judged when it reaches the project (a merge, a cherry-pick, a
 copy), by the same Stop as any change; an edit the person approved in a worktree stays approved when the same
 content comes back. Keep worktrees out of folders `tsconfig.json` includes (in the template, `apps/` and

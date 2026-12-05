@@ -79,15 +79,25 @@ loops forever.
   the first time an edit lands in it, in its own record beside the session's
   (`<session>.wt-<hash of its path>.json`), so subagents in different worktrees never overwrite each other's asks
   and approvals; a worktree removed and made again at the same path with another git folder gets a fresh record.
+  A file in a class the person approves starts as the worktree's HEAD has it, not as the first edit finds it: one a
+  shell changed in the worktree before then is blocked as changed since the session started, as in the root, until
+  it is put back, so a shell change can't ride through a harmless-looking approval and follow its content to the
+  root. Not every folder git lists is a worktree: one git calls prunable is left out, and so is a folder that holds
+  a path the project tracks. A shell can register any folder as a worktree (a worktree made elsewhere, its `.git`
+  file moved in, `git worktree repair`), so such a folder stays the project's, for the guard and for `check`, which
+  stops on it (exit 2) naming the folder and how to undo it.
   Independent nested repositories and submodules are not worktrees: they stay folders of the project, judged from
   the root, as before. A worktree's own `.git` file is Git, and its git folder lives in the root's, which is
   blocked already.
 - **A worktree changes nothing the project's checks see.** (0.3.1) `check` leaves every worktree under the root
   out: of its file list (unmapped and unsupported files, package roots, the suppression scan, `--affected`), of
-  oxlint (an `--ignore-pattern` per worktree) and of both fallow configs (`ignorePatterns`). A path the project
-  tracks inside a worktree's folder stays the project's. The template's root `vitest.config.ts` excludes them from
-  the tests with `worktreeExcludes` from `@standard/rules/vitest/index.js`, which reads git's own worktree records
-  with `node:fs`, and its `.gitignore` ignores `.claude/worktrees/` so `git add -A` doesn't stage Claude's
+  oxlint (an `--ignore-pattern` per worktree) and of both fallow configs (`ignorePatterns`). Under `check --root`
+  at a package folder, only the worktrees under that folder count. The template's root `vitest.config.ts` excludes
+  them from the tests with `worktreeExcludes` from `@standard/rules/vitest/index.js`, which reads git's own worktree
+  records with `node:fs` and counts a record only when the worktree's `.git` file points back to it (git's prunable
+  rule). It can't read git's index, so a tracked folder registered as a worktree is left out of `pnpm test` too; the
+  template's Stop runs `pnpm check` first, which stops on it. Its `.gitignore` ignores `.claude/worktrees/` so
+  `git add -A` doesn't stage Claude's
   worktrees as embedded repositories. An ignore line alone isn't enough: oxlint, fallow, check's file list and
   vitest don't read it. Stop's snapshot of the root leaves worktrees out the same way, so the main session's Stop
   doesn't fail because a subagent made one.
@@ -154,6 +164,10 @@ loops forever.
   session record, the guard's own code in `node_modules/@standard/rules/dist/`, `.git/info/exclude` and the
   harnesses' settings can all be rewritten through a shell command; that defeats the guard rather than loosening
   the standard.
+- A shell can register a folder that holds only files the project doesn't track (a new `lib/`, say) as a git
+  worktree (one made elsewhere, its `.git` file moved in, `git worktree repair`). The guard and `check` then take it
+  for another checkout and leave it out, so new files there pass Stop and Owns. That is a game with git's internals,
+  so tampering; a folder holding any tracked path isn't treated as a worktree, and `check` stops on it.
 - Stop runs code the agent wrote outside any sandbox. The check runs in the hook's process, with the person's
   rights, not in the sandbox a harness may put the agent's own commands in, and the tests and source it runs are the
   agent's. Integrity comes first, so a changed config or `package.json` script doesn't run; the agent's code does.
