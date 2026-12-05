@@ -1,22 +1,27 @@
 import { expect, layer } from "@effect/vitest"
-import { Context, Effect, FileSystem, Layer, Schedule, Stream } from "effect"
-import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { Effect, FileSystem, Layer, Schedule } from "effect"
 import {
   append,
   check,
+  claudeWrite,
+  codexUpdate,
   findingsOf,
   freePort,
   git,
+  GuardTemp,
+  hook,
   postStatus,
+  Project,
   read,
   realLayer,
-  renderSkeleton,
   rulesOf,
   runOnce,
   runUntilOk,
+  sessionStart,
   SKELETON_NAME,
   skeletonTag,
   startProcess,
+  stopping,
   write
 } from "../support/index.ts"
 
@@ -25,101 +30,6 @@ import {
  * for real, then checked, tested, served and broken on purpose. The tests share the project and run in order; each
  * puts back what it changes. Test services are left out, so the client's retries run on real time while the server starts.
  */
-
-class Project extends Context.Service<Project, string>()("skeleton-server/Project") {
-  static readonly layer = Layer.effect(Project, renderSkeleton())
-}
-
-/** A folder outside the project for the guard's session records (TMPDIR) and the Owns files it reads. */
-class GuardTemp extends Context.Service<GuardTemp, string>()("skeleton-server/GuardTemp") {
-  static readonly layer = Layer.effect(GuardTemp, FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped({ prefix: "standard-guard-" })).pipe(Effect.orDie))
-}
-
-type Harness = "claude" | "codex"
-type HookEvent = "SessionStart" | "PreToolUse" | "PostToolUse" | "Stop"
-
-/** The guard's settings (design 5.4) a hook call passes; an empty value counts as unset. */
-interface GuardEnv {
-  readonly owns?: ReadonlyArray<string>
-  readonly check?: string
-  /** The session's folder: the harness runs the hook there and sends it as the payload's cwd (the project unless given). */
-  readonly cwd?: string
-  /** Claude's CLAUDE_PROJECT_DIR, the folder its session started in: the project unless given. */
-  readonly projectDir?: string
-}
-
-const HOOK_FILES: Record<Harness, string> = { claude: ".claude/settings.json", codex: ".codex/hooks.json" }
-
-/** The command the rendered hook file runs for an event: the first hook of its first group. */
-const hookCommand = (root: string, harness: Harness, event: HookEvent) =>
-  Effect.gen(function*() {
-    const parsed: { hooks: Record<string, ReadonlyArray<{ hooks: ReadonlyArray<{ command: string }> }>> } = JSON.parse(
-      yield* read(`${root}/${HOOK_FILES[harness]}`)
-    )
-    const command = parsed.hooks[event]?.[0]?.hooks[0]?.command
-    if (command === undefined) {
-      return yield* Effect.die(new Error(`${HOOK_FILES[harness]} has no ${event} hook`))
-    }
-    return command
-  })
-
-const collect = (stream: Stream.Stream<Uint8Array, unknown>) => stream.pipe(Stream.decodeText(), Stream.mkString)
-
-/**
- * Runs the rendered hook file's command for an event as the harness does: sh -c in the session's folder (the project
- * unless given), the payload on stdin, CLAUDE_PROJECT_DIR set for Claude, and the guard's settings in the environment
- * (STANDARD_CHECK=true unless given).
- */
-const hook = (harness: Harness, event: HookEvent, payload: object, env: GuardEnv = {}) =>
-  Effect.gen(function*() {
-    const root = yield* Project
-    const temp = yield* GuardTemp
-    const fs = yield* FileSystem.FileSystem
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-    let owns = ""
-    if (env.owns !== undefined) {
-      // Read once, at the session's start, so a later scenario may rewrite it.
-      owns = `${temp}/owns.txt`
-      yield* fs.writeFileString(owns, `${env.owns.join("\n")}\n`)
-    }
-    const vars = {
-      // The guard's records go in a private folder under TMPDIR, the runner's XDG_RUNTIME_DIR left out.
-      TMPDIR: temp,
-      XDG_RUNTIME_DIR: "",
-      STANDARD_OWNS: owns,
-      STANDARD_CHECK: env.check ?? "true",
-      STANDARD_STUCK: "",
-      STANDARD_STOP_ROUNDS: ""
-    }
-    const cwd = env.cwd ?? root
-    const input = Stream.make(new TextEncoder().encode(JSON.stringify({ cwd, hook_event_name: event, ...payload })))
-    return yield* Effect.scoped(Effect.gen(function*() {
-      const handle = yield* spawner.spawn(
-        ChildProcess.make("sh", ["-c", yield* hookCommand(root, harness, event)], {
-          cwd,
-          env: harness === "claude" ? { ...vars, CLAUDE_PROJECT_DIR: env.projectDir ?? root } : vars,
-          extendEnv: true,
-          stdin: input
-        })
-      )
-      const [stdout, stderr, code] = yield* Effect.all([collect(handle.stdout), collect(handle.stderr), handle.exitCode], { concurrency: "unbounded" })
-      return { stdout, stderr, code: Number(code) }
-    }))
-  }).pipe(Effect.orDie)
-
-/** Payloads as research §7 recorded them, trimmed to what the guard reads; cwd and hook_event_name are added by hook. */
-const claudeWrite = (session: string, root: string, file: string) => ({
-  session_id: session,
-  tool_name: "Write",
-  tool_input: { file_path: `${root}/${file}`, content: "{}\n" }
-})
-const codexUpdate = (session: string, file: string) => ({
-  session_id: session,
-  tool_name: "apply_patch",
-  tool_input: { command: `*** Begin Patch\n*** Update File: ${file}\n@@\n-{\n+{ \n*** End Patch` }
-})
-const sessionStart = (session: string) => ({ session_id: session, source: "startup" })
-const stopping = (session: string, continuing = false) => ({ session_id: session, stop_hook_active: continuing })
 
 /** Puts back what a guard scenario changed: the files as HEAD has them, staged copies too, and the stuck file. */
 const restoring = (...files: ReadonlyArray<string>) =>

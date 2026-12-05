@@ -8,6 +8,7 @@ import { fixturesDir, packageDir } from "./paths.ts"
 export { append, built, check, commitAll, findingsOf, git, read, rulesOf, write } from "./e2e.ts"
 export type { Finding, Run } from "./e2e.ts"
 export { fixturesDir, packageDir } from "./paths.ts"
+export { claudeWrite, codexUpdate, GuardTemp, hook, Project, sessionStart, stopping } from "./guard.ts"
 export { freePort, postStatus, postText, renderSkeleton, runOnce, runUntilOk, SKELETON_NAME, skeletonTag, startProcess } from "./skeleton.ts"
 
 /** The real platform plus Node's FileSystem and Path, for test:real. */
