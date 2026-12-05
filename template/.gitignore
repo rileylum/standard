@@ -4,3 +4,5 @@ dist/
 # check's generated fallow configs; .standard/baseline.json is committed
 .standard/fallow.json
 .standard/fallow-edges.json
+# the guard's stuck file: why a session gave up, for the person to read
+stuck.md

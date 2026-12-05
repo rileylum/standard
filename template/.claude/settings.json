@@ -1,0 +1,47 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/node_modules/@standard/rules/dist/guard/main.js\" claude session-start; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/node_modules/@standard/rules/dist/guard/main.js\" claude pre-edit; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/node_modules/@standard/rules/dist/guard/main.js\" claude post-edit; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/node_modules/@standard/rules/dist/guard/main.js\" claude stop; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s",
+            "timeout": 900
+          }
+        ]
+      }
+    ]
+  }
+}

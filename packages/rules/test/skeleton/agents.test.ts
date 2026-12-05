@@ -4,7 +4,8 @@ import { packageDir, realLayer } from "../support/index.ts"
 
 /**
  * The template's agent guide, read unrendered from template/: every project path it names exists in the template,
- * it points at Effect's guide and at pnpm check, and CLAUDE.md only includes it.
+ * it points at Effect's guide and at pnpm check, and CLAUDE.md only includes it. Also the guard's two hook files:
+ * each parses as JSON, and every command fails closed.
  */
 
 const template = Effect.gen(function*() {
@@ -27,6 +28,9 @@ const existsInTemplate = (file: string) =>
     const full = path.join(yield* template, file.replace(/\/$/, ""))
     return (yield* fs.exists(full)) || (yield* fs.exists(`${full}.jinja`))
   }).pipe(Effect.orDie)
+
+/** What the guard's stop message tells the agent about a change the person made, as the guides repeat it. */
+const PERSON_MADE_IT = "if the person made this change, leave it and tell them; protected changes belong between sessions or through the prompt"
 
 layer(realLayer)("template/AGENTS.md", (it) => {
   it.effect("every backticked apps/ or protocol/ path exists under template/", () =>
@@ -57,4 +61,63 @@ layer(realLayer)("template/AGENTS.md", (it) => {
     Effect.gen(function*() {
       expect(yield* readTemplate("CLAUDE.md")).toBe("@AGENTS.md\n")
     }))
+
+  it.effect("names the guard's STANDARD_OWNS, Codex's /hooks and --save-baseline --rule", () =>
+    Effect.gen(function*() {
+      const guide = yield* readTemplate("AGENTS.md")
+      expect(guide).toContain("STANDARD_OWNS")
+      expect(guide).toContain("/hooks")
+      expect(guide).toContain("--save-baseline --rule")
+    }))
+
+  it.effect("Guards defines its words, names the four hook points, and spells the baseline command one way", () =>
+    Effect.gen(function*() {
+      const guide = yield* readTemplate("AGENTS.md")
+      for (const term of ["An ADR (architecture decision record)", "The map is `standard.json`", "Narrowing the map", "The Owns file is"]) {
+        expect(guide).toContain(term)
+      }
+      const flat = guide.replaceAll("\n", " ")
+      for (const point of ["when a session starts", "before each file edit", "after each edit", "when the agent stops"]) {
+        expect(flat).toContain(point)
+      }
+      expect(guide).toContain("pnpm exec check --save-baseline --rule")
+      expect(guide).not.toContain("pnpm check --save-baseline")
+      expect(guide).not.toContain("never by a session")
+    }))
+
+  it.effect("tells the agent to leave a person's own protected change, beside the baseline save and beside copier update", () =>
+    Effect.gen(function*() {
+      const flat = (yield* readTemplate("AGENTS.md")).replaceAll(/\s+/gu, " ").toLowerCase()
+      const guards = flat.slice(flat.indexOf("## guards"), flat.indexOf("## the rules"))
+      const updates = flat.slice(flat.indexOf("## updates"))
+      for (const section of [guards, updates]) {
+        expect(section).toContain(PERSON_MADE_IT)
+      }
+      expect(guards).toContain("--save-baseline --rule")
+      expect(updates).toContain("copier update")
+    }))
+
+  it.effect("never tells a person to set STANDARD_OWNS: Claude Code asks, and in Codex they make the change themselves or in Claude Code", () =>
+    Effect.gen(function*() {
+      const flat = (yield* readTemplate("AGENTS.md")).replaceAll("\n", " ")
+      expect(flat).not.toMatch(/set `?STANDARD_OWNS/u)
+      expect(flat).toContain("Codex can't ask, so it refuses: make the change yourself, or make it in Claude Code")
+    }))
+})
+
+/** Every command string in a hook file: hooks.<Event>[].hooks[].command. */
+const commandsOf = (text: string): ReadonlyArray<string> => {
+  const parsed: { hooks: Record<string, ReadonlyArray<{ hooks: ReadonlyArray<{ command: string }> }>> } = JSON.parse(text)
+  return Object.values(parsed.hooks).flatMap((groups) => groups.flatMap((group) => group.hooks.map((hook) => hook.command)))
+}
+
+layer(realLayer)("the template's guard hooks", (it) => {
+  for (const file of [".claude/settings.json", ".codex/hooks.json"]) {
+    it.effect(`${file} parses as JSON, and every command says "guard unavailable" when the guard can't run`, () =>
+      Effect.gen(function*() {
+        const commands = commandsOf(yield* readTemplate(file))
+        expect(commands.length).toBeGreaterThan(0)
+        expect(commands.filter((command) => !command.includes("guard unavailable"))).toEqual([])
+      }))
+  }
 })
