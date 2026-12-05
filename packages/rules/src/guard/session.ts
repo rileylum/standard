@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from "node:crypto"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { Effect, Option, Schema } from "effect"
 import { BASELINE_FILE } from "../baseline/index.ts"
 import { MAP_FILE } from "../map/index.ts"
-import { Files, Git, seenFiles } from "../platform/index.ts"
-import { GuardFailed, SessionState } from "./model.ts"
+import { Files, Git, inFolders, seenFiles, worktreeFolders } from "../platform/index.ts"
+import { GuardFailed, SessionState, WorktreeState } from "./model.ts"
 import { ownsFile, projectDir, stateRoot, stuckPath } from "./settings.ts"
 
 /**
@@ -58,19 +58,23 @@ const stateFile = Effect.fnUntraced(function*(session: string) {
 
 /**
  * Every file git sees, plus ignored files under .claude/ and .codex/, ignored .gitignore and .ignore files, and
- * always the map and baseline: path → hash.
+ * always the map and baseline: path → hash. A linked worktree under the root is another checkout, not part of the
+ * project: its folder entry (git lists an untracked one as "<folder>/") and anything in it are left out, but for a
+ * path the project tracks there, which seenFiles keeps.
  */
 const snapshot = Effect.fnUntraced(function*(root: string) {
   const files = yield* Files
   const git = yield* Git
-  const found = yield* Effect.all([
+  const [seen, ...ignored] = yield* Effect.all([
     seenFiles(root),
     git.ignoredUnder(root, ".claude"),
     git.ignoredUnder(root, ".codex"),
     git.ignoredNamed(root, IGNORE_FILES)
   ])
+  const inWorktree = inFolders(yield* worktreeFolders(root))
+  const outside = ignored.flat().filter((rel) => !inWorktree(rel.replace(/\/+$/u, "")))
   const always = yield* Effect.filter([MAP_FILE, BASELINE_FILE], (rel) => files.exists(join(root, rel)))
-  const paths = [...new Set([...found.flat(), ...always])].sort()
+  const paths = [...new Set([...seen, ...outside, ...always])].sort()
   const hashes = yield* Effect.forEach(paths, (rel) => files.hash(join(root, rel)))
   return Object.fromEntries(paths.map((rel, index) => [rel, hashes[index] ?? ""]))
 })
@@ -157,13 +161,16 @@ const record = Effect.fnUntraced(function*(root: string, gitDirs: ReadonlyArray<
 
 const decodeState = Schema.decodeUnknownEffect(Schema.fromJsonString(SessionState))
 
-/** Writes the record atomically: a temporary file beside it, then a rename over it. */
-export const save = Effect.fnUntraced(function*(session: Session) {
+/** Writes a record atomically: a temporary file beside it, then a rename over it. */
+const saveRecord = Effect.fnUntraced(function*(file: string, state: SessionState | WorktreeState) {
   const files = yield* Files
-  const temp = join(dirname(session.file), `.${randomUUID()}.tmp`)
-  yield* files.write(temp, `${JSON.stringify(session.state)}\n`)
-  yield* files.rename(temp, session.file)
+  const temp = join(dirname(file), `.${randomUUID()}.tmp`)
+  yield* files.write(temp, `${JSON.stringify(state)}\n`)
+  yield* files.rename(temp, file)
 })
+
+/** Writes the session's record atomically. */
+export const save = (session: Session) => saveRecord(session.file, session.state)
 
 /**
  * The session's record, made now if there is none: at SessionStart (starting), or else a lazy start. A record found
@@ -184,4 +191,70 @@ export const load = Effect.fnUntraced(function*(session: string, cwd: string, st
   const started: Session = { root, gitDirs, file, state: yield* record(root, gitDirs, !starting) }
   yield* save(started)
   return started
+})
+
+/** A linked worktree's start record as the events see it: where it lives, and the record. */
+export interface Worktree {
+  readonly file: string
+  readonly state: WorktreeState
+}
+
+const decodeWorktree = Schema.decodeUnknownEffect(Schema.fromJsonString(WorktreeState))
+
+const readWorktree = Effect.fnUntraced(function*(file: string) {
+  const files = yield* Files
+  return yield* decodeWorktree(yield* files.read(file)).pipe(
+    Effect.mapError((error) => new GuardFailed({ message: `the worktree record ${file} is malformed: ${error.message}` }))
+  )
+})
+
+/** The name a worktree's record has beside the session's: <session>.wt-<first 16 hex of sha256(worktree)>.json. */
+const worktreeFile = (session: Session, worktree: string): string =>
+  join(dirname(session.file), `${basename(session.file, ".json")}.wt-${sha256(worktree).slice(0, 16)}.json`)
+
+/** Writes a worktree's record atomically. */
+export const saveWorktree = (record: Worktree) => saveRecord(record.file, record.state)
+
+/**
+ * The start record of a linked worktree under the session's root (design 5.5), made the first time an edit lands in
+ * it: its tree as it is then, by the same tree() as the session's start. A record whose git dir isn't the worktree's
+ * now (it was removed and made again) is made afresh, and its approvals go with the old one.
+ */
+export const loadWorktree = Effect.fnUntraced(function*(session: Session, worktree: string) {
+  const files = yield* Files
+  const file = worktreeFile(session, worktree)
+  const gitDir = yield* files.realPath((yield* (yield* Git).locate(worktree)).gitDir)
+  if (yield* files.exists(file)) {
+    const state = yield* readWorktree(file)
+    if (state.worktree === worktree && state.gitDir === gitDir) {
+      const found: Worktree = { file, state }
+      return found
+    }
+  }
+  const now = yield* tree(worktree)
+  const made: Worktree = {
+    file,
+    state: {
+      worktree,
+      gitDir,
+      snapshot: now.files,
+      index: now.index,
+      head: now.head,
+      map: yield* textOf(join(worktree, MAP_FILE)),
+      approved: {},
+      approvedBlobs: {},
+      asked: []
+    }
+  }
+  yield* saveWorktree(made)
+  return made
+})
+
+/** Every worktree record the session has made, in whatever worktree: what Stop gathers approvals from. */
+export const worktreeRecords = Effect.fnUntraced(function*(session: Session) {
+  const files = yield* Files
+  const prefix = `${basename(session.file, ".json")}.wt-`
+  const names = (yield* files.list(dirname(session.file)))
+    .filter((name) => !name.includes("/") && name.startsWith(prefix) && name.endsWith(".json"))
+  return yield* Effect.forEach(names, (name) => readWorktree(join(dirname(session.file), name)))
 })

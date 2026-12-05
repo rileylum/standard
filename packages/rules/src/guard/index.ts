@@ -6,7 +6,7 @@
 
 export { parse as parseClaude, render as renderClaude, replaced } from "./claude.ts"
 export { operations, parse as parseCodex, render as renderCodex } from "./codex.ts"
-export { Decision, GuardEvent, SessionState } from "./model.ts"
+export { Decision, GuardEvent, SessionState, WorktreeState } from "./model.ts"
 export type { Edit } from "./model.ts"
 export { classify, matches } from "./policy.ts"
 export { postEdit } from "./post-edit.ts"

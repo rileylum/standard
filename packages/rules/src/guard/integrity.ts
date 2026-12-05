@@ -28,6 +28,12 @@ export interface IntegrityInput {
   readonly start: SessionState
   readonly now: Now
   readonly map: { readonly start: string | undefined; readonly now: string | undefined }
+  /**
+   * The approvals that count, by the path relative to the checkout they were made in: each path's approved hashes and
+   * blob ids, from the session record and every worktree record of the session (design 5.6).
+   */
+  readonly approved: Readonly<Record<string, ReadonlyArray<string>>>
+  readonly approvedBlobs: Readonly<Record<string, ReadonlyArray<string>>>
   /** Paths the policy doesn't cover: the stuck file. */
   readonly exempt: ReadonlySet<string>
 }
@@ -70,12 +76,10 @@ const freeByPath = (rel: string, entry: PolicyClass, input: IntegrityInput): boo
   (entry.rule === "create-free" && createdInSession(rel, input)) ||
   Option.match(input.owns, { onNone: () => entry.rule === "free", onSome: (globs) => owned(globs, rel) })
 
-/** With no Owns: the state a person approved. Either way: a map that narrows the start map. */
-const allowedByContent = (rel: string, entry: PolicyClass, input: IntegrityInput): boolean => {
-  const approved = input.start.approved[rel]
-  return (entry.rule === "map" && narrows(input.map.start, input.map.now)) ||
-    (Option.isNone(input.owns) && approved !== undefined && approved === (input.now.files[rel] ?? ABSENT))
-}
+/** With no Owns: a state a person approved, in the root or a worktree. Either way: a map that narrows the start map. */
+const allowedByContent = (rel: string, entry: PolicyClass, input: IntegrityInput): boolean =>
+  (entry.rule === "map" && narrows(input.map.start, input.map.now)) ||
+  (Option.isNone(input.owns) && (input.approved[rel] ?? []).includes(input.now.files[rel] ?? ABSENT))
 
 const why = (entry: PolicyClass, input: IntegrityInput): string =>
   Option.isNone(input.owns) ? `${entry.message}, and no approved edit left it like this` : entry.message
@@ -120,7 +124,7 @@ const unchangedCopy = (rel: string, blob: string, copies: Copies): boolean =>
 /** A copy passes when it is unchanged, one a person approved (with no Owns), or a map narrowing the start map. */
 const copyAllowed = (rel: string, blob: string, input: IntegrityInput, copies: Copies): boolean =>
   unchangedCopy(rel, blob, copies) ||
-  (Option.isNone(input.owns) && (input.start.approvedBlobs[rel] ?? []).includes(blob)) ||
+  (Option.isNone(input.owns) && (input.approvedBlobs[rel] ?? []).includes(blob)) ||
   (classify(rel).rule === "map" && narrows(input.map.start, copies.texts[blob]))
 
 /** One copy of a path: staged in the index, or in a commit made since the start; its blob is "absent" when it has none. */

@@ -4,11 +4,10 @@ import { BASELINE_FILE, decode as decodeBaseline } from "../baseline/index.ts"
 import { MAP_FILE } from "../map/index.ts"
 import { Files, Git, Process } from "../platform/index.ts"
 import { Decision } from "./model.ts"
-import type { SessionState } from "./model.ts"
 import { baselineCopies, baselineFailures, changedPaths, copyFailures, guardedCopy, pathFailures } from "./integrity.ts"
 import type { Copies, IntegrityInput } from "./integrity.ts"
 import { canonical, under } from "./paths.ts"
-import { fingerprint, hashOf, load, save, textOf, tree } from "./session.ts"
+import { fingerprint, hashOf, load, save, textOf, tree, worktreeRecords } from "./session.ts"
 import type { Session, Tree } from "./session.ts"
 import { checkCommand, maxRounds, stuckPath } from "./settings.ts"
 import { describe, recordStuck } from "./stuck.ts"
@@ -81,14 +80,31 @@ const baselineChecks = Effect.fnUntraced(function*(root: string, input: Integrit
   return judged.flat()
 })
 
-const integrity = Effect.fnUntraced(function*(root: string, state: SessionState, now: Tree) {
+type Approvals = Readonly<Record<string, ReadonlyArray<string>>>
+
+/** Each path's approvals across the records, each record's own approvals as lists. */
+const gathered = (records: ReadonlyArray<Approvals>): Approvals =>
+  Object.fromEntries(
+    [...new Set(records.flatMap((record) => Object.keys(record)))].map((rel) => [rel, [...new Set(records.flatMap((record) => record[rel] ?? []))]])
+  )
+
+/** A record's approved hashes (one per path) as lists. */
+const listed = (approved: Readonly<Record<string, string>>): Approvals =>
+  Object.fromEntries(Object.entries(approved).map(([rel, hash]) => [rel, [hash]]))
+
+const integrity = Effect.fnUntraced(function*(session: Session, now: Tree) {
+  const { root, state } = session
   const stuck = under(root, yield* canonical(yield* stuckPath(root)))
+  // What a person approved in a worktree counts when the same content reaches the same path in the root (design 5.6).
+  const worktrees = yield* worktreeRecords(session)
   const input: IntegrityInput = {
     owns: Option.fromNullishOr(state.owns?.globs),
     start: state,
     now,
     map: { start: state.map ?? undefined, now: (yield* textOf(join(root, MAP_FILE))) ?? undefined },
-    exempt: new Set(Option.toArray(stuck))
+    exempt: new Set(Option.toArray(stuck)),
+    approved: gathered([listed(state.approved), ...worktrees.map((record) => listed(record.approved))]),
+    approvedBlobs: gathered([state.approvedBlobs, ...worktrees.map((record) => record.approvedBlobs)])
   }
   const copies = yield* copiesOf(root, input)
   return [...pathFailures(input), ...copyFailures(input, copies), ...(yield* baselineChecks(root, input, copies))]
@@ -103,7 +119,7 @@ const scan = Effect.fnUntraced(function*(session: Session) {
   const current = fingerprint(now)
   const found = current === session.state.passed
     ? Option.none()
-    : Option.some(yield* integrity(session.root, session.state, now))
+    : Option.some(yield* integrity(session, now))
   return { current, found }
 })
 
