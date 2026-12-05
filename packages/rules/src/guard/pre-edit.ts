@@ -1,6 +1,5 @@
 import { Effect, Option } from "effect"
 import { narrows } from "../map/index.ts"
-import { Git } from "../platform/index.ts"
 import { Decision } from "./model.ts"
 import type { Edit } from "./model.ts"
 import { ABSENT } from "./integrity.ts"
@@ -8,7 +7,7 @@ import { canonical, checkoutOf, under } from "./paths.ts"
 import type { Checkout } from "./paths.ts"
 import { classify, GIT_FOLDER, GUARD_STATE, HARNESS_SETTINGS, matches, OWNS_MESSAGE, owned, stuckHint } from "./policy.ts"
 import type { PolicyClass } from "./policy.ts"
-import { hashOf, load, loadWorktree, save, saveWorktree } from "./session.ts"
+import { hashOf, load, loadWorktree, save, saveWorktree, worktreesOf } from "./session.ts"
 import type { Worktree } from "./session.ts"
 import { harnessFolders, stateRoot, stuckPath } from "./settings.ts"
 
@@ -183,7 +182,7 @@ const askedIn = (judged: ReadonlyArray<{ readonly edit: Placed; readonly decisio
 export const preEdit = Effect.fnUntraced(function*(id: string, cwd: string, edits: ReadonlyArray<Edit>, canAsk: boolean) {
   const session = yield* load(id, cwd)
   const { root, state } = session
-  const worktrees = yield* (yield* Git).worktrees(root)
+  const worktrees = yield* worktreesOf(root)
   const all = yield* Effect.forEach(edits, (edit) =>
     canonical(edit.path).pipe(
       Effect.flatMap((path) =>

@@ -5,7 +5,7 @@ import { Decision } from "./model.ts"
 import { ABSENT } from "./integrity.ts"
 import { canonical, checkoutOf } from "./paths.ts"
 import type { Checkout } from "./paths.ts"
-import { load, loadWorktree, save, saveWorktree } from "./session.ts"
+import { load, loadWorktree, save, saveWorktree, worktreesOf } from "./session.ts"
 
 /** What one approved edit left: the file's hash, and the git blob id of its content ("absent" for both if it's gone). */
 const approval = Effect.fnUntraced(function*(base: string, rel: string) {
@@ -56,7 +56,7 @@ const approve = Effect.fnUntraced(function*(base: string, rels: ReadonlyArray<st
 export const postEdit = Effect.fnUntraced(function*(id: string, cwd: string, paths: ReadonlyArray<string>) {
   const session = yield* load(id, cwd)
   const { root, state } = session
-  const worktrees = yield* (yield* Git).worktrees(root)
+  const worktrees = yield* worktreesOf(root)
   const edited = yield* Effect.forEach(paths, (path) => canonical(path).pipe(Effect.map((full) => checkoutOf(root, worktrees, full))))
   const landed: ReadonlyArray<Checkout> = edited.flatMap(Option.toArray)
   const inRoot = landed.flatMap((at) => (Option.isNone(at.worktree) ? [at.rel] : []))

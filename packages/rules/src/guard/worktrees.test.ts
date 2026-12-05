@@ -140,6 +140,42 @@ describe("preEdit: a worktree's start record", () => {
     }).pipe(personEnv, withWorktrees([AGENT])))
 })
 
+describe("preEdit: a worktree's start takes protected files as its HEAD has them (design R4, review 1)", () => {
+  const WEAK = "{\"scripts\":{\"test\":\"true\"}}\n"
+
+  it.effect("a protected file a shell changed before the first edit blocks as changed since the start; put back, it asks", () =>
+    Effect.gen(function*() {
+      yield* start
+      yield* put(`${AGENT}/package.json`, WEAK)
+      const blocked = yield* decide(write(`${AGENT}/package.json`, "{\"scripts\":{\"test\":\"true\"} }\n"))
+      expect(Decision.$is("Block")(blocked)).toBe(true)
+      expect(reasonOf(blocked)).toContain(`Blocked: ${AGENT}: package.json (Config): it has changed since the session started`)
+      yield* put(`${AGENT}/package.json`, "{}\n")
+      expect(Decision.$is("Ask")(yield* decide(write(`${AGENT}/package.json`, "{ }\n")))).toBe(true)
+    }).pipe(withWorktrees([AGENT]), personEnv))
+
+  it.effect("a protected file HEAD doesn't have blocks; a new test file and a changed source file don't", () =>
+    Effect.gen(function*() {
+      yield* start
+      yield* put(`${AGENT}/apps/web/package.json`, WEAK)
+      yield* put(`${AGENT}/src/b.test.ts`, "it()\n")
+      yield* put(`${AGENT}/src/a.ts`, "export const a = 2\n")
+      expect(Decision.$is("Block")(yield* decide(write(`${AGENT}/apps/web/package.json`, "{}\n")))).toBe(true)
+      expect(yield* decide(write(`${AGENT}/src/b.test.ts`, "it(1)\n"))).toEqual(Decision.Allow())
+      expect(yield* decide(write(`${AGENT}/src/a.ts`, "export const a = 3\n"))).toEqual(Decision.Allow())
+    }).pipe(withWorktrees([AGENT]), personEnv))
+
+  it.effect("a map a shell widened before the first edit starts as HEAD's: an edit to it is blocked, not judged against it", () =>
+    Effect.gen(function*() {
+      yield* start
+      const wide = `${JSON.stringify({ modules: { a: { path: "src/a", mayUse: ["b"] }, b: { path: "src/b", mayUse: ["a"] } } })}\n`
+      yield* put(`${AGENT}/standard.json`, wide)
+      expect(Decision.$is("Block")(yield* decide(write(`${AGENT}/standard.json`, wide)))).toBe(true)
+      const record = yield* readWorktreeState(ID, AGENT)
+      expect(record.map).toBe(MAP)
+    }).pipe(withWorktrees([AGENT]), personEnv))
+})
+
 describe("stop: worktrees under the root", () => {
   it.effect("a worktree made after the start, with files in it, leaves the root unchanged: Allow, no check run", () =>
     Effect.gen(function*() {
