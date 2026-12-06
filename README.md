@@ -305,10 +305,13 @@ A git worktree of the project inside its folder (a Claude Code subagent's under 
 person or another tool made) is a copy of the project. An edit inside it gets the same decision the same file would
 get in the project, by its path inside the worktree, so an Owns glob such as `apps/*/src/**` grants the worktree's
 `apps/*/src/` too, and every ask or block names the copy (`.claude/worktrees/agent-x: tsconfig.json (Config)`).
-A protected file a shell changed in a worktree before its first edit is blocked there as changed since the session
-started, as in the project. A folder holding files the project tracks is never a worktree, whatever git says, and
-`check` stops on one registered as such. Worktrees change nothing the checks see: `check` leaves them out, the template's root `vitest.config.ts` leaves them
-out of the tests, and Stop ignores them. Their work is judged when it reaches the project (a merge, a cherry-pick, a
+A worktree's protected files start as the project had them when the session started, not as the worktree or its
+commits have them: one that differs there (a shell change before the first edit, a commit in the worktree, a
+worktree made at an older commit) is blocked as changed since the session started, as in the project, until it is
+put back. A folder holding files the project tracks is never a worktree, whatever git says, and `check` stops on one
+registered as such. Worktrees change nothing the checks see: `check` leaves them out, the template's root
+`vitest.config.ts` leaves them out of the tests, and Stop ignores them. The project's code can't use them either: an
+import from the project into a worktree is `standard:worktree-import`, which fails `check` and so Stop. Their work is judged when it reaches the project (a merge, a cherry-pick, a
 copy), by the same Stop as any change; an edit the person approved in a worktree stays approved when the same
 content comes back. Keep worktrees out of folders `tsconfig.json` includes (in the template, `apps/` and
 `protocol/`): `check` type-checks those. A Codex session started with `--worktree` runs in a worktree outside the

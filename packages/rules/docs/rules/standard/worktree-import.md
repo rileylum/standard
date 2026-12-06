@@ -2,7 +2,7 @@
 id: standard:worktree-import
 fix: Import the project's own copy instead. To use what the worktree holds, bring it into the project first (merge, cherry-pick or copy it in), where check sees it.
 adr: guards
-since: 0.3.0
+since: 0.3.1
 ---
 
 # standard:worktree-import
