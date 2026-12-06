@@ -56,6 +56,21 @@ describe("real oxlint on fixture copies", () => {
       expect(yield* engine.run({ root, files: ["src/platform/index.ts", "README.md"] })).toEqual([])
     }).pipe(Effect.provide(realLayer)))
 
+  it.effect(String.raw`worktree folders named with glob syntax (\, !, *) are left out, and the project's own files still linted`, () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("violations/oxlint-eslint-no-console")
+      const fs = yield* FileSystem.FileSystem
+      const source = yield* fs.readFileString(`${root}/src/billing/index.ts`)
+      const worktrees = [String.raw`s\r\c`, String.raw`\wt`, "!wt", "a*b"]
+      for (const folder of worktrees) {
+        yield* fs.makeDirectory(`${root}/${folder}/src/billing`, { recursive: true })
+        yield* fs.writeFileString(`${root}/${folder}/src/billing/index.ts`, source)
+      }
+      const engine = yield* make
+      const findings = yield* engine.run({ root, worktrees })
+      expect(findings.map((finding) => [finding.rule, finding.file])).toEqual([["eslint/no-console", "src/billing/index.ts"]])
+    }).pipe(Effect.provide(realLayer)))
+
   it.effect("--print-config gives the recorded rules", () =>
     Effect.gen(function*() {
       const root = yield* copyFixture("clean")

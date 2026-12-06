@@ -150,6 +150,35 @@ const located = (run: Run): ReadonlyArray<string> => findingsOf(run).map((findin
 /** The fixture's baseline names no ADR, so every run that applies it warns once for its one rule. */
 const UNEXPLAINED = "standard:baseline-unexplained .standard/baseline.json"
 
+describe("a worktree can't hold code the project runs (design R1, review 2)", () => {
+  it.effect("imports into a worktree at lib/ and one .gitignore hides → standard:worktree-import at the importer, each", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      yield* append(root, ".gitignore", ".claude/worktrees/\n")
+      yield* commitAll(root, "ignore Claude's worktrees")
+      for (const folder of ["lib", ".claude/worktrees/agent-x"]) {
+        yield* git(root, ["worktree", "add", "--quiet", "--detach", folder])
+        yield* write(root, `${folder}/src/billing/extra.ts`, "/** Added in the worktree. */\nexport const extra = 1\n")
+      }
+      expect(rulesOf(yield* check(root, ["--format", "json"]))).toEqual([])
+      yield* write(root, "src/billing/extra.ts", [
+        "/** The worktrees' additions. */",
+        "export { extra } from \"../../lib/src/billing/extra.ts\"",
+        "export { extra as other } from \"../../.claude/worktrees/agent-x/src/billing/extra.ts\"",
+        ""
+      ].join("\n"))
+      yield* append(root, "src/billing/index.ts", "\nexport { extra, other } from \"./extra.ts\"\n")
+      const run = yield* check(root, ["--format", "json"])
+      expect(rulesOf(run)).toEqual(["standard:worktree-import"])
+      expect(findingsOf(run).map((finding) => finding.message.split(" (")[0] ?? "").sort((a, b) => a.localeCompare(b)))
+        .toEqual([
+          "src/billing/extra.ts brings in .claude/worktrees/agent-x/src/billing/extra.ts",
+          "src/billing/extra.ts brings in lib/src/billing/extra.ts"
+        ])
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
 describe("baselines", () => {
   /** A third global-Error failure in legacy.ts: one more effect:globalErrorInEffectFailure warning. */
   const thirdFailure = `

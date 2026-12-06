@@ -99,23 +99,118 @@ export const decode = (result: ProcessResult, root: string): Effect.Effect<Reado
   })
 
 /**
+ * The pass that lists the program's files and why each is in it (an include pattern, or an import from a file named),
+ * without type-checking: the type-check's output doesn't say which files an import reaches. It writes nothing.
+ */
+const explainCommand: ToolCommand = {
+  bin: { pkg: "typescript", bin: "tsc" },
+  args: ["-p", "tsconfig.json", "--listFilesOnly", "--explainFiles"]
+}
+
+/** One way a file brought another into the program, as --explainFiles says it: `Imported via "<specifier>"`, say. */
+interface Reach {
+  /** The file that brought target in, relative to the root when under it. */
+  readonly from: string
+  readonly target: string
+  readonly via: string
+}
+
+/** A reason line that names the file it came from, with tsc's optional packageId after it. */
+const FROM_FILE = /^\s+(.+?) from file '(.+?)'(?: with packageId '.*')?$/u
+
+/**
+ * Every file-to-file reach in --explainFiles output: each file's path on a line of its own (relative to the root, or
+ * absolute), then its reasons indented under it.
+ */
+const reachesOf = (stdout: string, root: string): ReadonlyArray<Reach> => {
+  const found: Array<Reach> = []
+  let target: string | undefined
+  for (const line of stdout.split(/\r?\n/u).filter((text) => text.trim() !== "")) {
+    if (!/^\s/u.test(line)) {
+      target = relativeTo(root, line.trim())
+      continue
+    }
+    const from = FROM_FILE.exec(line)
+    if (from !== null && target !== undefined) {
+      found.push({ from: relativeTo(root, from[2] ?? ""), target, via: from[1] ?? "" })
+    }
+  }
+  return found
+}
+
+/** The worktree folder (relative to the root) a path lies in, if any. */
+const folderOf = (worktrees: ReadonlyArray<string>, rel: string): string | undefined =>
+  worktrees.find((folder) => rel.startsWith(`${folder}/`))
+
+/** A path the project holds: under the root, and in no worktree's folder. */
+const inProject = (worktrees: ReadonlyArray<string>, rel: string): boolean =>
+  !rel.startsWith("../") && !rel.startsWith("/") && folderOf(worktrees, rel) === undefined
+
+/**
+ * standard:worktree-import (design R1, review 2): one finding per project file that brings a file inside a linked
+ * worktree under the root into the program, by an import or a reference. check leaves a worktree out as another
+ * checkout, so code the project runs from one would go unlinted and outside the map. An import from one worktree file
+ * to another is the worktree's own business. tsc reads a folder whatever .gitignore says, which fallow can't. Output
+ * from an exit other than 0 is EngineFailed.
+ */
+export const decodeWorktreeImports = (
+  result: ProcessResult,
+  root: string,
+  worktrees: ReadonlyArray<string>
+): Effect.Effect<ReadonlyArray<Finding>, EngineFailed> => {
+  if (result.code !== 0) {
+    return Effect.fail(failed(`tsc --listFilesOnly exited ${result.code}: ${result.stderr.trim() || result.stdout.trim()}`))
+  }
+  const seen = new Set<string>()
+  return Effect.succeed(reachesOf(result.stdout, root).flatMap(({ from, target, via }): ReadonlyArray<Finding> => {
+    const folder = folderOf(worktrees, target)
+    const key = JSON.stringify([from, target])
+    if (folder === undefined || !inProject(worktrees, from) || seen.has(key)) {
+      return []
+    }
+    seen.add(key)
+    return [{
+      engine: "standard",
+      rule: "worktree-import",
+      file: from,
+      severity: "error",
+      message: `${from} brings in ${target} (${via.charAt(0).toLowerCase()}${via.slice(1)}), which is inside ${folder}/, ` +
+        "a linked git worktree: another checkout of the project, which check leaves out."
+    }]
+  }))
+}
+
+/**
  * Type-checks the whole project; it never narrows, because a changed export breaks files nobody edited. Each run's
- * build info goes to a new temporary folder, so neither the project's tree nor an old build info is ever used.
+ * build info goes to a new temporary folder, so neither the project's tree nor an old build info is ever used. With
+ * worktrees under the root (ctx.worktrees), a second tsc pass lists what the program reaches, for
+ * standard:worktree-import; with none, it doesn't run.
  */
 export const make: Effect.Effect<Engine, never, Process | Files> = Effect.gen(function*() {
   const process = yield* Process
   const files = yield* Files
+  const typeCheck = (root: string) =>
+    Effect.scoped(
+      files.tempDirectory.pipe(
+        Effect.flatMap((dir) => {
+          const { args, bin } = command(`${dir}/tsc.tsbuildinfo`)
+          return process.runBin(bin, args, root)
+        }),
+        Effect.mapError((error) => failed(error.message))
+      )
+    ).pipe(Effect.flatMap((result) => decode(result, root)))
+  const worktreeImports = (root: string, worktrees: ReadonlyArray<string>) =>
+    worktrees.length === 0
+      ? Effect.succeed([])
+      : process.runBin(explainCommand.bin, explainCommand.args, root).pipe(
+        Effect.mapError((error) => failed(error.message)),
+        Effect.flatMap((result) => decodeWorktreeImports(result, root, worktrees))
+      )
   return {
     name: ENGINE,
     run: (ctx) =>
-      Effect.scoped(
-        files.tempDirectory.pipe(
-          Effect.flatMap((dir) => {
-            const { args, bin } = command(`${dir}/tsc.tsbuildinfo`)
-            return process.runBin(bin, args, ctx.root)
-          }),
-          Effect.mapError((error) => failed(error.message))
-        )
-      ).pipe(Effect.flatMap((result) => decode(result, ctx.root)))
+      Effect.all([typeCheck(ctx.root), worktreeImports(ctx.root, ctx.worktrees ?? [])], { concurrency: "unbounded" }).pipe(
+        Effect.map(([types, imports]) => [...types, ...imports])
+      )
   }
 })

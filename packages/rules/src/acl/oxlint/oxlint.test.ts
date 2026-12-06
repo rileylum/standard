@@ -226,11 +226,15 @@ describe("acl/oxlint engine", () => {
     }).pipe(Effect.provide(processLayer(() => recordings.clean))))
 
   it("a worktree folder's glob syntax is escaped, so the pattern matches that folder only", () => {
-    expect(lintArgs(undefined, ["a*b/w?[x]{y}", "!wt"]).slice(6)).toEqual([
+    expect(lintArgs(undefined, ["a*b/w?[x]{y}", "!wt", String.raw`s\r\c`, String.raw`\wt`]).slice(6)).toEqual([
       "--ignore-pattern",
       "a[*]b/w[?][[]x][{]y[}]/**",
       "--ignore-pattern",
-      String.raw`[\!]wt/**`
+      String.raw`[\!]wt/**`,
+      "--ignore-pattern",
+      String.raw`s[\\]r[\\]c/**`,
+      "--ignore-pattern",
+      String.raw`[\\]wt/**`
     ])
   })
 })

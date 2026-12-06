@@ -52,17 +52,25 @@ export interface EngineContext {
   readonly worktrees?: ReadonlyArray<string>
 }
 
-/** Characters a glob reads as syntax, each matched literally inside a one-character class: `*` → `[*]`. */
-const GLOB_SYNTAX = /[*?[{}]/gu
+/**
+ * Characters a glob reads as syntax, each matched literally inside a one-character class: `*` → `[*]`. A backslash is
+ * an escape to both tools (oxlint reads `s\r\c/**` as `src/**`), so it becomes `[\\]`, a class holding an escaped
+ * backslash, which matches one `\` whether a class takes `\` as an escape or not.
+ */
+const GLOB_SYNTAX = /[*?[{}\\]/gu
+
+/** One glob character as a one-character class that matches only it. */
+const literal = (char: string): string => (char === "\\" ? String.raw`[\\]` : `[${char}]`)
 
 /**
  * The glob for everything in a worktree's folder (relative to the root): `<folder>/**`, with glob syntax in the
  * folder's name escaped as a one-character class, which oxlint's and fallow's globs both read. A leading `!` becomes
  * `[\!]`, so an ignore list doesn't take it as an exception: fallow 3.52 rejects `\!wt/**` as an absolute path and
- * reads `[!]` as an unclosed negated class, and both tools match `[\!]wt/**` to `!wt/` only (run-checked).
+ * reads `[!]` as an unclosed negated class, and both tools match `[\!]wt/**` to `!wt/` only, and `s[\\]r[\\]c/**` and
+ * `[\\]wt/**` to `s\r\c/` and `\wt/` only (run-checked with oxlint 1.95.0 and fallow 3.52.0).
  */
 export const worktreeGlob = (folder: string): string =>
-  `${folder.replaceAll(GLOB_SYNTAX, (char) => `[${char}]`).replace(/^!/u, String.raw`[\!]`)}/**`
+  `${folder.replaceAll(GLOB_SYNTAX, literal).replace(/^!/u, String.raw`[\!]`)}/**`
 
 /** What the check of the project's tsconfig.json gives, before the engines run. */
 export interface TsconfigReport {
