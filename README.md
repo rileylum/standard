@@ -53,6 +53,11 @@ Copier asks for `project_name` (a lowercase slug, which names the `@<name>/*` pa
 it was made from, so the template and the rules share one version. To move a project to a newer release, run
 `uvx --from copier==9.19.1 copier update` in it, then `pnpm install` and `pnpm check`.
 
+The template's root `vitest.config.ts` leaves git worktrees inside the project out of `pnpm test` (with
+`worktreeExcludes` from `@standard/rules/vitest/index.js`), and its `.gitignore` ignores `.claude/worktrees/`, where
+Claude Code puts its subagents' worktrees (see [Guards](#guards)). A project made before 0.3.1 gets both by updating
+`@standard/rules` and copying the template's `vitest.config.ts` and that `.gitignore` line.
+
 Copy from a release tag only: the default (the latest tag) or `-r v<version>`. From any other ref (`-r HEAD`, or a
 source with commits past its last tag) Copier renders the pin as a `git describe` string such as
 `#v0.2.0-1-g958bfc9`, which pnpm can't resolve.
@@ -295,6 +300,22 @@ the turn sooner by writing `stuck.md` itself; one left from an earlier session d
 with the work still failing shows the person a message saying so. If the guard didn't see the session start (its
 hooks were turned on mid-session, say), the first stop runs the check whatever changed, and a failing one says the
 start wasn't recorded.
+
+A git worktree of the project inside its folder (a Claude Code subagent's under `.claude/worktrees/`, or one a
+person or another tool made) is a copy of the project. An edit inside it gets the same decision the same file would
+get in the project, by its path inside the worktree, so an Owns glob such as `apps/*/src/**` grants the worktree's
+`apps/*/src/` too, and every ask or block names the copy (`.claude/worktrees/agent-x: tsconfig.json (Config)`).
+A worktree's protected files start as the project had them when the session started, not as the worktree or its
+commits have them: one that differs there (a shell change before the first edit, a commit in the worktree, a
+worktree made at an older commit) is blocked as changed since the session started, as in the project, until it is
+put back. A folder holding files the project tracks is never a worktree, whatever git says, and `check` stops on one
+registered as such. Worktrees change nothing the checks see: `check` leaves them out, the template's root
+`vitest.config.ts` leaves them out of the tests, and Stop ignores them. The project's code can't use them either: an
+import from the project into a worktree is `standard:worktree-import`, which fails `check` and so Stop. Their work is judged when it reaches the project (a merge, a cherry-pick, a
+copy), by the same Stop as any change; an edit the person approved in a worktree stays approved when the same
+content comes back. Keep worktrees out of folders `tsconfig.json` includes (in the template, `apps/` and
+`protocol/`): `check` type-checks those. A Codex session started with `--worktree` runs in a worktree outside the
+project and is guarded there like any project once it has `pnpm install` and its hooks are trusted.
 
 So a session can't add baseline entries: `pnpm exec check --save-baseline` is an ordinary command (see
 [Baseline exceptions](#baseline-exceptions)), but a stop fails if any count grew during the session. After a

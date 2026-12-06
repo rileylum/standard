@@ -1,6 +1,6 @@
 # ADR: guards stop an agent from loosening the standard to get a green build
 
-Status: accepted · Since: 0.3.0
+Status: accepted · Since: 0.3.0 · Worktrees: 0.3.1
 
 ## Context
 
@@ -68,6 +68,64 @@ loops forever.
   then, at the root of the folder Claude Code started in (`CLAUDE_PROJECT_DIR`), else of its own working folder;
   that late start never counts as passed, so the first stop runs the check whatever changed, and a failing one says
   integrity wasn't recorded this session.
+- **A worktree under the project is a copy of the project.** (0.3.1) A Claude Code subagent with
+  `isolation: worktree` works in a linked git worktree under `.claude/worktrees/`, and its hooks carry the parent's
+  session id, so they load the parent's record. A person or another tool can put a worktree anywhere in the project
+  too. The guard asks git which linked worktrees of the root's repository lie under the root
+  (`git worktree list`), and judges an edit inside one, the innermost, as if that worktree were the project: the
+  same classes, by the path relative to the worktree, so the session's Owns globs mean the same files there as in
+  the root (`apps/*/src/**` grants the worktree's `apps/*/src/`). Each Ask and Block names the copy:
+  `.claude/worktrees/agent-x: tsconfig.json (Config)`. A worktree's start is recorded the first time an edit lands
+  in it, in its own record beside the session's (`<session>.wt-<hash of its path>.json`), so subagents in different
+  worktrees never overwrite each other's asks and approvals; a worktree removed and made again at the same path with
+  another git folder gets a fresh record. Every file in a class the person approves, and the map, starts as the
+  project had it when the session started (hashed the same way, a link by its target's text), not as the worktree
+  holds it at its first edit, nor as its HEAD has it: the agent can make both, with a shell command, a commit in the
+  worktree, or `git worktree add` at an older commit. A protected file in a worktree that differs from the project's
+  start, is missing there, or isn't in the project's start is blocked as changed since the session started, as in
+  the root, until it is put back as the project had it (a test or ADR the project's start lacks is new, and
+  allowed). So an approval in a worktree approves exactly the diff the person is shown from the project's own
+  content, and no shell change or commit can ride through it to the root. A worktree checked out at another state
+  of a protected file than the project's start (another branch, say) blocks edits to that file until it matches.
+  Not every folder git lists is a worktree: one git calls prunable is left out, and so is a folder that holds
+  a path the project tracks. A shell can register any folder as a worktree (a worktree made elsewhere, its `.git`
+  file moved in, `git worktree repair`), so such a folder stays the project's, for the guard and for `check`, which
+  stops on it (exit 2) naming the folder and how to undo it.
+  Independent nested repositories and submodules are not worktrees: they stay folders of the project, judged from
+  the root, as before. A worktree's own `.git` file is Git, and its git folder lives in the root's, which is
+  blocked already.
+- **A worktree changes nothing the project's checks see.** (0.3.1) `check` leaves every worktree under the root
+  out: of its file list (unmapped and unsupported files, package roots, the suppression scan, `--affected`), of
+  oxlint (an `--ignore-pattern` per worktree) and of both fallow configs (`ignorePatterns`). Under `check --root`
+  at a package folder, only the worktrees under that folder count. The template's root `vitest.config.ts` excludes
+  them from the tests with `worktreeExcludes` from `@standard/rules/vitest/index.js`, which reads git's own worktree
+  records with `node:fs` and counts a record only when the worktree's `.git` file points back to it (git's prunable
+  rule). It can't read git's index, so a tracked folder registered as a worktree is left out of `pnpm test` too; the
+  template's Stop runs `pnpm check` first, which stops on it. Its `.gitignore` ignores `.claude/worktrees/` so
+  `git add -A` doesn't stage Claude's
+  worktrees as embedded repositories. An ignore line alone isn't enough: oxlint, fallow, check's file list and
+  vitest don't read it. Stop's snapshot of the root leaves worktrees out the same way, so the main session's Stop
+  doesn't fail because a subagent made one. A worktree folder named with glob syntax (`*`, `\`, a leading `!`) is
+  escaped, so its ignore pattern matches that folder only.
+- **The project can't run code from a worktree.** (0.3.1) A worktree is a copy, and with Owns the guard lets a
+  session write the copy's owned folders as it would the project's. Code the project imports from a worktree would
+  run unlinted, outside the map, and written wherever Owns allowed. So when worktrees exist, `check` runs TypeScript
+  once more (`tsc --listFilesOnly --explainFiles`, no type-check) and reports `standard:worktree-import` at each
+  project file that brings in a file inside a worktree, by an import or a reference. TypeScript reads a folder
+  whatever `.gitignore` says, so `.claude/worktrees/` is covered (fallow skips ignored folders and can't see such
+  an import). The main session's Stop runs `check`, so it fails on it.
+- **A worktree's work is judged when it reaches the project.** (0.3.1) There is no subagent Stop hook. A fresh
+  worktree has no `node_modules`, so a check there would fail or need an install per subagent, and nothing in a
+  worktree affects the project until git or a copy brings it in (a merge, a cherry-pick, a copy), where it lands in
+  the root's files, index or HEAD and the main session's Stop judges it as any change. An approval follows its
+  content back: Stop on the root accepts a protected file whose exact content (hash, and git blob for staged and
+  committed copies) the person approved in any of the session's worktrees, by the path relative to its checkout.
+  Approvals still count only with no Owns, and baseline growth fails as before.
+- **Codex needs nothing new.** (0.3.1) `codex --worktree` runs the whole session in a worktree under
+  `$CODEX_HOME/worktrees/`, outside the project, so the guard pins that worktree as the root, as it would any
+  checkout: it needs `pnpm install` there, and hook trust carries over from the main checkout. Codex's subagents
+  work in their parent's folder with its session id, so they are guarded as the parent is. Neither harness's
+  adapter changed.
 - **A Stop loop that gives up.** At Stop, if nothing changed since the session started or since the last
   pass (files, index and HEAD alike), the stop is let through with no check. Otherwise the guard checks integrity
   first: every changed path, and every staged or committed copy that changed, allowed by the policy; the map only
@@ -119,6 +177,15 @@ loops forever.
   session record, the guard's own code in `node_modules/@standard/rules/dist/`, `.git/info/exclude` and the
   harnesses' settings can all be rewritten through a shell command; that defeats the guard rather than loosening
   the standard.
+- A folder that holds only files the project doesn't track (a new `lib/`, say) can be a git worktree: a plain
+  `git worktree add lib` makes one, and a shell can register an existing folder by hand (a worktree made elsewhere,
+  its `.git` file moved in, `git worktree repair`). The guard and `check` then take it for another checkout and
+  leave it out, and the edit tools, not only a shell, may write there: under Owns, `lib/src/` is the copy's `src/`.
+  New files there pass Stop and Owns, but the project can't use them: an import of one from the project's code is
+  `standard:worktree-import`, and `check` fails. A folder registered by hand over new files still has them go into
+  the project's commits (git lists them as the project's, and `git add -A` stages them), so they show in the
+  change's diff for its reviewer. Registering a folder by hand is a game with git's internals, so tampering; a
+  folder holding any tracked path isn't treated as a worktree, and `check` stops on it.
 - Stop runs code the agent wrote outside any sandbox. The check runs in the hook's process, with the person's
   rights, not in the sandbox a harness may put the agent's own commands in, and the tests and source it runs are the
   agent's. Integrity comes first, so a changed config or `package.json` script doesn't run; the agent's code does.
@@ -138,9 +205,22 @@ loops forever.
   between sessions or through the prompt.
 - `codex exec` prints no hook output, so a stop the guard lets through with the work still failing tells no one
   there; a driver reads `stuck.md`.
-- The root is the one the session started in, whatever folder a later hook runs from. A Claude subagent working in
-  its own git worktree (under `.claude/worktrees/`) shares the session, so its edits are judged against the main
-  project, where `.claude/` is the guard's wiring: every one is blocked. Run such work in its own session instead.
+- The root is the one the session started in, whatever folder a later hook runs from. Only a linked worktree of
+  the root's repository under the root is judged as a copy of the project. A worktree outside the project edited
+  from a session rooted in it is outside the root, and let through as any path outside the root is. A shell edit
+  inside an independent nested repository isn't seen by Stop, which lists only what the root's git sees.
+- A worktree inside a folder the project's `tsconfig.json` includes is type-checked by `check` as the project's:
+  `check` doesn't rewrite a project's tsconfig. In the template that rules out folders under `apps/` and
+  `protocol/` (the include also takes `apps/*/*.config.ts`, so a worktree at `apps/wt` brings its
+  `vitest.config.ts` in). `.claude/worktrees/` and other top-level folders are fine.
+- A worktree removed and made again at the same path with the same git folder name keeps its old record, start and
+  approvals; Stop doesn't look for remade worktrees. Claude Code names each subagent's worktree and git folder after
+  its agent id, so this takes a person or tool reusing a name. A worktree record's approvals last for the session,
+  even after the worktree is removed.
+- A fresh worktree isn't runnable until `pnpm install` runs in it; the guard doesn't do that. Checked with 0.3.1:
+  a `codex --worktree` checkout (`~/.codex/worktrees/<id>/<name>`) keeps the main checkout's hook trust. Before
+  `pnpm install` there, the guard can't load, so every patch is blocked (guard unavailable); after it, a
+  `package.json` patch is blocked as Config and Stop completes.
 - A shell edit is caught at Stop, not when it happens.
 - Stop hashes every file git sees and reads git's index and HEAD. That is small next to the check it gates, but it
   grows with the repo.

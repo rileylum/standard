@@ -22,6 +22,66 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.3.1 — 2026-12-06
+
+Since 0.3.0. One rule is new: `standard:worktree-import`, an error. No rule is stricter and no engine moved;
+nothing in a project's hook commands, events or settings changes. The version is a patch: the guard and `check` now
+handle git worktrees inside the project, which 0.3.0 listed as a known limit, and the new rule fires only on an
+import from the project's code into such a worktree.
+
+Upgrading: update `@standard/rules`, then copy the template's root `vitest.config.ts` and its `.gitignore` line
+`.claude/worktrees/` into the project. Without them `check` and the guard still leave worktrees out, but
+`pnpm test` runs a worktree's test files, and `git add -A` stages Claude Code's worktrees as embedded repositories.
+
+Rules and the package:
+
+- New `standard:worktree-import` (error, can't be baselined): with worktrees under the root, `check` asks
+  TypeScript which files the project's program reaches (`tsc --listFilesOnly --explainFiles`, no type-check) and
+  reports each project file that brings in a file inside a worktree, by an import or a reference. `check` leaves a
+  worktree out, so code the project ran from one would go unlinted and outside the map; with an Owns list, the guard
+  lets a session write a worktree's owned folders. TypeScript reads `.claude/worktrees/` though `.gitignore` hides
+  it. Fix steps: import the project's own copy instead; to use what a worktree holds, merge, cherry-pick or copy it
+  into the project first.
+- `check` leaves every linked git worktree of the project's repository under the project's root out: of its own
+  file list (so `standard:unmapped-file`, `standard:unsupported-file`, package roots, missing modules and the
+  `standard:inline-suppression` scan don't see them, and `--affected` drops changed and deleted files in them), of
+  oxlint (one `--ignore-pattern <worktree>/**` each, glob syntax in the folder's name, `\` included, escaped) and of
+  both fallow configs (`ignorePatterns`). Under `check --root` at a package folder, only worktrees under that folder
+  count. A folder registered as a worktree that holds a path the project tracks isn't treated as one: `check` stops
+  on it (exit 2), naming the folder and how to undo it, and the guard judges edits there as the project's.
+  Independent nested repositories, submodules and worktrees outside the root are unchanged. Run-proven before the fix: a rendered 0.3.0 project with
+  worktrees at `wt/` and `.claude/worktrees/agent-x` went from 0 to 1255 errors.
+- The guard judges an edit inside such a worktree as if the worktree were the project: the same classes and Owns
+  globs, by the path relative to the worktree, with the worktree named in each ask and block
+  (`.claude/worktrees/agent-x: tsconfig.json (Config): …`). So a Claude Code subagent with `isolation: worktree`
+  edits its source freely, and gets the ask or block the main session would get for config, tests, ADRs, the map
+  and the baseline. Before, every edit it made was Guard wiring (`.claude/`): asked about with no Owns, blocked
+  with one. Each worktree's start is recorded the first time an edit lands in it, in its own record beside the
+  session's, with every file in a class the person approves, and the map, taken as the project had it when the
+  session started, not from the worktree's files or its HEAD: one that differs there (a shell change, a commit in the
+  worktree, a worktree made at an older commit, a file deleted) is blocked as changed since the session started, as
+  in the root, so an approval in a worktree approves only the diff the person is shown.
+- Stop on the root leaves worktrees out of its snapshot, so the main session no longer fails a stop because a
+  subagent made a worktree, and accepts a protected file whose exact content the person approved in any of the
+  session's worktrees. There is no subagent Stop hook: a worktree's work is judged when a merge, cherry-pick or copy
+  brings it into the project.
+- New `@standard/rules/vitest/index.js`: `worktreeExcludes(root)` returns a vitest exclude glob for each worktree
+  under `root`, read from git's own records with `node:fs`; a record whose worktree's `.git` file doesn't point back
+  to it (git calls it prunable) is left out.
+- Docs: the guards ADR says how worktrees are judged and what stays out of scope (worktrees outside the project,
+  shell edits in an independent nested repository, a worktree inside a folder `tsconfig.json` includes, and
+  `codex --worktree`, which runs outside the project and is guarded there like any checkout).
+
+The project template:
+
+- New root `vitest.config.ts`: Vitest's default excludes plus `worktreeExcludes(import.meta.dirname)`.
+- `.gitignore` gains `.claude/worktrees/`.
+- `pnpm test:real` in this repo renders a project with worktrees at `wt/` and `.claude/worktrees/agent-x` and shows
+  `pnpm check` and `pnpm test` unchanged, `worktreeExcludes` agreeing with git, a recorded subagent edit let through
+  and a config edit blocked naming the worktree, Stop skipping the check when only worktrees changed, edits blocked
+  in a worktree whose package.json a commit there or an older commit weakened, and Stop failing when the project's
+  code imports a worktree's file.
+
 ## 0.3.0 — 2026-12-04
 
 Since 0.2.0. One rule is new: `standard:baseline-unexplained`, a warning. No rule is stricter and no engine moved.
