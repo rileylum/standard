@@ -40,6 +40,7 @@
         "oxlint/plugins/standard/index.js"
       ]
     },
+    "vitest": { "path": "vitest", "mayUse": [] },
     "fallow": { "path": "fallow", "mayUse": ["acl/fallow"], "entries": ["fallow/gen-docs.ts"] },
     "test-support": { "path": "test/support", "mayUse": ["platform"] },
     "coverage": {
@@ -51,6 +52,7 @@
     "e2e-hiding": { "path": "test/e2e/hiding.real.test.ts", "mayUse": ["test-support"] },
     "e2e-workspace": { "path": "test/e2e/workspace.real.test.ts", "mayUse": ["test-support"] },
     "skeleton-server": { "path": "test/skeleton/server.real.test.ts", "mayUse": ["test-support"] },
+    "skeleton-worktrees": { "path": "test/skeleton/worktrees.real.test.ts", "mayUse": ["platform", "test-support", "vitest"] },
     "skeleton-ui": { "path": "test/skeleton/ui.real.test.ts", "mayUse": ["test-support"] },
     "skeleton-agents": { "path": "test/skeleton/agents.test.ts", "mayUse": ["test-support"] },
     "release": { "path": "scripts", "mayUse": ["platform"], "entries": ["scripts/release.ts"] },

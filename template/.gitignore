@@ -6,3 +6,5 @@ dist/
 .standard/fallow-edges.json
 # the guard's stuck file: why a session gave up, for the person to read
 stuck.md
+# Claude Code's subagent worktrees: other checkouts of this project, never part of it
+.claude/worktrees/
