@@ -1,11 +1,13 @@
 import { expect, layer } from "@effect/vitest"
-import { Effect, FileSystem, Path } from "effect"
-import { packageDir, realLayer } from "../support/index.ts"
+import { Effect, FileSystem, Path, Stream } from "effect"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { git, packageDir, realLayer } from "../support/index.ts"
 
 /**
  * The template's agent guide, read unrendered from template/: every project path it names exists in the template,
  * it points at Effect's guide and at pnpm check, and CLAUDE.md only includes it. Also the guard's two hook files:
- * each parses as JSON, and every command fails closed.
+ * each parses as JSON, every command fails closed, and each Stop command, run with sh where the guard can't load,
+ * writes the stuck file as the guard does.
  */
 
 const template = Effect.gen(function*() {
@@ -146,10 +148,12 @@ layer(realLayer)("README.md and template/AGENTS.md Guards", (it) => {
     }))
 })
 
-/** Every command string in a hook file: hooks.<Event>[].hooks[].command. */
-const commandsOf = (text: string): ReadonlyArray<string> => {
+/** Every command string in a hook file, hooks.<Event>[].hooks[].command, for the events `which` keeps. */
+const commandsOf = (text: string, which: (event: string) => boolean = () => true): ReadonlyArray<string> => {
   const parsed: { hooks: Record<string, ReadonlyArray<{ hooks: ReadonlyArray<{ command: string }> }>> } = JSON.parse(text)
-  return Object.values(parsed.hooks).flatMap((groups) => groups.flatMap((group) => group.hooks.map((hook) => hook.command)))
+  return Object.entries(parsed.hooks)
+    .filter(([event]) => which(event))
+    .flatMap(([, groups]) => groups.flatMap((group) => group.hooks.map((hook) => hook.command)))
 }
 
 layer(realLayer)("the template's guard hooks", (it) => {
@@ -160,5 +164,87 @@ layer(realLayer)("the template's guard hooks", (it) => {
         expect(commands.length).toBeGreaterThan(0)
         expect(commands.filter((command) => !command.includes("guard unavailable"))).toEqual([])
       }))
+    it.effect(`${file}: only the Stop command reads stop_hook_active, to let a stop it can't check through with a systemMessage`, () =>
+      Effect.gen(function*() {
+        const text = yield* readTemplate(file)
+        const stop = commandsOf(text, (event) => event === "Stop")
+        const others = commandsOf(text, (event) => event !== "Stop")
+        expect(stop.length).toBe(1)
+        for (const command of stop) {
+          expect(command).toContain("stop_hook_active")
+          expect(command).toContain("systemMessage")
+        }
+        expect(others.length).toBeGreaterThan(0)
+        expect(others.filter((command) => command.includes("stop_hook_active"))).toEqual([])
+      }))
+  }
+})
+
+const collect = (stream: Stream.Stream<Uint8Array, unknown>) => stream.pipe(Stream.decodeText(), Stream.mkString)
+
+/**
+ * A file's Stop command run as the harness runs it (sh -c in the folder, a continuing stop's payload on stdin) where
+ * the guard can't load: the folder has no node_modules. CLAUDE_PROJECT_DIR is the folder, and STANDARD_STUCK as given.
+ */
+const unavailableStop = (file: string, folder: string, stuck: string) =>
+  Effect.gen(function*() {
+    const [command = ""] = commandsOf(yield* readTemplate(file), (event) => event === "Stop")
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
+    const payload = JSON.stringify({ session_id: "s", cwd: folder, hook_event_name: "Stop", stop_hook_active: true })
+    const handle = yield* spawner.spawn(ChildProcess.make("sh", ["-c", command], {
+      cwd: folder,
+      env: { CLAUDE_PROJECT_DIR: folder, STANDARD_STUCK: stuck },
+      extendEnv: true,
+      stdin: Stream.make(new TextEncoder().encode(payload))
+    }))
+    const [stdout, , code] = yield* Effect.all([collect(handle.stdout), collect(handle.stderr), handle.exitCode], { concurrency: "unbounded" })
+    expect(Number(code)).toBe(0)
+    const message: { systemMessage: string } = JSON.parse(stdout)
+    return message.systemMessage
+  }).pipe(Effect.scoped, Effect.orDie)
+
+/** A new folder for the project, by its real path (git's for Codex), and one outside it; Codex's is a git repository. */
+const folders = (file: string) =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const project = yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "standard-stop-" }))
+    if (file.startsWith(".codex")) {
+      yield* git(project, ["init", "-q"])
+    }
+    return { fs, project, outside: yield* fs.realPath(yield* fs.makeTempDirectoryScoped({ prefix: "standard-outside-" })) }
+  }).pipe(Effect.orDie)
+
+layer(realLayer)("the template's Stop commands write the stuck file as the guard does", (it) => {
+  for (const file of [".claude/settings.json", ".codex/hooks.json"]) {
+    it.effect(`${file}: a new stuck file starts with its title, and the message names it`, () =>
+      Effect.gen(function*() {
+        const { fs, project } = yield* folders(file)
+        expect(yield* unavailableStop(file, project, "")).toContain(`(see ${project}/stuck.md)`)
+        expect(yield* fs.readFileString(`${project}/stuck.md`)).toMatch(/^# Stuck: a stop the guard couldn't check\n\nguard unavailable \(exit \d+\)\n/u)
+      }).pipe(Effect.scoped, Effect.orDie))
+
+    it.effect(`${file}: a STANDARD_STUCK of only whitespace counts as unset`, () =>
+      Effect.gen(function*() {
+        const { fs, project } = yield* folders(file)
+        expect(yield* unavailableStop(file, project, " \t")).toContain(`(see ${project}/stuck.md)`)
+        expect((yield* fs.readDirectory(project)).filter((name) => name !== ".git")).toEqual(["stuck.md"])
+      }).pipe(Effect.scoped, Effect.orDie))
+
+    it.effect(`${file}: a link at the stuck file or as its folder isn't followed, and the message says it couldn't be written`, () =>
+      Effect.gen(function*() {
+        const { fs, outside, project } = yield* folders(file)
+        yield* fs.symlink(`${outside}/target.md`, `${project}/stuck.md`)
+        expect(yield* unavailableStop(file, project, "")).toContain(`the stuck file ${project}/stuck.md couldn't be written`)
+        yield* fs.symlink(outside, `${project}/linked`)
+        expect(yield* unavailableStop(file, project, "linked/s.md")).toContain("couldn't be written")
+        expect(yield* fs.readDirectory(outside)).toEqual([])
+      }).pipe(Effect.scoped, Effect.orDie))
+
+    it.effect(`${file}: a path with " and \\ still gives one line of JSON that names it`, () =>
+      Effect.gen(function*() {
+        const { fs, project } = yield* folders(file)
+        expect(yield* unavailableStop(file, project, String.raw`a"b\c.md`)).toContain(String.raw`(see ${project}/a"b\c.md)`)
+        expect(yield* fs.exists(String.raw`${project}/a"b\c.md`)).toBe(true)
+      }).pipe(Effect.scoped, Effect.orDie))
   }
 })

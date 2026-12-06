@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/node_modules/@standard/rules/dist/guard/main.js\" claude stop; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s",
+            "command": "p=$(cat); u() { f=$STANDARD_STUCK; case $f in *[![:space:]]*) ;; *) f=stuck.md;; esac; case $f in /*) ;; *) f=\"$1/$f\";; esac; j=$(printf '%s' \"$f\" | tr '\\001-\\037' '[?*]' | sed 's/[\\\\\"]/\\\\&/g'); if [ -e \"$f\" ]; then t=\"\\n## A stop the guard couldn't check\\n\\n\"; [ -z \"$(tail -c1 \"$f\" 2>/dev/null)\" ] || t=\"\\n$t\"; else t=\"# Stuck: a stop the guard couldn't check\\n\\n\"; fi; if [ ! -h \"$f\" ] && [ ! -h \"${f%/*}\" ] && printf \"$t%s\\nThis stop was let through unchecked: integrity and the check didn't run. %s\\n\" \"$2\" \"$3\" 2>/dev/null >>\"$f\"; then w=\"see $j\"; else w=\"the stuck file $j couldn't be written\"; fi; }; printf '%s' \"$p\" | node \"$CLAUDE_PROJECT_DIR/node_modules/@standard/rules/dist/guard/main.js\" claude stop; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || if printf '%s' \"$p\" | grep -Eq '\"stop_hook_active\"[[:space:]]*:[[:space:]]*true'; then u \"$CLAUDE_PROJECT_DIR\" \"guard unavailable (exit $s)\" \"Run pnpm install, then pnpm check and pnpm test.\"; printf '{\"systemMessage\":\"guard unavailable (exit %s): this stop was let through unchecked (%s). Run pnpm install, then pnpm check and pnpm test.\"}\\n' \"$s\" \"$w\"; s=0; else echo \"guard unavailable (exit $s): run pnpm install, then stop again\" >&2; s=2; fi; exit $s",
             "timeout": 900
           }
         ]

@@ -169,20 +169,29 @@ const nestedIgnore = Effect.gen(function*() {
     expect(run.stderr).toContain("apps/server/lib/.gitignore (Config)")
   })
 
-/** A Claude session started outside a git repository (the guard reached through a link) → a hook blocks, saying to run git init. */
+/** A Claude session started outside a git repository (the guard reached through a link) → a first stop blocks, saying to run git init; the next is let through with a warning and written to the folder's stuck.md. */
 const outsideGit = Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const folder = `${yield* GuardTemp}/no-git`
     yield* fs.makeDirectory(folder)
     yield* fs.symlink(`${yield* Project}/node_modules`, `${folder}/node_modules`)
-    const run = yield* hook("claude", "Stop", stopping("no-git"), { cwd: folder, projectDir: folder })
+    const env = { cwd: folder, projectDir: folder }
+    const run = yield* hook("claude", "Stop", stopping("no-git"), env)
     expect(run.code).toBe(2)
     expect(run.stderr).toContain("run git init")
+    expect(yield* fs.exists(`${folder}/stuck.md`)).toBe(false)
+    const continuing = yield* hook("claude", "Stop", stopping("no-git", true), env)
+    expect(continuing.code).toBe(0)
+    expect(continuing.stdout).toContain("{\"systemMessage\":\"guard failed: fatal: not a git repository")
+    expect(continuing.stdout).toContain(`see ${folder}/stuck.md`)
+    expect(yield* read(`${folder}/stuck.md`)).toContain("guard failed: fatal: not a git repository")
   })
 
-/** Codex runs its hooks in the session's folder: outside a git repository, each one blocks saying to run git init. */
+/** Codex runs its hooks in the session's folder: outside a git repository, each one blocks saying to run git init, except a stop following a blocked one, which is let through with a warning and written to the folder's stuck.md. */
 const outsideGitCodex = Effect.gen(function*() {
     const temp = yield* GuardTemp
+    const fs = yield* FileSystem.FileSystem
+    yield* Effect.addFinalizer(() => fs.remove(`${temp}/stuck.md`, { force: true }).pipe(Effect.orDie))
     const runs = [
       yield* hook("codex", "SessionStart", sessionStart("no-git-codex"), { cwd: temp }),
       yield* hook("codex", "PreToolUse", codexUpdate("no-git-codex", "apps/server/src/hello/index.ts"), { cwd: temp }),
@@ -193,15 +202,22 @@ const outsideGitCodex = Effect.gen(function*() {
       expect(run.stderr).toContain("not a git repository: run git init (no commit needed)")
       expect(run.stderr).not.toContain("guard unavailable")
     }
+    expect(yield* fs.exists(`${temp}/stuck.md`)).toBe(false)
+    const continuing = yield* hook("codex", "Stop", stopping("no-git-codex", true), { cwd: temp })
+    expect(continuing.code).toBe(0)
+    expect(continuing.stdout).toContain("{\"systemMessage\":\"guard: not a git repository, so this stop was let through unchecked")
+    expect(yield* read(`${temp}/stuck.md`)).toContain("guard: not a git repository")
   })
 
-/** with its dist gone, every pre-edit and stop command exits 2 with guard unavailable. */
+/** with its dist gone, every pre-edit and first stop exits 2 with guard unavailable; a stop following a blocked one exits 0 with a warning and is written to the stuck file. */
 const failsClosed = Effect.gen(function*() {
     const root = yield* Project
     const fs = yield* FileSystem.FileSystem
     const dist = `${root}/node_modules/@standard/rules/dist`
     yield* fs.rename(dist, `${dist}.away`)
     yield* Effect.addFinalizer(() => fs.rename(`${dist}.away`, dist).pipe(Effect.orDie))
+    const stuck = `${root}/stuck.md`
+    yield* Effect.addFinalizer(() => fs.remove(stuck, { force: true }).pipe(Effect.orDie))
     const runs = [
       yield* hook("claude", "PreToolUse", claudeWrite("closed", root, "apps/server/src/hello/extra.ts")),
       yield* hook("claude", "Stop", stopping("closed")),
@@ -211,6 +227,21 @@ const failsClosed = Effect.gen(function*() {
     for (const run of runs) {
       expect(run.code).toBe(2)
       expect(run.stderr).toContain("guard unavailable")
+    }
+    expect(yield* fs.exists(stuck)).toBe(false)
+    const continuing = [
+      () => hook("claude", "Stop", stopping("closed", true)),
+      () => hook("codex", "Stop", stopping("closed-codex", true))
+    ]
+    for (const stop of continuing) {
+      const run = yield* stop()
+      expect(run.code).toBe(0)
+      expect(run.stdout).toContain("{\"systemMessage\":\"guard unavailable (exit ")
+      expect(run.stdout).toContain("let through unchecked")
+      expect(run.stdout).toContain(`see ${stuck}`)
+      // A new stuck file starts with its title: the shell tests for the file before its redirect makes it.
+      expect(yield* read(stuck)).toMatch(/^# Stuck: a stop the guard couldn't check\n\nguard unavailable \(exit /u)
+      yield* fs.remove(stuck)
     }
   })
 

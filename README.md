@@ -325,12 +325,15 @@ baseline save, `copier update`, an edit in an editor) fails the next stop too, a
 agent: if the person made this change, leave it and tell them; protected changes belong between sessions or through
 the prompt.
 
-Every hook command wraps the guard so that if it can't run (no `node_modules`, a crash) every edit and stop is
-blocked with "guard unavailable: run pnpm install". The guard runs only in a git repository: outside one, every edit
-and stop is blocked too, so run `git init` (no commit needed). Codex
-runs a project's hooks only once you trust them, one time
-per project: trust the project when Codex offers, then open `/hooks` in Codex, review the guard's three Codex hooks
-(session start, before an edit, stop; Codex has no after-edit hook) and trust them. Until then Codex runs unguarded.
+Every hook command wraps the guard so that if it can't run (no `node_modules`, a crash) every edit is blocked with
+"guard unavailable: run pnpm install". A stop that can't be checked is let through with a warning that it wasn't
+checked when the stop before it was blocked (at most one block). The guard runs only in a git repository: outside
+one, every edit is blocked too, and a stop is let through on the same terms, so run `git init` (no commit needed).
+The same goes for a stop the guard fails on. Each stop let through this way is also written to the stuck file, so a
+driver sees it; the guard doesn't take that report for the agent giving up. Codex runs a project's hooks only once
+you trust them, one time per project: trust the project when Codex offers, then open `/hooks` in Codex, review the
+guard's three Codex hooks (session start, before an edit, stop; Codex has no after-edit hook) and trust them. Until
+then Codex runs unguarded.
 
 A driver passes the rest through the environment:
 
