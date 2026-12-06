@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { join, resolve } from "node:path"
 import { Effect, Option, Result } from "effect"
 import { BASELINE_FILE, decode as decodeBaseline } from "../baseline/index.ts"
@@ -147,13 +148,66 @@ const withPerson = (stuck: string): string =>
   "saying the same, and stop."
 
 /**
+ * The stuck file's text for a stop let through unchecked, as run.ts and the template's Stop commands write it. A new
+ * file is the title and one report; one that exists gains the heading and a report, after a blank line. A report is
+ * the reason ("guard failed: …", "guard unavailable (exit N)", "guard: not a git repository"), then the line below
+ * and the person's hint.
+ */
+export const UNCHECKED_TITLE = "# Stuck: a stop the guard couldn't check"
+export const UNCHECKED_HEADING = "## A stop the guard couldn't check"
+export const UNCHECKED_LINE = "This stop was let through unchecked: integrity and the check didn't run."
+
+const literal = (text: string): string => text.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`)
+/** One report: a reason that starts "guard" (a git error may run over lines, none of them a heading), then the line. */
+const REPORT = `guard[^\\n]*\\n(?:(?!#)[^\\n]*\\n)*?${literal(UNCHECKED_LINE)} [^\\n]*\\n`
+const SECTION = `\\n${literal(UNCHECKED_HEADING)}\\n\\n${REPORT}`
+/** A file of reports alone: the title and a report, then any number of sections. */
+const REPORTS_ALONE = new RegExp(`^${literal(UNCHECKED_TITLE)}\\n\\n${REPORT}(?:${SECTION})*$`, "u")
+/** The last section of a file that ends in one, and what comes before it, less the newline that ends it. */
+const LAST_SECTION = new RegExp(`^([\\s\\S]*)\\n${SECTION}$`, "u")
+
+const sha256 = (text: string): string => createHash("sha256").update(text).digest("hex")
+
+/**
+ * Whether the text is the file there at the start (its hash) with sections added. The guard trims the end of what was
+ * there and the Stop commands add a newline only when it lacks one, so what was there is what precedes the sections,
+ * with or without a final newline. A section before the last one ends with that newline.
+ */
+const sectionsAddedTo = (text: string, start: string): boolean => {
+  const found = LAST_SECTION.exec(text)
+  if (found === null) {
+    return false
+  }
+  const before = found[1] ?? ""
+  return [`${before}\n`, before].some((was) => sha256(was) === start) || sectionsAddedTo(`${before}\n`, start)
+}
+
+/**
+ * Whether the stuck file holds only reports of stops let through unchecked: the guard's own file of them, or the one
+ * there at the start with only such sections added. Neither is the agent giving up.
+ */
+const onlyUnchecked = Effect.fnUntraced(function*(path: string, start: string | null) {
+  const text = yield* (yield* Files).read(path).pipe(Effect.option)
+  return Option.match(text, {
+    onNone: () => false,
+    onSome: (now) => REPORTS_ALONE.test(now) || (start !== null && sectionsAddedTo(now, start))
+  })
+})
+
+/**
  * A failing stop: if the session wrote the stuck file (it isn't the one there at the start), add this stop's failures
  * to it and let the turn end; else block while rounds remain, and after that write the stuck file and let it end.
- * A turn that ends while the work still fails always tells the person (Warn), so giving up is never silent.
+ * A turn that ends while the work still fails always tells the person (Warn), so giving up is never silent. A stuck
+ * file that changed only by reports of stops let through unchecked isn't the session giving up: the file as it is now
+ * is recorded as the start's, and the stop goes on as if it hadn't changed.
  */
-const failed = Effect.fnUntraced(function*(session: Session, failures: Failures, max: number) {
-  const stuck = yield* stuckPath(session.root)
+const failed = Effect.fnUntraced(function*(found: Session, failures: Failures, max: number) {
+  const stuck = yield* stuckPath(found.root)
   const written = yield* hashOf(stuck)
+  const changed = written !== null && written !== found.state.stuck
+  const session: Session = changed && (yield* onlyUnchecked(stuck, found.state.stuck))
+    ? { ...found, state: { ...found.state, stuck: written } }
+    : found
   const ours = written !== null && written !== session.state.stuck
   if (ours) {
     // The agent wrote it: it gave up on purpose, so this stop goes through with its failures on record.
