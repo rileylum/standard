@@ -123,9 +123,9 @@ loops forever.
   Approvals still count only with no Owns, and baseline growth fails as before.
 - **Codex needs nothing new.** (0.3.1) `codex --worktree` runs the whole session in a worktree under
   `$CODEX_HOME/worktrees/`, outside the project, so the guard pins that worktree as the root, as it would any
-  checkout: it needs `pnpm install` there, and Codex has to trust that checkout's hooks. Codex's subagents work in
-  their parent's folder with its session id, so they are guarded as the parent is. Neither harness's adapter
-  changed.
+  checkout: it needs `pnpm install` there, and hook trust carries over from the main checkout. Codex's subagents
+  work in their parent's folder with its session id, so they are guarded as the parent is. Neither harness's
+  adapter changed.
 - **A Stop loop that gives up.** At Stop, if nothing changed since the session started or since the last
   pass (files, index and HEAD alike), the stop is let through with no check. Otherwise the guard checks integrity
   first: every changed path, and every staged or committed copy that changed, allowed by the policy; the map only
@@ -217,9 +217,10 @@ loops forever.
   approvals; Stop doesn't look for remade worktrees. Claude Code names each subagent's worktree and git folder after
   its agent id, so this takes a person or tool reusing a name. A worktree record's approvals last for the session,
   even after the worktree is removed.
-- A fresh worktree isn't runnable until `pnpm install` runs in it; the guard doesn't do that. Whether Codex trusts a
-  `codex --worktree` checkout's project hooks without asking again wasn't established when 0.3.1 shipped: until
-  you've trusted them there (`/hooks`), assume that session runs unguarded.
+- A fresh worktree isn't runnable until `pnpm install` runs in it; the guard doesn't do that. Checked with 0.3.1:
+  a `codex --worktree` checkout (`~/.codex/worktrees/<id>/<name>`) keeps the main checkout's hook trust. Before
+  `pnpm install` there, the guard can't load, so every patch is blocked (guard unavailable); after it, a
+  `package.json` patch is blocked as Config and Stop completes.
 - A shell edit is caught at Stop, not when it happens.
 - Stop hashes every file git sees and reads git's index and HEAD. That is small next to the check it gates, but it
   grows with the repo.
