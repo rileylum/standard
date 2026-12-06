@@ -87,3 +87,25 @@ export const SessionState = Schema.Struct({
   rounds: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 })
 export type SessionState = typeof SessionState.Type
+
+/**
+ * A linked worktree's start record (design 5.5), beside the session record: <session>.wt-<sha256(worktree)[:16]>.json,
+ * made the first time an edit lands in the worktree. worktree is its real path and gitDir git's folder for it (from
+ * its .git file): a later edit that finds another git dir at the same path makes the record afresh. snapshot and map
+ * are the start its edits are judged against: the root session's start for every protected file and for the map
+ * (design R4, review 2), the worktree's own hashes for the free ones; index and head are the worktree's at its first
+ * edit. approved, approvedBlobs and asked are the approvals made in it, keyed by the path relative to the worktree,
+ * which Stop accepts for the same path in the root.
+ */
+export const WorktreeState = Schema.Struct({
+  worktree: Schema.String,
+  gitDir: Schema.String,
+  snapshot: Hashes,
+  index: Hashes,
+  head: Schema.NullOr(Schema.String),
+  map: Schema.NullOr(Schema.String),
+  approved: Hashes,
+  approvedBlobs: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  asked: Schema.Array(Schema.String)
+})
+export type WorktreeState = typeof WorktreeState.Type

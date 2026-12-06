@@ -5,10 +5,11 @@ import { ConfigProvider, Context, Effect, Layer, Option, Ref, Schema } from "eff
 import { currentUser, Files, Git } from "../../platform/index.ts"
 import type { ProcessFailed, ProcessResult } from "../../platform/index.ts"
 import { filesLayer, gitLayer, processLayer } from "../../platform/testing/index.ts"
-import { SessionState } from "../index.ts"
+import { SessionState, WorktreeState } from "../index.ts"
 
 /**
- * The guard's test support: the hook payloads recorded in research §7 (trimmed to the fields the adapters read, the
+ * The guard's test support: the hook payloads recorded in research §7, and a worktree subagent's Write recorded in
+ * guard-worktree-subagents' probes/q2 (trimmed to the fields the adapters read, plus the subagent's agent_id; the
  * probe's folder spelt /project), an in-memory project with its git, and the environment a caller sets.
  */
 
@@ -22,6 +23,8 @@ export const CODEX_SESSION = "01a23f09-ed12-7ae2-9dcf-590681c718b7"
 type PayloadName =
   | "claude-session-start"
   | "claude-write"
+  /** A Write by a Claude subagent in its own worktree (probes/q2): the parent's session id, cwd the worktree. */
+  | "claude-worktree-write"
   | "claude-edit"
   | "claude-post-write"
   | "claude-stop"
@@ -53,6 +56,9 @@ export const patchCall = (patch: string, session = CODEX_SESSION): string =>
 /** The guard's private folder when only TMPDIR is set: the user's own, under it. */
 export const STATE_ROOT = `${TMP}/standard-guard-${currentUser() ?? "user"}`
 
+/** The worktree a Claude subagent's recorded Write lands in, relative to ROOT. */
+export const SUBAGENT_WORKTREE = ".claude/worktrees/agent-a38eea7ce61262f5c"
+
 /** Where the guard keeps a session's record, whatever its root. */
 export const stateFile = (session: string): string => `${STATE_ROOT}/${session}.json`
 
@@ -60,6 +66,16 @@ export const readState = (session: string) =>
   Effect.gen(function*() {
     const files = yield* Files
     return Schema.decodeUnknownSync(Schema.fromJsonString(SessionState))(yield* files.read(stateFile(session)))
+  })
+
+/** Where the guard keeps a session's record of a worktree (relative to ROOT): <session>.wt-<sha256(path)[:16]>.json. */
+export const worktreeStateFile = (session: string, worktree: string): string =>
+  `${STATE_ROOT}/${session}.wt-${createHash("sha256").update(`${ROOT}/${worktree}`).digest("hex").slice(0, 16)}.json`
+
+export const readWorktreeState = (session: string, worktree: string) =>
+  Effect.gen(function*() {
+    const files = yield* Files
+    return Schema.decodeUnknownSync(Schema.fromJsonString(WorktreeState))(yield* files.read(worktreeStateFile(session, worktree)))
   })
 
 /** Writes a project file, as an edit tool or Bash would. */
@@ -102,80 +118,166 @@ const differing = (a: Tree, b: Tree): ReadonlyArray<string> =>
 const picked = (tree: Tree, paths: ReadonlyArray<string>): Tree =>
   Object.fromEntries(paths.flatMap((rel) => (tree[rel] === undefined ? [] : [[rel, tree[rel]]])))
 
-/** git's folders for the root, a folder in it that is a repository of its own, and the paths ignore rules hide. */
+/**
+ * git's folders for the root, a folder in it that is a repository of its own, the paths ignore rules hide, and the
+ * linked worktrees of the root's repository under it.
+ */
 interface RepoLayout {
   readonly dirs: { readonly gitDir: string; readonly commonDir: string }
   readonly nested: string | undefined
   readonly ignored: (rel: string) => boolean
+  readonly worktrees: ReadonlyArray<string>
 }
 
-/**
- * A git root at ROOT: every file the in-memory project holds under it is tracked, but the ignored ones, and its first
- * commit, c0, holds them as the project started, as does the index. stage and commit change the index and HEAD. A
- * nested repository has nothing in it that git sees, no index and no commit.
- */
-const projectGit = ({ dirs, ignored, nested }: RepoLayout) => Layer.effectContext(
+/** git's own folder for a linked worktree: <common dir>/worktrees/<its folder's name>, as git worktree add makes it. */
+export const worktreeGitDir = (worktree: string): string => `${ROOT}/.git/worktrees/${worktree.split("/").at(-1) ?? worktree}`
+
+/** Whether a path relative to ROOT is in one of the worktree folders, or is one. */
+const inWorktreeOf = (worktrees: ReadonlyArray<string>) => (rel: string): boolean =>
+  worktrees.some((folder) => rel === folder || rel.startsWith(`${folder}/`))
+
+/** The checkout a root names: "" for ROOT, a worktree's folder, or none (a nested repository, say). */
+const checkoutOf = (worktrees: ReadonlyArray<string>, root: string): string | undefined =>
+  root === ROOT ? "" : worktrees.find((folder) => root === `${ROOT}/${folder}`)
+
+/** What git lists in each checkout now: its own files (relative to it), the root's ignored files, and worktree entries. */
+const listings = (files: Files["Service"], { ignored, worktrees }: RepoLayout) => {
+  const listed = files.list(ROOT).pipe(Effect.orDie)
+  const inWorktree = inWorktreeOf(worktrees)
+  return {
+    /** The files a checkout holds now, relative to it: its own, but the ignored ones (and a worktree's .git file). */
+    visible: (key: string) =>
+      listed.pipe(
+        Effect.map((all) =>
+          key === ""
+            ? all.filter((rel) => !inWorktree(rel) && !ignored(rel))
+            : all.filter((rel) => rel.startsWith(`${key}/`)).map((rel) => rel.slice(key.length + 1)).filter((rel) => rel !== ".git")
+        )
+      ),
+    hidden: listed.pipe(Effect.map((all) => all.filter((rel) => !inWorktree(rel) && ignored(rel)))),
+    /** A worktree with files in it, as git lists it from the root: one "<folder>/" entry, ignored or not. */
+    folderEntries: (hide: boolean) =>
+      listed.pipe(
+        Effect.map((all) =>
+          worktrees.filter((folder) => ignored(folder) === hide && all.some((rel) => rel.startsWith(`${folder}/`)))
+            .map((folder) => `${folder}/`)
+        )
+      )
+  }
+}
+
+type Listings = ReturnType<typeof listings>
+
+/** A checkout's git as it starts: its first commit, c0, and its index hold its files as they are now. */
+const startRepo = (files: Files["Service"], view: Listings, key: string) =>
   Effect.gen(function*() {
-    const files = yield* Files
-    const base = yield* Git
-    const contentOf = (rel: string) => files.read(`${ROOT}/${rel}`).pipe(Effect.orDie)
-    const listed = files.list(ROOT).pipe(Effect.orDie)
-    const hidden = listed.pipe(Effect.map((all) => all.filter(ignored)))
-    const own = (root: string) => root === ROOT
-    const inner = nested === undefined ? undefined : `${ROOT}/${nested}`
-    const rels = (yield* listed).filter((rel) => !ignored(rel))
-    const contents = yield* Effect.forEach(rels, contentOf)
-    const start = Object.fromEntries(rels.map((rel, at) => [rel, blobId(contents[at] ?? "")]))
-    const repo = yield* Ref.make<Repo>({
+    const at = key === "" ? ROOT : `${ROOT}/${key}`
+    const rels = yield* view.visible(key)
+    const contents = yield* Effect.forEach(rels, (rel) => files.read(`${at}/${rel}`).pipe(Effect.orDie))
+    const start = Object.fromEntries(rels.map((rel, index) => [rel, blobId(contents[index] ?? "")]))
+    return yield* Ref.make<Repo>({
       commits: { c0: start },
       head: "c0",
       index: start,
       blobs: Object.fromEntries(contents.map((content) => [blobId(content), content]))
     })
-    const treeOf = (commit: Option.Option<string>) =>
-      Ref.get(repo).pipe(Effect.map((now) => Option.match(commit, { onNone: () => ({}), onSome: (id) => now.commits[id] ?? {} })))
-    const worktree = (paths: ReadonlyArray<string>) =>
-      Effect.forEach(paths, (rel) =>
-        files.exists(`${ROOT}/${rel}`).pipe(
-          Effect.flatMap((there) => there ? contentOf(rel).pipe(Effect.map(blobId)) : Effect.succeed(undefined)),
-          Effect.orDie
+  })
+
+/** Where git's queries find a folder: a worktree's own folders, a nested repository's, or the root's. */
+const locateIn = ({ dirs, nested, worktrees }: RepoLayout) => (cwd: string) => {
+  const worktree = worktrees.find((folder) => cwd === `${ROOT}/${folder}` || cwd.startsWith(`${ROOT}/${folder}/`))
+  const inner = nested === undefined ? undefined : `${ROOT}/${nested}`
+  if (worktree !== undefined) {
+    return { toplevel: `${ROOT}/${worktree}`, gitDir: worktreeGitDir(worktree), commonDir: `${ROOT}/.git`, prefix: "" }
+  }
+  return inner !== undefined && (cwd === inner || cwd.startsWith(`${inner}/`))
+    ? { toplevel: inner, gitDir: `${inner}/.git`, commonDir: `${inner}/.git`, prefix: "" }
+    : { toplevel: ROOT, ...dirs, prefix: "" }
+}
+
+/** The queries on a checkout's commits, index and HEAD; a root that is no checkout has none of them. */
+const repoQueries = (files: Files["Service"], repoOf: (root: string) => Ref.Ref<Repo> | undefined) => {
+  const current = (root: string) => {
+    const found = repoOf(root)
+    return found === undefined ? Effect.succeed(Option.none<Repo>()) : Ref.get(found).pipe(Effect.map(Option.some))
+  }
+  const treeOf = (root: string, commit: Option.Option<string>) =>
+    current(root).pipe(Effect.map((now): Tree => Option.match(Option.flatMap(now, (repo) => Option.flatMap(commit, (id) => Option.fromNullishOr(repo.commits[id]))), { onNone: () => ({}), onSome: (tree) => tree })))
+  const blobsNow = (root: string, paths: ReadonlyArray<string>) =>
+    Effect.forEach(paths, (rel) =>
+      files.exists(`${root}/${rel}`).pipe(
+        Effect.flatMap((there) => there ? files.read(`${root}/${rel}`).pipe(Effect.map(blobId)) : Effect.succeed(undefined)),
+        Effect.orDie
+      ))
+  const indexOf = (root: string) => current(root).pipe(Effect.map((now): Tree => Option.match(now, { onNone: () => ({}), onSome: (repo) => repo.index })))
+  return {
+    index: (root: string) =>
+      indexOf(root).pipe(Effect.map((index) => Object.fromEntries(Object.entries(index).map(([rel, id]) => [rel, `100644 ${id} 0`])))),
+    head: (root: string) => current(root).pipe(Effect.map((now) => Option.flatMap(now, (repo) => Option.fromNullishOr(repo.head)))),
+    treeDiff: (root: string, from: Option.Option<string>, to: Option.Option<string>) =>
+      Effect.all([treeOf(root, from), treeOf(root, to)]).pipe(Effect.map(([a, b]) => differing(a, b))),
+    treeBlobs: (root: string, commit: string, paths: ReadonlyArray<string>) =>
+      treeOf(root, Option.some(commit)).pipe(Effect.map((tree) => picked(tree, paths))),
+    blob: (root: string, id: string) => current(root).pipe(Effect.map((now) => Option.match(now, { onNone: () => "", onSome: (repo) => repo.blobs[id] ?? "" }))),
+    unstaged: (root: string) =>
+      indexOf(root).pipe(
+        Effect.flatMap((index) =>
+          blobsNow(root, Object.keys(index)).pipe(Effect.map((ids) => Object.keys(index).filter((rel, at) => ids[at] !== index[rel])))
+        )
+      ),
+    staged: (root: string) =>
+      current(root).pipe(
+        Effect.flatMap((now) => treeOf(root, Option.flatMap(now, (repo) => Option.fromNullishOr(repo.head))).pipe(
+          Effect.flatMap((head) => indexOf(root).pipe(Effect.map((index) => differing(head, index))))
         ))
+      ),
+    hashObjects: (root: string, paths: ReadonlyArray<string>) => blobsNow(root, paths).pipe(Effect.map((ids) => ids.map((id) => id ?? "")))
+  }
+}
+
+/**
+ * A git root at ROOT: every file the in-memory project holds under it is tracked, but the ignored ones and those in a
+ * linked worktree, and its first commit, c0, holds them as the project started, as does the index. stage and commit
+ * change the index and HEAD. A linked worktree (a folder relative to ROOT) is a checkout of its own: every file under
+ * it is its, tracked (nothing in it is ignored), with its own first commit and index; the root lists it as one
+ * "<folder>/" entry, among the untracked files or, when ignored(folder), the ignored ones, as git does. A nested
+ * repository has nothing in it that git sees, no index and no commit.
+ */
+const projectGit = (layout: RepoLayout) => Layer.effectContext(
+  Effect.gen(function*() {
+    const files = yield* Files
+    const base = yield* Git
+    const view = listings(files, layout)
+    const { worktrees } = layout
+    const repo = yield* startRepo(files, view, "")
+    const repos = new Map<string, Ref.Ref<Repo>>([["", repo]])
+    for (const folder of worktrees) {
+      repos.set(folder, yield* startRepo(files, view, folder))
+    }
+    const repoOf = (root: string) => {
+      const key = checkoutOf(worktrees, root)
+      return key === undefined ? undefined : repos.get(key)
+    }
     const git = Git.of({
       ...base,
-      locate: (cwd) =>
-        Effect.succeed(
-          inner !== undefined && (cwd === inner || cwd.startsWith(`${inner}/`))
-            ? { toplevel: inner, gitDir: `${inner}/.git`, commonDir: `${inner}/.git`, prefix: "" }
-            : { toplevel: ROOT, ...dirs, prefix: "" }
-        ),
-      tracked: (root) => (own(root) ? listed.pipe(Effect.map((all) => all.filter((rel) => !ignored(rel)))) : Effect.succeed([])),
-      untracked: () => Effect.succeed([]),
-      ignoredUnder: (root, dir) => (own(root) ? hidden.pipe(Effect.map((all) => all.filter((rel) => rel.startsWith(`${dir}/`)))) : Effect.succeed([])),
+      ...repoQueries(files, repoOf),
+      locate: (cwd) => Effect.succeed(locateIn(layout)(cwd)),
+      worktrees: (root) => Effect.succeed(root === ROOT ? worktrees.map((folder) => `${ROOT}/${folder}`) : []),
+      tracked: (root) => {
+        const key = checkoutOf(worktrees, root)
+        return key === undefined ? Effect.succeed([]) : view.visible(key)
+      },
+      untracked: (root) => (root === ROOT ? view.folderEntries(false) : Effect.succeed([])),
+      ignoredUnder: (root, dir) =>
+        root === ROOT
+          ? Effect.all([view.hidden, view.folderEntries(true)]).pipe(
+            Effect.map(([found, folders]) => [...found, ...folders].filter((rel) => rel.startsWith(`${dir}/`)))
+          )
+          : Effect.succeed([]),
       ignoredNamed: (root, names) =>
-        own(root) ? hidden.pipe(Effect.map((all) => all.filter((rel) => names.includes(rel.split("/").at(-1) ?? "")))) : Effect.succeed([]),
-      index: (root) =>
-        Ref.get(repo).pipe(
-          Effect.map((now) =>
-            own(root) ? Object.fromEntries(Object.entries(now.index).map(([rel, id]) => [rel, `100644 ${id} 0`])) : {}
-          )
-        ),
-      head: (root) => Ref.get(repo).pipe(Effect.map((now) => (own(root) ? Option.fromNullishOr(now.head) : Option.none()))),
-      treeDiff: (_, from, to) => Effect.all([treeOf(from), treeOf(to)]).pipe(Effect.map(([a, b]) => differing(a, b))),
-      treeBlobs: (_, commit, paths) => treeOf(Option.some(commit)).pipe(Effect.map((tree) => picked(tree, paths))),
-      blob: (_, id) => Ref.get(repo).pipe(Effect.map((now) => now.blobs[id] ?? "")),
-      unstaged: (root) =>
-        Ref.get(repo).pipe(
-          Effect.flatMap((now) =>
-            worktree(Object.keys(now.index)).pipe(
-              Effect.map((ids) => (own(root) ? Object.keys(now.index).filter((rel, at) => ids[at] !== now.index[rel]) : []))
-            )
-          )
-        ),
-      staged: (root) =>
-        Ref.get(repo).pipe(
-          Effect.flatMap((now) => treeOf(Option.fromNullishOr(now.head)).pipe(Effect.map((head) => (own(root) ? differing(head, now.index) : []))))
-        ),
-      hashObjects: (_, paths) => worktree(paths).pipe(Effect.map((ids) => ids.map((id) => id ?? "")))
+        root === ROOT
+          ? view.hidden.pipe(Effect.map((all) => all.filter((rel) => names.includes(rel.split("/").at(-1) ?? ""))))
+          : Effect.succeed([])
     })
     return Context.make(Git, git).pipe(Context.add(ProjectRepo, repo))
   })
@@ -218,13 +320,19 @@ export const project = (
     readonly nested?: string
     /** The paths (relative to ROOT) an ignore rule hides from git, whenever they exist. */
     readonly ignored?: (rel: string) => boolean
+    /**
+     * Folders (relative to ROOT) that are linked worktrees of the root's repository, innermost first: the files under
+     * each are its checkout, as git worktree add would make it.
+     */
+    readonly worktrees?: ReadonlyArray<string>
   } = {}
 ) => {
   const initial = { ...Object.fromEntries(Object.entries(rels).map(([rel, text]) => [`${ROOT}/${rel}`, text])), ...options.absolute }
   const layout: RepoLayout = {
     dirs: options.gitDirs ?? { gitDir: `${ROOT}/.git`, commonDir: `${ROOT}/.git` },
     nested: options.nested,
-    ignored: options.ignored ?? (() => false)
+    ignored: options.ignored ?? (() => false),
+    worktrees: options.worktrees ?? []
   }
   return Layer.mergeAll(
     projectGit(layout).pipe(Layer.provideMerge(filesLayer(initial))),

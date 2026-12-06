@@ -1,0 +1,13 @@
+{
+  "session_id": "c1c59d49-2920-48c1-b64c-006e70650333",
+  "cwd": "/project/.claude/worktrees/agent-a38eea7ce61262f5c",
+  "permission_mode": "acceptEdits",
+  "agent_id": "a38eea7ce61262f5c",
+  "agent_type": "w",
+  "hook_event_name": "PreToolUse",
+  "tool_name": "Write",
+  "tool_input": {
+    "file_path": "/project/.claude/worktrees/agent-a38eea7ce61262f5c/out.txt",
+    "content": "x"
+  }
+}
