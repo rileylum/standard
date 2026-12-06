@@ -1,5 +1,6 @@
 import { Effect, Option } from "effect"
-import type { Files, Git, Process } from "../platform/index.ts"
+import { Files, Git } from "../platform/index.ts"
+import type { Process } from "../platform/index.ts"
 import { isEvent as isClaudeEvent, parse as parseClaude, render as renderClaude } from "./claude.ts"
 import { isEvent as isCodexEvent, parse as parseCodex, render as renderCodex } from "./codex.ts"
 import { Decision, GuardEvent } from "./model.ts"
@@ -7,13 +8,15 @@ import type { EditUnreadable, GuardFailed, Output } from "./model.ts"
 import { postEdit } from "./post-edit.ts"
 import { preEdit } from "./pre-edit.ts"
 import { load } from "./session.ts"
+import { projectDir, stuckPath } from "./settings.ts"
 import { stop } from "./stop.ts"
 
 /**
  * One guard run: `<claude|codex> <event>` with the hook's payload on stdin. Every failure blocks: a guard that can't
  * decide must not let the edit or the stop through (design R1). The exception is a stop that follows a blocked one
  * (the harness's stop_hook_active): a failure while handling it lets it through with a warning to the person, so a
- * stop that can't be checked is blocked once, not on every round. A payload the guard can't read always blocks, since
+ * stop that can't be checked is blocked once, not on every round. That stop is also written to the stuck file, so a
+ * driver that reads it sees the unchecked stop, as it would the guard's own give-up. A payload the guard can't read always blocks, since
  * it can't tell whether the stop is continuing. A wrong command line is a usage error, exit 2.
  */
 
@@ -35,9 +38,65 @@ const guardFailed = (why: string, hint = GUARD_FAILED_HINT): string => `guard fa
 const GUARD_FAILED_PERSON_HINT = "If a setting is named above, fix it; otherwise run pnpm install, then pnpm check and pnpm test."
 const NOT_A_REPO_PERSON_HINT = "Run git init in the project (it needs no commit) for the guard to work."
 
-/** The warning for a continuing stop the guard failed on: it went through, and nothing checked it. */
-const unchecked = (why: string, hint: string): string =>
-  `guard failed: ${why.trim().replace(/\.$/u, "")}. This stop was let through unchecked. ${hint}`
+/** The stuck file's text for a stop let through unchecked, the same as the template's Stop commands write. */
+const UNCHECKED_TITLE = "# Stuck: a stop the guard couldn't check"
+const UNCHECKED_HEADING = "## A stop the guard couldn't check"
+const uncheckedLines = (reason: string, hint: string): string =>
+  `${reason}\nThis stop was let through unchecked: integrity and the check didn't run. ${hint}\n`
+
+/**
+ * The stuck file for a stop the guard failed on: STANDARD_STUCK against the root, else <root>/stuck.md. The root is
+ * the lazy start's (CLAUDE_PROJECT_DIR, else the event's cwd, then its git root), minus the record, which may be
+ * what failed: a folder git can't locate is its own root.
+ */
+const uncheckedPath = (cwd: string) =>
+  Effect.gen(function*() {
+    const folder = Option.getOrElse(yield* projectDir, () => cwd)
+    const root = yield* (yield* Git).locate(folder).pipe(
+      Effect.map(({ toplevel }) => toplevel),
+      Effect.orElseSucceed(() => folder)
+    )
+    return yield* stuckPath(root)
+  })
+
+/** Writes the unchecked stop to the stuck file, a new one or added to one that exists; nothing is overwritten. */
+const writeUnchecked = Effect.fnUntraced(function*(path: string, reason: string, hint: string) {
+  const files = yield* Files
+  const block = uncheckedLines(reason, hint)
+  if (!(yield* files.exists(path))) {
+    yield* files.write(path, `${UNCHECKED_TITLE}\n\n${block}`)
+    return
+  }
+  const before = (yield* files.read(path)).trimEnd()
+  yield* files.write(path, `${before}\n\n${UNCHECKED_HEADING}\n\n${block}`)
+})
+
+/**
+ * Records a stop let through unchecked and says where: "(see <path>)", or that the file couldn't be written. A
+ * failed write still lets the stop through, since blocking would bring the loop back.
+ */
+const recordUnchecked = (cwd: string, reason: string, hint: string): Effect.Effect<string, never, Files | Git> =>
+  uncheckedPath(cwd).pipe(
+    Effect.option,
+    Effect.catchDefect(() => Effect.succeed(Option.none<string>())),
+    Effect.flatMap(Option.match({
+      onNone: () => Effect.succeed("(the stuck file couldn't be written)"),
+      onSome: (path) =>
+        writeUnchecked(path, reason, hint).pipe(
+          Effect.as(`(see ${path})`),
+          Effect.orElseSucceed(() => `(the stuck file ${path} couldn't be written)`),
+          Effect.catchDefect(() => Effect.succeed(`(the stuck file ${path} couldn't be written)`))
+        )
+    }))
+  )
+
+/** The warning for a continuing stop the guard failed on: it went through, nothing checked it, and where it's recorded. */
+const unchecked = (cwd: string, why: string, hint: string) => {
+  const reason = `guard failed: ${why.trim().replace(/\.$/u, "")}`
+  return recordUnchecked(cwd, reason, hint).pipe(
+    Effect.map((where) => `${reason}. This stop was let through unchecked ${where}. ${hint}`)
+  )
+}
 
 interface Dispatched {
   readonly parsed: Effect.Effect<GuardEvent, GuardFailed | EditUnreadable, Files>
@@ -77,7 +136,9 @@ export const run = (argv: ReadonlyArray<string>, input: string): Effect.Effect<O
   // A failure while handling a parsed event: a continuing Stop is let through with a warning, anything else blocks.
   const failed = (event: GuardEvent) => (why: string, notARepo = false) =>
     GuardEvent.$is("Stop")(event) && event.continuing
-      ? Effect.succeed(render(Decision.Warn({ message: unchecked(why, notARepo ? NOT_A_REPO_PERSON_HINT : GUARD_FAILED_PERSON_HINT) }), true))
+      ? unchecked(event.cwd, why, notARepo ? NOT_A_REPO_PERSON_HINT : GUARD_FAILED_PERSON_HINT).pipe(
+        Effect.map((message) => render(Decision.Warn({ message }), true))
+      )
       : blocked(guardFailed(why, notARepo ? NOT_A_REPO_HINT : GUARD_FAILED_HINT))
   return parsed.pipe(
     Effect.flatMap((event) =>
