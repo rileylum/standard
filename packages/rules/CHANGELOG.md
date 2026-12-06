@@ -22,6 +22,29 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.3.2 — 2026-12-07
+
+Since 0.3.1. No rule is new or stricter and no engine moved. The version is a patch: a stop the guard can't check
+is no longer blocked forever. The template's Stop commands change; projects get them with `copier update`.
+
+- A stop that can't be checked is blocked once, then let through with a warning. Before, it was blocked on every
+  round: a fresh `codex --worktree` with no `node_modules` went 265 Stop rounds in ten minutes, and Claude Code
+  outside a git repository looped the same way. Both harnesses mark a stop that follows a blocked one with
+  `stop_hook_active: true`; on that stop:
+  - the guard turns a failure while handling it (outside a git repository, a git or file error, a defect) into exit
+    0 with a `systemMessage`: "guard failed: …. This stop was let through unchecked." and what to run. A Stop
+    payload it can't read still blocks every time.
+  - the template's Stop commands, when the guard can't run, exit 0 with "guard unavailable (exit N): this stop was
+    let through unchecked. Run pnpm install, then pnpm check and pnpm test." The first stop's message now ends
+    "run pnpm install, then stop again". Codex's Stop command does the same outside a git repository. The commands
+    keep the payload (`p=$(cat)`) and read the flag with `grep`, so this works with no node.
+- Edits, session starts and Claude Code's after-edit hook still fail closed, as before. No stuck file is written.
+- Docs: the guards ADR's fail-closed bullet names the exception and its cost; the README and the template's
+  `AGENTS.md` say an edit is blocked and a stop is blocked once.
+
+Upgrading: update `@standard/rules`, then run `copier update` (or copy the Stop command from the template's
+`.claude/settings.json` and `.codex/hooks.json`).
+
 ## 0.3.1 — 2026-12-06
 
 Since 0.3.0. One rule is new: `standard:worktree-import`, an error. No rule is stricter and no engine moved;

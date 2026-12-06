@@ -1,6 +1,6 @@
 # ADR: guards stop an agent from loosening the standard to get a green build
 
-Status: accepted · Since: 0.3.0 · Worktrees: 0.3.1
+Status: accepted · Since: 0.3.0 · Worktrees: 0.3.1 · Stops that can't be checked: 0.3.2
 
 ## Context
 
@@ -158,6 +158,17 @@ loops forever.
   repository, run `git init`. Codex's commands find the guard through git, so outside a git repository they block
   before it runs, with "not a git repository: run git init (no commit needed)". `pnpm test:real` runs
   the rendered project's committed commands on recorded payloads, with no model.
+  One exception, since 0.3.2: a stop that can't be checked is blocked once, then let through with a warning. Both
+  harnesses mark a stop that follows a blocked one with `stop_hook_active: true`. On such a stop, a failure the
+  guard hits while handling it (outside a git repository in Claude Code, a git or file error, a defect) exits 0
+  with a `systemMessage` to the person, "guard failed: … This stop was let through unchecked", and what to run.
+  The template's Stop commands do the same when the guard can't run ("guard unavailable (exit N): this stop was let
+  through unchecked") and, in Codex, outside a git repository; they keep the payload and read the flag with `grep`,
+  so this needs neither node nor state. Without it the stop was blocked on every round, forever: once seen, 265
+  rounds in ten minutes. A Stop payload the guard can't read still blocks every time, and edits and session starts
+  still fail closed. No stuck file is written. The cost: an agent that deliberately makes the guard fail after a
+  blocked stop (corrupting its record, moving `node_modules`) gets the next stop through with a warning, two rounds
+  sooner than the guard's own give-up and with no stuck file. Deliberate tampering stays out of scope, as before.
 
 ## Consequences
 

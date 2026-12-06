@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "r=$(git rev-parse --show-toplevel 2>/dev/null) || { echo \"guard: not a git repository: run git init (no commit needed), then try again\" >&2; exit 2; }; node \"$r/node_modules/@standard/rules/dist/guard/main.js\" codex stop; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s",
+            "command": "p=$(cat); r=$(git rev-parse --show-toplevel 2>/dev/null) || if printf '%s' \"$p\" | grep -Eq '\"stop_hook_active\"[[:space:]]*:[[:space:]]*true'; then echo \"{\\\"systemMessage\\\":\\\"guard: not a git repository, so this stop was let through unchecked. Run git init (no commit needed) for the guard to work.\\\"}\"; exit 0; else echo \"guard: not a git repository: run git init (no commit needed), then try again\" >&2; exit 2; fi; printf '%s' \"$p\" | node \"$r/node_modules/@standard/rules/dist/guard/main.js\" codex stop; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || if printf '%s' \"$p\" | grep -Eq '\"stop_hook_active\"[[:space:]]*:[[:space:]]*true'; then echo \"{\\\"systemMessage\\\":\\\"guard unavailable (exit $s): this stop was let through unchecked. Run pnpm install, then pnpm check and pnpm test.\\\"}\"; s=0; else echo \"guard unavailable (exit $s): run pnpm install, then stop again\" >&2; s=2; fi; exit $s",
             "timeout": 900
           }
         ]

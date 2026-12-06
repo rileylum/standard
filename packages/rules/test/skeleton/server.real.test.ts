@@ -169,18 +169,22 @@ const nestedIgnore = Effect.gen(function*() {
     expect(run.stderr).toContain("apps/server/lib/.gitignore (Config)")
   })
 
-/** A Claude session started outside a git repository (the guard reached through a link) → a hook blocks, saying to run git init. */
+/** A Claude session started outside a git repository (the guard reached through a link) → a first stop blocks, saying to run git init; the next is let through with a warning. */
 const outsideGit = Effect.gen(function*() {
     const fs = yield* FileSystem.FileSystem
     const folder = `${yield* GuardTemp}/no-git`
     yield* fs.makeDirectory(folder)
     yield* fs.symlink(`${yield* Project}/node_modules`, `${folder}/node_modules`)
-    const run = yield* hook("claude", "Stop", stopping("no-git"), { cwd: folder, projectDir: folder })
+    const env = { cwd: folder, projectDir: folder }
+    const run = yield* hook("claude", "Stop", stopping("no-git"), env)
     expect(run.code).toBe(2)
     expect(run.stderr).toContain("run git init")
+    const continuing = yield* hook("claude", "Stop", stopping("no-git", true), env)
+    expect(continuing.code).toBe(0)
+    expect(continuing.stdout).toContain("{\"systemMessage\":\"guard failed: fatal: not a git repository")
   })
 
-/** Codex runs its hooks in the session's folder: outside a git repository, each one blocks saying to run git init. */
+/** Codex runs its hooks in the session's folder: outside a git repository, each one blocks saying to run git init, except a stop following a blocked one, which is let through with a warning. */
 const outsideGitCodex = Effect.gen(function*() {
     const temp = yield* GuardTemp
     const runs = [
@@ -193,9 +197,12 @@ const outsideGitCodex = Effect.gen(function*() {
       expect(run.stderr).toContain("not a git repository: run git init (no commit needed)")
       expect(run.stderr).not.toContain("guard unavailable")
     }
+    const continuing = yield* hook("codex", "Stop", stopping("no-git-codex", true), { cwd: temp })
+    expect(continuing.code).toBe(0)
+    expect(continuing.stdout).toContain("{\"systemMessage\":\"guard: not a git repository, so this stop was let through unchecked")
   })
 
-/** with its dist gone, every pre-edit and stop command exits 2 with guard unavailable. */
+/** with its dist gone, every pre-edit and first stop exits 2 with guard unavailable; a stop following a blocked one exits 0 with a warning. */
 const failsClosed = Effect.gen(function*() {
     const root = yield* Project
     const fs = yield* FileSystem.FileSystem
@@ -211,6 +218,15 @@ const failsClosed = Effect.gen(function*() {
     for (const run of runs) {
       expect(run.code).toBe(2)
       expect(run.stderr).toContain("guard unavailable")
+    }
+    const continuing = [
+      yield* hook("claude", "Stop", stopping("closed", true)),
+      yield* hook("codex", "Stop", stopping("closed-codex", true))
+    ]
+    for (const run of continuing) {
+      expect(run.code).toBe(0)
+      expect(run.stdout).toContain("{\"systemMessage\":\"guard unavailable (exit ")
+      expect(run.stdout).toContain("let through unchecked")
     }
   })
 

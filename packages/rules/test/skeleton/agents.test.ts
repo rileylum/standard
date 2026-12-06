@@ -146,10 +146,12 @@ layer(realLayer)("README.md and template/AGENTS.md Guards", (it) => {
     }))
 })
 
-/** Every command string in a hook file: hooks.<Event>[].hooks[].command. */
-const commandsOf = (text: string): ReadonlyArray<string> => {
+/** Every command string in a hook file, hooks.<Event>[].hooks[].command, for the events `which` keeps. */
+const commandsOf = (text: string, which: (event: string) => boolean = () => true): ReadonlyArray<string> => {
   const parsed: { hooks: Record<string, ReadonlyArray<{ hooks: ReadonlyArray<{ command: string }> }>> } = JSON.parse(text)
-  return Object.values(parsed.hooks).flatMap((groups) => groups.flatMap((group) => group.hooks.map((hook) => hook.command)))
+  return Object.entries(parsed.hooks)
+    .filter(([event]) => which(event))
+    .flatMap(([, groups]) => groups.flatMap((group) => group.hooks.map((hook) => hook.command)))
 }
 
 layer(realLayer)("the template's guard hooks", (it) => {
@@ -159,6 +161,19 @@ layer(realLayer)("the template's guard hooks", (it) => {
         const commands = commandsOf(yield* readTemplate(file))
         expect(commands.length).toBeGreaterThan(0)
         expect(commands.filter((command) => !command.includes("guard unavailable"))).toEqual([])
+      }))
+    it.effect(`${file}: only the Stop command reads stop_hook_active, to let a stop it can't check through with a systemMessage`, () =>
+      Effect.gen(function*() {
+        const text = yield* readTemplate(file)
+        const stop = commandsOf(text, (event) => event === "Stop")
+        const others = commandsOf(text, (event) => event !== "Stop")
+        expect(stop.length).toBe(1)
+        for (const command of stop) {
+          expect(command).toContain("stop_hook_active")
+          expect(command).toContain("systemMessage")
+        }
+        expect(others.length).toBeGreaterThan(0)
+        expect(others.filter((command) => command.includes("stop_hook_active"))).toEqual([])
       }))
   }
 })

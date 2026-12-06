@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$CLAUDE_PROJECT_DIR/node_modules/@standard/rules/dist/guard/main.js\" claude stop; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || { echo \"guard unavailable (exit $s): run pnpm install\" >&2; s=2; }; exit $s",
+            "command": "p=$(cat); printf '%s' \"$p\" | node \"$CLAUDE_PROJECT_DIR/node_modules/@standard/rules/dist/guard/main.js\" claude stop; s=$?; [ $s -eq 0 ] || [ $s -eq 2 ] || if printf '%s' \"$p\" | grep -Eq '\"stop_hook_active\"[[:space:]]*:[[:space:]]*true'; then echo \"{\\\"systemMessage\\\":\\\"guard unavailable (exit $s): this stop was let through unchecked. Run pnpm install, then pnpm check and pnpm test.\\\"}\"; s=0; else echo \"guard unavailable (exit $s): run pnpm install, then stop again\" >&2; s=2; fi; exit $s",
             "timeout": 900
           }
         ]
