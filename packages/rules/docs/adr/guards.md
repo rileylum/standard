@@ -158,8 +158,9 @@ loops forever.
   repository, run `git init`. Codex's commands find the guard through git, so outside a git repository they block
   before it runs, with "not a git repository: run git init (no commit needed)". `pnpm test:real` runs
   the rendered project's committed commands on recorded payloads, with no model.
-  One exception, since 0.3.2: a stop that can't be checked is blocked once, then let through with a warning. Both
-  harnesses mark a stop that follows a blocked one with `stop_hook_active: true`. On such a stop, a failure the
+  One exception, since 0.3.2: a stop that can't be checked is let through with a warning when the stop before it
+  was blocked (at most one block). Both harnesses mark a stop that follows a blocked one with
+  `stop_hook_active: true`, whichever hook blocked it. On such a stop, a failure the
   guard hits while handling it (outside a git repository in Claude Code, a git or file error, a defect) exits 0
   with a `systemMessage` to the person, "guard failed: … This stop was let through unchecked", and what to run.
   The template's Stop commands do the same when the guard can't run ("guard unavailable (exit N): this stop was let
@@ -168,12 +169,16 @@ loops forever.
   rounds in ten minutes. A Stop payload the guard can't read still blocks every time, and edits and session starts
   still fail closed. The stop let through is written to the stuck file (or added to it, under "A stop the guard
   couldn't check"), so a driver that reads it sees the unchecked stop; the warning names the file, or says it
-  couldn't be written, and the stop goes through either way. The file is where `STANDARD_STUCK` says, else
-  `stuck.md` in the root: the guard takes `CLAUDE_PROJECT_DIR` or the event's folder and its git root, Claude's
-  command `$CLAUDE_PROJECT_DIR`, and Codex's the git root, or its folder outside git. The cost: an agent that
-  deliberately makes the guard fail after a blocked stop (corrupting its record, moving `node_modules`) gets the next
-  stop through with a warning, two rounds sooner than the guard's own give-up. Deliberate tampering stays out of
-  scope, as before.
+  couldn't be written, and the stop goes through either way. The file is where `STANDARD_STUCK` says (a blank value
+  counts as unset), else `stuck.md` in the root: the guard takes the session record's root, or, when the record
+  can't be read, `CLAUDE_PROJECT_DIR` or the event's folder and its git root; Claude's command takes
+  `$CLAUDE_PROJECT_DIR`, and Codex's the git root, or its folder outside git. Neither writes through a symbolic
+  link. A stuck file holding only these reports isn't the agent giving up: Stop records it as the start's, so the
+  next failing stop is blocked at round 1 as usual. The cost: an agent that deliberately makes the guard fail after
+  a blocked stop (corrupting its record, moving `node_modules`) gets the next stop through with a warning, two
+  rounds sooner than the guard's own give-up. Deliberate tampering stays out of scope, as before. And the stop
+  before may have been blocked for any reason (a failing check, the guard's own round, another hook), so a stop
+  that can't be checked can go through with no block of its own.
 
 ## Consequences
 

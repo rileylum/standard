@@ -27,8 +27,8 @@ The release script (`pnpm release`) refuses an engine bump with neither.
 Since 0.3.1. No rule is new or stricter and no engine moved. The version is a patch: a stop the guard can't check
 is no longer blocked forever. The template's Stop commands change; projects get them with `copier update`.
 
-- A stop that can't be checked is blocked once, then let through with a warning. Before, it was blocked on every
-  round: a fresh `codex --worktree` with no `node_modules` went 265 Stop rounds in ten minutes, and Claude Code
+- A stop that can't be checked is let through with a warning when the stop before it was blocked (at most one
+  block). Before, it was blocked on every round: a fresh `codex --worktree` with no `node_modules` went 265 Stop rounds in ten minutes, and Claude Code
   outside a git repository looped the same way. Both harnesses mark a stop that follows a blocked one with
   `stop_hook_active: true`; on that stop:
   - the guard turns a failure while handling it (outside a git repository, a git or file error, a defect) into exit
@@ -42,10 +42,14 @@ is no longer blocked forever. The template's Stop commands change; projects get 
     keep the payload (`p=$(cat)`) and read the flag with `grep`, so this works with no node.
   - each stop let through this way is written to the stuck file (`STANDARD_STUCK`, else `stuck.md` in the root),
     or added to one that exists, so a driver that reads it sees the unchecked stop. If the file can't be written,
-    the stop still goes through and the warning says so.
+    the stop still goes through and the warning says so. The guard writes it under the session record's root when
+    the record loads. The Stop commands, like the guard, don't write through a symbolic link, count a blank
+    `STANDARD_STUCK` as unset, and escape the path in the warning's JSON.
+  - a stuck file holding only such reports isn't the agent giving up: once the guard works again, the next failing
+    stop is blocked at round 1 as usual. A report plus anything the session wrote still is.
 - Edits, session starts and Claude Code's after-edit hook still fail closed, as before.
 - Docs: the guards ADR's fail-closed bullet names the exception and its cost; the README and the template's
-  `AGENTS.md` say an edit is blocked and a stop is blocked once.
+  `AGENTS.md` say an edit is blocked, and a stop is let through when the stop before it was blocked.
 
 Upgrading: update `@standard/rules`, then run `copier update` (or copy the Stop command from the template's
 `.claude/settings.json` and `.codex/hooks.json`).

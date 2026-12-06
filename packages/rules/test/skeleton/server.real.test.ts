@@ -239,7 +239,8 @@ const failsClosed = Effect.gen(function*() {
       expect(run.stdout).toContain("{\"systemMessage\":\"guard unavailable (exit ")
       expect(run.stdout).toContain("let through unchecked")
       expect(run.stdout).toContain(`see ${stuck}`)
-      expect(yield* read(stuck)).toContain("guard unavailable (exit ")
+      // A new stuck file starts with its title: the shell tests for the file before its redirect makes it.
+      expect(yield* read(stuck)).toMatch(/^# Stuck: a stop the guard couldn't check\n\nguard unavailable \(exit /u)
       yield* fs.remove(stuck)
     }
   })
