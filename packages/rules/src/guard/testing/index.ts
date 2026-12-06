@@ -145,8 +145,8 @@ const projectGit = ({ dirs, ignored, nested }: RepoLayout) => Layer.effectContex
       locate: (cwd) =>
         Effect.succeed(
           inner !== undefined && (cwd === inner || cwd.startsWith(`${inner}/`))
-            ? { toplevel: inner, gitDir: `${inner}/.git`, commonDir: `${inner}/.git` }
-            : { toplevel: ROOT, ...dirs }
+            ? { toplevel: inner, gitDir: `${inner}/.git`, commonDir: `${inner}/.git`, prefix: "" }
+            : { toplevel: ROOT, ...dirs, prefix: "" }
         ),
       tracked: (root) => (own(root) ? listed.pipe(Effect.map((all) => all.filter((rel) => !ignored(rel)))) : Effect.succeed([])),
       untracked: () => Effect.succeed([]),

@@ -83,6 +83,13 @@ interface Setup {
   readonly noMergeBase?: boolean
   /** Project files to leave out. */
   readonly omit?: ReadonlyArray<string>
+  /** Paths git lists as untracked, relative to the root; give their content in files. */
+  readonly untracked?: ReadonlyArray<string>
+  /** The linked worktrees under the root, relative to it (Git.worktrees gives them under ROOT). */
+  readonly worktrees?: ReadonlyArray<string>
+  /** What --affected finds changed and deleted since the merge-base; by default src/app/index.ts changed, none deleted. */
+  readonly changed?: ReadonlyArray<string>
+  readonly deleted?: ReadonlyArray<string>
 }
 
 const without = (files: Record<string, string>, omit: ReadonlyArray<string>) =>
@@ -94,13 +101,15 @@ export const platform = (setup: Setup = {}) =>
     filesLayer(without({ ...docs, ...project, ...setup.files }, setup.omit ?? [])),
     gitLayer({
       tracked: () => Effect.succeed(Object.keys(project).map((path) => path.slice(ROOT.length + 1))),
-      untracked: () => Effect.succeed([]),
+      untracked: () => Effect.succeed(setup.untracked ?? []),
+      worktrees: () => Effect.succeed((setup.worktrees ?? []).map((folder) => `${ROOT}/${folder}`)),
+      locate: () => Effect.succeed({ toplevel: ROOT, gitDir: `${ROOT}/.git`, commonDir: `${ROOT}/.git`, prefix: "" }),
       mergeBase: () =>
         setup.noMergeBase === true
           ? Effect.fail(new GitFailed({ args: ["merge-base", "HEAD", "main"], message: "fatal: Not a valid object name main" }))
           : Effect.succeed("base-sha"),
-      changedFiles: () => Effect.succeed(["src/app/index.ts"]),
-      deletedFiles: () => Effect.succeed([]),
+      changedFiles: () => Effect.succeed(setup.changed ?? ["src/app/index.ts"]),
+      deletedFiles: () => Effect.succeed(setup.deleted ?? []),
       show: (_root, _ref, path) => Effect.succeed(Option.fromNullishOr(setup.atBase?.[path]))
     }),
     processLayer(() => ({ code: 0, stdout: `{"boundary_violations":[]}`, stderr: "" }))

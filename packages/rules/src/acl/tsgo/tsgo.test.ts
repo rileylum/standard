@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Arbitrary, Cause, Effect, Exit, Layer, Ref, Schema } from "effect"
 import { filesLayer, ProcessCalls, processLayer } from "../../platform/testing/index.ts"
-import { decode, make } from "./index.ts"
+import { decode, decodeWorktreeImports, make } from "./index.ts"
 import { recordings } from "./testing/index.ts"
 
 const ROOT = "/fixture"
@@ -132,4 +132,70 @@ describe("acl/tsgo engine", () => {
         bin: { pkg: "typescript", bin: "tsc" }
       }])
     }).pipe(Effect.provide(Layer.mergeAll(processLayer(() => recordings["violations/ts-type-error"]), filesLayer({})))))
+})
+
+describe("acl/tsgo: standard:worktree-import (design R1, review 2)", () => {
+  /** --explainFiles output shaped as tsc 7.0.2 prints it: paths relative to the root, or outside it, reasons indented. */
+  const EXPLAINED = [
+    "../node_modules/typescript/lib/lib.es5.d.ts",
+    "   Library referenced via 'es5' from file '../node_modules/typescript/lib/lib.es2015.d.ts'",
+    ".claude/worktrees/agent-x/src/deep.ts",
+    "   Imported via \"./deep.ts\" from file '.claude/worktrees/agent-x/src/x.ts'",
+    ".claude/worktrees/agent-x/src/x.ts",
+    "   Imported via \"../.claude/worktrees/agent-x/src/x.ts\" from file 'src/index.ts'",
+    "   Imported via \"../.claude/worktrees/agent-x/src/x.ts\" from file '/fixture/src/b.ts' with packageId 'x/src/x.ts@1.0.0'",
+    "   Matched by include pattern '**/*' in 'tsconfig.json'",
+    "wt/types.d.ts",
+    "   Referenced via '../wt/types.d.ts' from file 'src/index.ts'",
+    "src/index.ts",
+    "   Matched by include pattern 'src' in 'tsconfig.json'",
+    "   File is ECMAScript module because 'package.json' has field \"type\" with value \"module\"",
+    "src/b.ts",
+    "   Imported via \"./b.ts\" from file 'src/index.ts'",
+    ""
+  ].join("\n")
+  const WORKTREES = [".claude/worktrees/agent-x", "wt"]
+
+  it.effect("one finding per project file that brings in a worktree's file; a worktree's own imports and its include aren't", () =>
+    Effect.gen(function*() {
+      const findings = yield* decodeWorktreeImports({ stdout: EXPLAINED, stderr: "", code: 0 }, ROOT, WORKTREES)
+      expect(findings.map((finding) => [finding.engine, finding.rule, finding.file, finding.severity])).toEqual([
+        ["standard", "worktree-import", "src/index.ts", "error"],
+        ["standard", "worktree-import", "src/b.ts", "error"],
+        ["standard", "worktree-import", "src/index.ts", "error"]
+      ])
+      expect(findings[0]?.message).toBe(
+        "src/index.ts brings in .claude/worktrees/agent-x/src/x.ts (imported via \"../.claude/worktrees/agent-x/src/x.ts\"), " +
+          "which is inside .claude/worktrees/agent-x/, a linked git worktree: another checkout of the project, which check leaves out."
+      )
+      expect(findings[2]?.message).toContain("src/index.ts brings in wt/types.d.ts (referenced via '../wt/types.d.ts')")
+      expect(findings.every((finding) => finding.line === undefined)).toBe(true)
+    }))
+
+  it.effect("with no worktree folder among the reached files → none; a failing exit is EngineFailed", () =>
+    Effect.gen(function*() {
+      expect(yield* decodeWorktreeImports({ stdout: EXPLAINED, stderr: "", code: 0 }, ROOT, ["lib"])).toEqual([])
+      const error = yield* Effect.flip(decodeWorktreeImports({ stdout: "", stderr: "boom", code: 1 }, ROOT, WORKTREES))
+      expect(error._tag).toBe("EngineFailed")
+      expect(error.message).toContain("boom")
+    }))
+
+  it.effect("the engine runs the explain pass only when there are worktrees, and adds its findings to the type errors", () =>
+    Effect.gen(function*() {
+      const engine = yield* make
+      expect(yield* engine.run({ root: ROOT })).toHaveLength(1)
+      expect((yield* Ref.get(yield* ProcessCalls)).map((call) => call.args.includes("--explainFiles"))).toEqual([false])
+      const findings = yield* engine.run({ root: ROOT, worktrees: WORKTREES })
+      expect(findings.map((finding) => finding.rule)).toEqual(["type-error", "worktree-import", "worktree-import", "worktree-import"])
+      const later = (yield* Ref.get(yield* ProcessCalls)).slice(1)
+      expect(later.filter((call) => call.args.includes("--explainFiles")).map((call) => [call.args, call.cwd])).toEqual([
+        [["-p", "tsconfig.json", "--listFilesOnly", "--explainFiles"], ROOT]
+      ])
+      expect(later.filter((call) => call.args.includes("--noEmit"))).toHaveLength(1)
+    }).pipe(Effect.provide(Layer.mergeAll(
+      processLayer((call) =>
+        call.args.includes("--explainFiles") ? { stdout: EXPLAINED, stderr: "", code: 0 } : recordings["violations/ts-type-error"]
+      ),
+      filesLayer({})
+    ))))
 })

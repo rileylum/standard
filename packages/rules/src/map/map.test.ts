@@ -249,6 +249,18 @@ describe("toFallowConfig", () => {
       expect(toFallowConfig(map, []).boundaries.coverage.allowUnmatched).toEqual(["*.config.{ts,mts,cts,js,mjs,cjs}"])
     }))
 
+  it.effect("worktrees [\"wt\"] → wt/** in ignorePatterns of both configs, after any lifted folder; none → no ignorePatterns", () =>
+    Effect.gen(function*() {
+      const lifted = yield* decode(`{ "modules": { "gen": { "path": "dist/gen", "mayUse": [] } } }`)
+      expect(toFallowConfig(lifted, [], ["wt"]).ignorePatterns).toEqual(["!dist/gen/**", "wt/**"])
+      expect(toEdgesConfig(lifted, ["wt"]).ignorePatterns).toEqual(["!dist/gen/**", "wt/**"])
+      const clean = yield* decode(cleanJson)
+      expect(toFallowConfig(clean, [], ["wt"]).ignorePatterns).toEqual(["wt/**"])
+      expect(toEdgesConfig(clean, ["wt"]).ignorePatterns).toEqual(["wt/**"])
+      expect(toFallowConfig(clean)).not.toHaveProperty("ignorePatterns")
+      expect(toEdgesConfig(clean)).not.toHaveProperty("ignorePatterns")
+    }))
+
   it.effect("the exempt tool configs are one zone, last, whose rule allows nothing (P12)", () =>
     Effect.gen(function*() {
       const { rules, zones } = toFallowConfig(yield* decode(cleanJson), ["apps/ui"]).boundaries

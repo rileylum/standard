@@ -30,6 +30,31 @@ describe("real tool on fixture copies", () => {
       }).pipe(Effect.provide(realLayer)))
   }
 
+  it.effect("standard:worktree-import at each project file that imports a worktree's file, whether .gitignore hides the worktree or not", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("clean")
+      const fs = yield* FileSystem.FileSystem
+      const worktrees = [".claude/worktrees/agent-x", "wt"]
+      for (const folder of worktrees) {
+        yield* fs.makeDirectory(`${root}/${folder}/src/extra`, { recursive: true })
+        yield* fs.writeFileString(`${root}/${folder}/src/extra/index.ts`, "export const extra = 1\n")
+      }
+      const ignores = yield* fs.readFileString(`${root}/.gitignore`)
+      yield* fs.writeFileString(`${root}/.gitignore`, `${ignores}.claude/worktrees/\n`)
+      yield* fs.writeFileString(
+        `${root}/src/billing/extra.ts`,
+        "export { extra } from \"../../wt/src/extra/index.ts\"\n" +
+          "export { extra as other } from \"../../.claude/worktrees/agent-x/src/extra/index.ts\"\n"
+      )
+      const engine = yield* make
+      expect(yield* engine.run({ root })).toEqual([])
+      const findings = yield* engine.run({ root, worktrees })
+      expect(findings.map((finding) => `${finding.rule} ${finding.file}: ${finding.message.split(" (")[0]}`).sort()).toEqual([
+        "worktree-import src/billing/extra.ts: src/billing/extra.ts brings in .claude/worktrees/agent-x/src/extra/index.ts",
+        "worktree-import src/billing/extra.ts: src/billing/extra.ts brings in wt/src/extra/index.ts"
+      ])
+    }).pipe(Effect.provide(realLayer)))
+
   for (const fixture of Object.keys(showConfigRecordings)) {
     it.effect(`tsc --showConfig on ${fixture} gives the recorded config`, () =>
       Effect.gen(function*() {

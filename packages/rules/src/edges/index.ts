@@ -38,12 +38,13 @@ export const unused = (map: StandardMap, used: ReadonlyArray<Edge>, source: stri
 }
 
 /**
- * unused-dependency for a project: reads the whole project's edges through acl/fallow (never narrowed), then
- * compares them with the map.
+ * unused-dependency for a project: reads the whole project's edges through acl/fallow (never narrowed), worktrees'
+ * folders (relative to root) left out, then compares them with the map.
  */
 export const check = (
   map: StandardMap,
   source: string,
-  root: string
+  root: string,
+  worktrees: ReadonlyArray<string> = []
 ): Effect.Effect<ReadonlyArray<Finding>, EngineFailed, Process | Files> =>
-  usedEdges(map, root).pipe(Effect.map((used) => unused(map, used, source)))
+  usedEdges(map, root, worktrees).pipe(Effect.map((used) => unused(map, used, source)))

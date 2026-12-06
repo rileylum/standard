@@ -440,7 +440,7 @@ const needsWholeProject = (ctx: EngineContext): boolean =>
 
 /**
  * The fallow engine for a map: writes .standard/fallow.json from it, with the tool configs at ctx.packageRoots exempt
- * from coverage, then runs bare fallow, narrowed to changes since ctx.baseRef when that is set, unless
+ * from coverage and ctx.worktrees' folders ignored, then runs bare fallow, narrowed to changes since ctx.baseRef when that is set, unless
  * needsWholeProject. Nothing changed or deleted means fallow isn't run.
  */
 export const make = (map: StandardMap): Effect.Effect<Engine, never, Process | Files> =>
@@ -454,7 +454,7 @@ export const make = (map: StandardMap): Effect.Effect<Engine, never, Process | F
           return Effect.succeed([])
         }
         const { args, bin } = command(needsWholeProject(ctx) ? undefined : ctx.baseRef)
-        return files.write(join(ctx.root, CONFIG_FILE), renderConfig(toFallowConfig(map, ctx.packageRoots))).pipe(
+        return files.write(join(ctx.root, CONFIG_FILE), renderConfig(toFallowConfig(map, ctx.packageRoots, ctx.worktrees))).pipe(
           Effect.andThen(process.runBin(bin, args, ctx.root)),
           Effect.mapError((error) => failed(error.message)),
           Effect.flatMap(decode)
@@ -466,15 +466,17 @@ export const make = (map: StandardMap): Effect.Effect<Engine, never, Process | F
 /**
  * Every module-to-module import edge in the whole project, for unused-dependency. It runs fallow's boundaries on
  * .standard/fallow-edges.json (every allow list empty) and never narrows: an unchanged file can keep an edge in use.
+ * The worktrees' folders (relative to root) are ignored, as in the main run.
  */
 export const usedEdges = (
   map: StandardMap,
-  root: string
+  root: string,
+  worktrees: ReadonlyArray<string> = []
 ): Effect.Effect<ReadonlyArray<Edge>, EngineFailed, Process | Files> =>
   Effect.gen(function*() {
     const process = yield* Process
     const files = yield* Files
-    return yield* files.write(join(root, EDGES_CONFIG_FILE), renderConfig(toEdgesConfig(map))).pipe(
+    return yield* files.write(join(root, EDGES_CONFIG_FILE), renderConfig(toEdgesConfig(map, worktrees))).pipe(
       Effect.andThen(process.runBin(edgesCommand.bin, edgesCommand.args, root)),
       Effect.mapError((error) => failed(error.message)),
       Effect.flatMap(decodeEdges)
