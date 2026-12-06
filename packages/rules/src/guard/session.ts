@@ -216,44 +216,29 @@ const worktreeFile = (session: Session, worktree: string): string =>
 /** Writes a worktree's record atomically. */
 export const saveWorktree = (record: Worktree) => saveRecord(record.file, record.state)
 
+/** Whether the policy lets anyone change the path freely: the one class a worktree's start doesn't take from the root. */
+const free = (rel: string): boolean => classify(rel).rule === "free"
+
 /**
- * A worktree's start, with every file in a class a person approves (any but free) taken as the worktree's HEAD has it
- * (design R4, review 1). The worktree is first seen at its first edit, so a shell change made in it before then would
- * otherwise be in the start, and an approval of a harmless-looking edit would approve it too, then follow the content
- * to the root. A file whose blob differs from HEAD's starts as HEAD's content (its hash, and the map's text), and one
- * HEAD doesn't have starts absent, as a file the shell made after the root's start does there: PreEdit then blocks an
- * edit to it as changed since the session started, until it is put back.
+ * A worktree's start snapshot (design R4, review 2): every file in a class a person approves (any but free) starts as
+ * the root session's start has it, hashed the same way (a link by its target's text), not as the worktree holds it at
+ * its first edit, nor as its HEAD has it. The agent can make both: a shell change before the first edit, a commit in
+ * the worktree, or git worktree add at an older commit. A protected file that differs from the root's start, is
+ * missing from the worktree, or isn't in the root's start is then changed since the session started, as in the root:
+ * PreEdit blocks an edit to it until it is put back (a test or ADR the root's start lacks is new, and allowed). Free
+ * files keep the worktree's own hashes, which no rule compares.
  */
-const fromHead = Effect.fnUntraced(function*(worktree: string, now: Tree, map: string | null) {
-  const git = yield* Git
-  const guarded = Object.entries(now.files).flatMap(([rel, hash]) =>
-    rel.endsWith("/") || hash === "dir" || classify(rel).rule === "free" ? [] : [rel]
-  )
-  const [blobs, inHead] = yield* Effect.all([
-    git.hashObjects(worktree, guarded),
-    now.head === null ? Effect.succeed<Readonly<Record<string, string>>>({}) : git.treeBlobs(worktree, now.head, guarded)
-  ])
-  const changed = guarded.filter((rel, at) => blobs[at] !== inHead[rel])
-  // Each changed file's content at HEAD, or none when HEAD doesn't have it.
-  const atHead = new Map<string, string | undefined>()
-  for (const rel of changed) {
-    const id = inHead[rel]
-    atHead.set(rel, id === undefined ? undefined : yield* git.blob(worktree, id))
-  }
-  const snapshot = Object.fromEntries(Object.entries(now.files).flatMap(([rel, hash]) => {
-    if (!atHead.has(rel)) {
-      return [[rel, hash] as const]
-    }
-    const text = atHead.get(rel)
-    return text === undefined ? [] : [[rel, sha256(text)] as const]
-  }))
-  return { snapshot, map: atHead.has(MAP_FILE) ? (atHead.get(MAP_FILE) ?? null) : map }
-})
+const fromRoot = (session: Session, now: Tree): Readonly<Record<string, string>> => {
+  const own = Object.entries(now.files).filter(([rel]) => free(rel))
+  const started = Object.entries(session.state.snapshot).filter(([rel]) => !free(rel))
+  return Object.fromEntries([...own, ...started].sort(([a], [b]) => a.localeCompare(b)))
+}
 
 /**
  * The start record of a linked worktree under the session's root (design 5.5), made the first time an edit lands in
- * it: its tree as it is then, by the same tree() as the session's start. A record whose git dir isn't the worktree's
- * now (it was removed and made again) is made afresh, and its approvals go with the old one.
+ * it: its tree as it is then, by the same tree() as the session's start, with its protected files and its map taken
+ * from the root's start (fromRoot). A record whose git dir isn't the worktree's now (it was removed and made again) is
+ * made afresh, and its approvals go with the old one.
  */
 export const loadWorktree = Effect.fnUntraced(function*(session: Session, worktree: string) {
   const files = yield* Files
@@ -267,16 +252,15 @@ export const loadWorktree = Effect.fnUntraced(function*(session: Session, worktr
     }
   }
   const now = yield* tree(worktree)
-  const start = yield* fromHead(worktree, now, yield* textOf(join(worktree, MAP_FILE)))
   const made: Worktree = {
     file,
     state: {
       worktree,
       gitDir,
-      snapshot: start.snapshot,
+      snapshot: fromRoot(session, now),
       index: now.index,
       head: now.head,
-      map: start.map,
+      map: session.state.map,
       approved: {},
       approvedBlobs: {},
       asked: []

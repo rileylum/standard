@@ -63,16 +63,26 @@ const blocked = (label: string, entry: { readonly name: string; readonly message
 const unapproved = (rel: string, edit: Placed, context: EditContext): boolean =>
   edit.current !== (context.start[rel] ?? ABSENT) && edit.current !== context.approved[rel]
 
+/**
+ * How to put a changed file back: as it was, in the root; in a worktree, as the project had it, since a worktree's
+ * protected files start from the root's start (design R4, review 2).
+ */
+const putBack = (at: Checkout): string =>
+  Option.isNone(at.worktree)
+    ? "Put it back as it was, then make the edit."
+    : "Put it back as the project had it when the session started (a worktree's protected files start from the " +
+      "project's, not from the worktree's own files or commits), then make the edit."
+
 /** Allowed if owned; otherwise blocked under Owns, or asked of the person when there is none. */
-const whenOwned = ({ label, rel }: Checkout, edit: Placed, entry: PolicyClass, context: EditContext): Decision => {
+const whenOwned = (at: Checkout, edit: Placed, entry: PolicyClass, context: EditContext): Decision => {
+  const { label, rel } = at
   if (Option.isSome(context.owns)) {
     return owned(context.owns.value, rel) ? Decision.Allow() : blocked(label, entry, context)
   }
   if (unapproved(rel, edit, context)) {
     return Decision.Block({
       reason: `Blocked: ${label} (${entry.name}): it has changed since the session started without the person's approval ` +
-        "(by a shell command, say), and approving this edit would approve that change too. Put it back as it was, " +
-        "then make the edit."
+        `(by a shell command, say), and approving this edit would approve that change too. ${putBack(at)}`
     })
   }
   return Decision.Ask({ reason: `${label} (${entry.name}): ${entry.message}.` })

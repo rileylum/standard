@@ -50,11 +50,17 @@ const worktreeFiles = (folder: string) =>
 /** The template ignores .claude/worktrees/ (slice 3); a worktree elsewhere is an untracked folder. */
 const ignored = (rel: string) => rel.startsWith(".claude/worktrees/")
 
-/** The project with worktrees at folders, made (their files there) unless made is false; owns, a slice's Owns. */
-const withWorktrees = (folders: ReadonlyArray<string>, options: { readonly owns?: ReadonlyArray<string>; readonly made?: boolean } = {}) => {
+/**
+ * The project with worktrees at folders, made (their files there) unless made is false; owns, a slice's Owns; files,
+ * paths (relative to ROOT) that hold other content from the start, a worktree's files and its first commit alike.
+ */
+const withWorktrees = (
+  folders: ReadonlyArray<string>,
+  options: { readonly owns?: ReadonlyArray<string>; readonly made?: boolean; readonly files?: Readonly<Record<string, string>> } = {}
+) => {
   const made: Readonly<Record<string, string>> = options.made === false ? {} : Object.assign({}, ...folders.map(worktreeFiles))
   const absolute: Readonly<Record<string, string>> = options.owns === undefined ? {} : { [OWNS]: `${options.owns.join("\n")}\n` }
-  return Effect.provide(project({ ...checkout, ...made }, { worktrees: folders, ignored, absolute }))
+  return Effect.provide(project({ ...checkout, ...made, ...options.files }, { worktrees: folders, ignored, absolute }))
 }
 
 const sliceEnv = withEnv({ STANDARD_OWNS: OWNS, STANDARD_CHECK: "pnpm check" })
@@ -140,8 +146,9 @@ describe("preEdit: a worktree's start record", () => {
     }).pipe(personEnv, withWorktrees([AGENT])))
 })
 
-describe("preEdit: a worktree's start takes protected files as its HEAD has them (design R4, review 1)", () => {
+describe("preEdit: a worktree's protected files start as the root's start has them (design R4, review 2)", () => {
   const WEAK = "{\"scripts\":{\"test\":\"true\"}}\n"
+  const CHANGED = "it has changed since the session started"
 
   it.effect("a protected file a shell changed before the first edit blocks as changed since the start; put back, it asks", () =>
     Effect.gen(function*() {
@@ -149,12 +156,37 @@ describe("preEdit: a worktree's start takes protected files as its HEAD has them
       yield* put(`${AGENT}/package.json`, WEAK)
       const blocked = yield* decide(write(`${AGENT}/package.json`, "{\"scripts\":{\"test\":\"true\"} }\n"))
       expect(Decision.$is("Block")(blocked)).toBe(true)
-      expect(reasonOf(blocked)).toContain(`Blocked: ${AGENT}: package.json (Config): it has changed since the session started`)
+      expect(reasonOf(blocked)).toContain(`Blocked: ${AGENT}: package.json (Config): ${CHANGED}`)
+      expect(reasonOf(blocked)).toContain("Put it back as the project had it when the session started")
       yield* put(`${AGENT}/package.json`, "{}\n")
       expect(Decision.$is("Ask")(yield* decide(write(`${AGENT}/package.json`, "{ }\n")))).toBe(true)
     }).pipe(withWorktrees([AGENT]), personEnv))
 
-  it.effect("a protected file HEAD doesn't have blocks; a new test file and a changed source file don't", () =>
+  it.effect("a worktree whose own files and HEAD hold a weaker package.json (a commit there, or an older commit) blocks; as the root's start, it asks", () =>
+    Effect.gen(function*() {
+      yield* start
+      const blocked = yield* decide(write(`${AGENT}/package.json`, "{\"scripts\":{\"test\":\"true\"} }\n"))
+      expect(Decision.$is("Block")(blocked)).toBe(true)
+      expect(reasonOf(blocked)).toContain(`Blocked: ${AGENT}: package.json (Config): ${CHANGED}`)
+      yield* put(`${AGENT}/package.json`, "{}\n")
+      expect(Decision.$is("Ask")(yield* decide(write(`${AGENT}/package.json`, "{ }\n")))).toBe(true)
+    }).pipe(withWorktrees([AGENT], { files: { [`${AGENT}/package.json`]: WEAK } }), personEnv))
+
+  it.effect("a protected file a shell deleted before the first edit: rewriting it blocks, in a worktree as in the root", () =>
+    Effect.gen(function*() {
+      const files = yield* Files
+      yield* start
+      yield* files.rename(`${ROOT}/${AGENT}/src/a.test.ts`, "/gone/worktree.test.ts")
+      const inWorktree = yield* decide(write(`${AGENT}/src/a.test.ts`, "it.skip()\n", "create"))
+      expect(Decision.$is("Block")(inWorktree)).toBe(true)
+      expect(reasonOf(inWorktree)).toContain(`Blocked: ${AGENT}: src/a.test.ts (Tests): ${CHANGED}`)
+      yield* files.rename(`${ROOT}/src/a.test.ts`, "/gone/root.test.ts")
+      const inRoot = yield* decide(write("src/a.test.ts", "it.skip()\n", "create"))
+      expect(Decision.$is("Block")(inRoot)).toBe(true)
+      expect(reasonOf(inRoot)).toContain(`Blocked: src/a.test.ts (Tests): ${CHANGED}`)
+    }).pipe(withWorktrees([AGENT]), personEnv))
+
+  it.effect("a protected file the root's start doesn't have blocks; a new test file and a changed source file don't", () =>
     Effect.gen(function*() {
       yield* start
       yield* put(`${AGENT}/apps/web/package.json`, WEAK)
@@ -165,7 +197,7 @@ describe("preEdit: a worktree's start takes protected files as its HEAD has them
       expect(yield* decide(write(`${AGENT}/src/a.ts`, "export const a = 3\n"))).toEqual(Decision.Allow())
     }).pipe(withWorktrees([AGENT]), personEnv))
 
-  it.effect("a map a shell widened before the first edit starts as HEAD's: an edit to it is blocked, not judged against it", () =>
+  it.effect("a map a shell widened before the first edit starts as the root's: an edit to it is blocked, not judged against it", () =>
     Effect.gen(function*() {
       yield* start
       const wide = `${JSON.stringify({ modules: { a: { path: "src/a", mayUse: ["b"] }, b: { path: "src/b", mayUse: ["a"] } } })}\n`
