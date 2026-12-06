@@ -37,6 +37,17 @@ const unwritable = Layer.effect(
     Files.of({ ...files, write: (path) => Effect.fail(new FileError({ path, message: "read-only file system" })) }))
 ).pipe(Layer.provide(filesLayer({})))
 const STUCK_TITLE = "# Stuck: a stop the guard couldn't check"
+/** A check runner that throws for its first calls, then works and fails. */
+const brokenThenFailing = (broken: number) => {
+  const calls = { made: 0 }
+  return () => {
+    calls.made += 1
+    if (calls.made <= broken) {
+      throw new Error("the check runner broke")
+    }
+    return { stdout: "check output\n", stderr: "", code: 1 }
+  }
+}
 const continuingStop = payload("claude-stop", { stop_hook_active: true })
 const readFile = (path: string) => Effect.flatMap(Files, (f) => f.read(path))
 const fileExists = (path: string) => Effect.flatMap(Files, (f) => f.exists(path))
@@ -193,6 +204,35 @@ describe("run: the stuck file for a stop let through unchecked", () => {
       expect(output.code).toBe(0)
       expect(JSON.parse(output.stdout)).toMatchObject({ systemMessage: expect.stringContaining("couldn't be written") })
     }).pipe(withEnv({ STANDARD_OWNS: OWNS, STANDARD_STUCK: "notes" }), outsideGit))
+
+  it.effect("with the session's record, a continuing Codex Stop from a nested repository writes the stuck file under the record's root", () =>
+    Effect.gen(function*() {
+      yield* run(["codex", "session-start"], payload("codex-session-start"))
+      yield* (yield* Files).write("/project/src/a/index.ts", "changed\n")
+      const output = yield* run(["codex", "stop"], payload("codex-stop", { stop_hook_active: true, cwd: "/project/nested" }))
+      expect(output.code).toBe(0)
+      expect(yield* readFile("/project/stuck.md")).toContain("the check runner broke")
+      expect(yield* fileExists("/project/nested/stuck.md")).toBe(false)
+    }).pipe(
+      env,
+      Effect.provide(project({ ...files, "nested/x.ts": "x\n" }, {
+        absolute: { [OWNS]: "src/**\n" },
+        nested: "nested",
+        check: () => { throw new Error("the check runner broke") }
+      }))
+    ))
+
+  it.effect("once the guard works again, a failing stop blocks at round 1: the unchecked report isn't a give-up", () =>
+    Effect.gen(function*() {
+      yield* run(["claude", "session-start"], payload("claude-session-start"))
+      yield* (yield* Files).write("/project/src/a/index.ts", "changed\n")
+      expect((yield* run(["claude", "stop"], payload("claude-stop"))).code).toBe(2)
+      expect((yield* run(["claude", "stop"], continuingStop)).code).toBe(0)
+      expect(yield* readFile("/project/stuck.md")).toMatch(/^# Stuck: a stop the guard couldn't check\n\n/u)
+      const output = yield* run(["claude", "stop"], payload("claude-stop"))
+      expect(output.code).toBe(2)
+      expect(output.stderr).toContain("Stop blocked (round 1 of 3)")
+    }).pipe(env, inProject(brokenThenFailing(2))))
 
   it.effect("a first stop the guard fails on writes no stuck file", () =>
     Effect.gen(function*() {
