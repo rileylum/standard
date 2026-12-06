@@ -20,6 +20,14 @@ const env = withEnv({ STANDARD_OWNS: OWNS })
 const inProject = (check = () => ({ stdout: "", stderr: "", code: 0 })) =>
   Effect.provide(project(files, { absolute: { [OWNS]: "src/**\n" }, check }))
 const hasState = (session: string) => Effect.flatMap(Files, (f) => f.exists(stateFile(session)))
+const outsideGit = Effect.provide(Layer.mergeAll(
+  gitLayer({
+    locate: () =>
+      Effect.fail(new GitFailed({ args: ["rev-parse"], message: "fatal: not a git repository (or any of the parent directories): .git" }))
+  }),
+  filesLayer({}),
+  processLayer(() => ({ stdout: "", stderr: "", code: 0 }))
+))
 
 describe("run: dispatch", () => {
   const usage: ReadonlyArray<readonly [ReadonlyArray<string>]> = [
@@ -80,17 +88,7 @@ describe("run: dispatch", () => {
       expect(output.stderr).toContain("guard failed: fatal: not a git repository")
       expect(output.stderr).toContain("run git init in the project")
       expect(output.stderr).not.toContain("pnpm install")
-    }).pipe(
-      env,
-      Effect.provide(Layer.mergeAll(
-        gitLayer({
-          locate: () =>
-            Effect.fail(new GitFailed({ args: ["rev-parse"], message: "fatal: not a git repository (or any of the parent directories): .git" }))
-        }),
-        filesLayer({}),
-        processLayer(() => ({ stdout: "", stderr: "", code: 0 }))
-      ))
-    ))
+    }).pipe(env, outsideGit))
 
   it.effect("an invalid session id blocks: guard failed", () =>
     Effect.gen(function*() {
@@ -98,6 +96,44 @@ describe("run: dispatch", () => {
       expect(output.code).toBe(2)
       expect(output.stderr).toContain("isn't [A-Za-z0-9_-]")
     }).pipe(env, inProject()))
+})
+
+describe("run: a continuing Stop the guard fails on", () => {
+  it.effect("a handler that dies on a continuing Stop lets it through: exit 0 and an unchecked warning", () =>
+    Effect.gen(function*() {
+      yield* run(["claude", "session-start"], payload("claude-session-start"))
+      yield* (yield* Files).write("/project/src/a/index.ts", "changed\n")
+      const output = yield* run(["claude", "stop"], payload("claude-stop", { stop_hook_active: true }))
+      expect(output.code).toBe(0)
+      expect(output.stderr).toBe("")
+      const message = JSON.parse(output.stdout)
+      expect(message).toMatchObject({ systemMessage: expect.stringContaining("the check runner broke") })
+      expect(message).toMatchObject({ systemMessage: expect.stringContaining("let through unchecked") })
+      expect(message).toMatchObject({ systemMessage: expect.stringContaining("run pnpm install, then pnpm check and pnpm test") })
+    }).pipe(env, inProject(() => { throw new Error("the check runner broke") })))
+
+  const continuing: ReadonlyArray<readonly [string, string]> = [
+    ["claude", payload("claude-stop", { stop_hook_active: true })],
+    ["codex", payload("codex-stop", { stop_hook_active: true })]
+  ]
+  it.effect.each(continuing)("%s: outside a git repository, a continuing Stop exits 0 with an unchecked warning", ([harness, input]) =>
+    Effect.gen(function*() {
+      const output = yield* run([harness, "stop"], input)
+      expect(output.code).toBe(0)
+      expect(output.stderr).toBe("")
+      expect(output.stdout.trimEnd().split("\n")).toHaveLength(1)
+      const message = JSON.parse(output.stdout)
+      expect(message).toMatchObject({ systemMessage: expect.stringMatching(/^guard failed: fatal: not a git repository/u) })
+      expect(message).toMatchObject({ systemMessage: expect.stringContaining("This stop was let through unchecked.") })
+      expect(message).toMatchObject({ systemMessage: expect.stringContaining("Run git init in the project") })
+    }).pipe(env, outsideGit))
+
+  it.effect("outside a git repository, a Claude Write still blocks: edits never get the stop's way out", () =>
+    Effect.gen(function*() {
+      const output = yield* run(["claude", "pre-edit"], toolCall("Write", { file_path: "/project/src/a/b.ts", content: "x" }))
+      expect(output.code).toBe(2)
+      expect(output.stderr).toContain("guard failed: fatal: not a git repository")
+    }).pipe(env, outsideGit))
 })
 
 describe("run: Codex patches", () => {

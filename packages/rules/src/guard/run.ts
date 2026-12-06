@@ -11,7 +11,10 @@ import { stop } from "./stop.ts"
 
 /**
  * One guard run: `<claude|codex> <event>` with the hook's payload on stdin. Every failure blocks: a guard that can't
- * decide must not let the edit or the stop through (design R1). A wrong command line is a usage error, exit 2.
+ * decide must not let the edit or the stop through (design R1). The exception is a stop that follows a blocked one
+ * (the harness's stop_hook_active): a failure while handling it lets it through with a warning to the person, so a
+ * stop that can't be checked is blocked once, not on every round. A payload the guard can't read always blocks, since
+ * it can't tell whether the stop is continuing. A wrong command line is a usage error, exit 2.
  */
 
 const USAGE = "usage: node dist/guard/main.js <claude|codex> <session-start|pre-edit|post-edit|stop> " +
@@ -27,6 +30,14 @@ const NOT_A_REPO_HINT = "The guard works only inside a git repository, and this 
   "in the project (it needs no commit), then try again."
 
 const guardFailed = (why: string, hint = GUARD_FAILED_HINT): string => `guard failed: ${why}\n${hint}`
+
+/** What the person should do after a stop the guard failed on was let through: written to them, not to the agent. */
+const GUARD_FAILED_PERSON_HINT = "If a setting is named above, fix it; otherwise run pnpm install, then pnpm check and pnpm test."
+const NOT_A_REPO_PERSON_HINT = "Run git init in the project (it needs no commit) for the guard to work."
+
+/** The warning for a continuing stop the guard failed on: it went through, and nothing checked it. */
+const unchecked = (why: string, hint: string): string =>
+  `guard failed: ${why.trim().replace(/\.$/u, "")}. This stop was let through unchecked. ${hint}`
 
 interface Dispatched {
   readonly parsed: Effect.Effect<GuardEvent, GuardFailed | EditUnreadable, Files>
@@ -63,13 +74,24 @@ export const run = (argv: ReadonlyArray<string>, input: string): Effect.Effect<O
   }
   const { parsed, render } = chosen.value
   const blocked = (reason: string) => Effect.succeed(render(Decision.Block({ reason }), true))
+  // A failure while handling a parsed event: a continuing Stop is let through with a warning, anything else blocks.
+  const failed = (event: GuardEvent) => (why: string, notARepo = false) =>
+    GuardEvent.$is("Stop")(event) && event.continuing
+      ? Effect.succeed(render(Decision.Warn({ message: unchecked(why, notARepo ? NOT_A_REPO_PERSON_HINT : GUARD_FAILED_PERSON_HINT) }), true))
+      : blocked(guardFailed(why, notARepo ? NOT_A_REPO_HINT : GUARD_FAILED_HINT))
   return parsed.pipe(
-    Effect.flatMap((event) => handle(event).pipe(Effect.map((decision) => render(decision, canAskIn(event))))),
+    Effect.flatMap((event) =>
+      handle(event).pipe(
+        Effect.map((decision) => render(decision, canAskIn(event))),
+        Effect.catchTag("GitFailed", (error) => failed(event)(error.message, error.message.includes("not a git repository"))),
+        Effect.catch((error) => failed(event)(error.message)),
+        // A bug in the guard blocks too, rather than letting the edit through.
+        Effect.catchDefect((defect) => failed(event)(String(defect)))
+      )
+    ),
+    // The payload itself failed: there is no event, so no continuing stop to trust.
     Effect.catchTag("EditUnreadable", (error) => blocked(error.message)),
-    Effect.catchTag("GitFailed", (error) =>
-      blocked(guardFailed(error.message, error.message.includes("not a git repository") ? NOT_A_REPO_HINT : GUARD_FAILED_HINT))),
     Effect.catch((error) => blocked(guardFailed(error.message))),
-    // A bug in the guard blocks too, rather than letting the edit through.
     Effect.catchDefect((defect) => blocked(guardFailed(String(defect))))
   )
 }
