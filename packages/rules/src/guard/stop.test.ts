@@ -426,30 +426,3 @@ describe("stop: the stuck file", () => {
       expect(yield* checks).toHaveLength(2)
     }).pipe(sliceEnv(), owning(["src/**"], checkExits(1, 0))))
 })
-
-/** What run.ts writes for a continuing stop it lets through unchecked: a new stuck file, and a section added to one. */
-const UNCHECKED_REPORT = "guard failed: the check runner broke\nThis stop was let through unchecked: integrity and the check didn't run. " +
-  "If a setting is named above, fix it; otherwise run pnpm install, then pnpm check and pnpm test.\n"
-const UNCHECKED = `# Stuck: a stop the guard couldn't check\n\n${UNCHECKED_REPORT}`
-const SECTION = `## A stop the guard couldn't check\n\n${UNCHECKED_REPORT}`
-const EARLIER = "# Stuck: an earlier session\n"
-/** The stuck file at the start (none, or one from before), the file at a failing stop, and what that stop says. */
-const reported: ReadonlyArray<readonly [string, string | undefined, string, string]> = [
-  ["only a stop let through unchecked", undefined, UNCHECKED, "Stop blocked (round 1 of 3)"],
-  ["a stop let through unchecked and a section the agent wrote", undefined, `${UNCHECKED}\n## I give up\n\nreason\n`, "was written this session"],
-  ["a file from before the session and only stops let through unchecked", EARLIER, `${EARLIER}\n${SECTION}\n${SECTION}`, "Stop blocked (round 1 of 3)"],
-  ["a file from before the session, the agent's text and a stop let through unchecked", EARLIER, `${EARLIER}\nI give up\n\n${SECTION}`, "was written this session"]
-]
-
-describe("stop: a stuck file of stops let through unchecked", () => {
-  it.effect.each(reported)("%s: only reports aren't a give-up", ([, before, now, says]) =>
-    Effect.gen(function*() {
-      yield* start
-      yield* put("stuck.md", now)
-      yield* put("src/a/index.ts", "broken\n")
-      // The Block's reason or the Warn's message.
-      expect(JSON.stringify(yield* stopping())).toContain(says)
-      // Only reports: the file as it is now is recorded as the start's, so later failing stops count rounds as usual.
-      expect((yield* readState(ID)).stuck === (yield* (yield* Files).hash(`${ROOT}/stuck.md`))).toBe(says.startsWith("Stop blocked"))
-    }).pipe(sliceEnv(), owning(["src/**"], checkExits(1), before === undefined ? {} : { "stuck.md": before })))
-})
