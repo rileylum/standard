@@ -166,9 +166,14 @@ loops forever.
   through unchecked") and, in Codex, outside a git repository; they keep the payload and read the flag with `grep`,
   so this needs neither node nor state. Without it the stop was blocked on every round, forever: once seen, 265
   rounds in ten minutes. A Stop payload the guard can't read still blocks every time, and edits and session starts
-  still fail closed. No stuck file is written. The cost: an agent that deliberately makes the guard fail after a
-  blocked stop (corrupting its record, moving `node_modules`) gets the next stop through with a warning, two rounds
-  sooner than the guard's own give-up and with no stuck file. Deliberate tampering stays out of scope, as before.
+  still fail closed. The stop let through is written to the stuck file (or added to it, under "A stop the guard
+  couldn't check"), so a driver that reads it sees the unchecked stop; the warning names the file, or says it
+  couldn't be written, and the stop goes through either way. The file is where `STANDARD_STUCK` says, else
+  `stuck.md` in the root: the guard takes `CLAUDE_PROJECT_DIR` or the event's folder and its git root, Claude's
+  command `$CLAUDE_PROJECT_DIR`, and Codex's the git root, or its folder outside git. The cost: an agent that
+  deliberately makes the guard fail after a blocked stop (corrupting its record, moving `node_modules`) gets the next
+  stop through with a warning, two rounds sooner than the guard's own give-up. Deliberate tampering stays out of
+  scope, as before.
 
 ## Consequences
 

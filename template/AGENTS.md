@@ -84,7 +84,7 @@ What happens:
 - If the guard can't run (no `node_modules`, say), every edit is blocked with "guard unavailable": run
   `pnpm install`; a stop is blocked once, then let through with a warning that it wasn't checked. It runs only in a
   git repository: outside one, every edit is blocked too, and a stop is blocked once, then let through with a
-  warning, so run `git init` (no commit needed).
+  warning, so run `git init` (no commit needed). A stop let through unchecked is also written to the stuck file.
 - `pnpm exec check --save-baseline --rule <id> --adr docs/adr/<name>.md` is an ordinary command, but a stop fails if
   any baseline count grew during the session, so a session can't add baseline entries. After a standard upgrade adds
   findings you accept, run it yourself, between sessions, with an ADR saying why they stay.

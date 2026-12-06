@@ -171,6 +171,9 @@ layer(realLayer)("the template's guard hooks", (it) => {
         for (const command of stop) {
           expect(command).toContain("stop_hook_active")
           expect(command).toContain("systemMessage")
+          // The stop it lets through is written to the stuck file, where STANDARD_STUCK says or stuck.md.
+          expect(command).toContain("${STANDARD_STUCK:-stuck.md}")
+          expect(command).toContain("# Stuck: %s")
         }
         expect(others.length).toBeGreaterThan(0)
         expect(others.filter((command) => command.includes("stop_hook_active"))).toEqual([])
