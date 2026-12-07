@@ -32,10 +32,11 @@ projects, and projects install over HTTPS.
   `pnpm build`. Actions sets `CI`, so `check` fails on baseline growth: against `main` in a pull request, against the
   previous tip on a push. Its `template` job runs `copier check-update` and warns, without failing, when the template
   has a newer release, or when it can't check (copier's `fatal:` line says why). A weekly run (Mondays, 06:00 UTC)
-  fails that job in both cases instead, so GitHub emails the owner. `pnpm` comes from the project's new
-  `packageManager` field (`pnpm@10.32.1`). The README's create command runs `git init -b main`. GitHub
-  disables scheduled workflows in a public repository after 60 days with no activity; the template's README says so.
-  Every action is pinned to a commit SHA.
+  fails that job in both cases instead, and GitHub emails whoever last changed the workflow's schedule, usually
+  whoever ran `copier copy` or `copier update`. `pnpm` comes from the project's new `packageManager` field
+  (`pnpm@10.32.1`). The README's create command runs `git init -b main`. GitHub disables scheduled workflows in a
+  public repository after 60 days with no activity; the template's README says so. Every action is pinned to a
+  commit SHA.
 - This repo runs `pnpm check`, `pnpm test` and `pnpm test:real` on GitHub Actions. `test:real` now builds
   `packages/rules/dist` once per run (a vitest `globalSetup`), not once per test file, and the two `HOST=::1` tests
   skip, saying why, where there's no IPv6 loopback.
@@ -45,7 +46,8 @@ projects, and projects install over HTTPS.
 
 Upgrading: a project made before 0.3.3 records the `git+ssh://` URL as its template source and as its
 `@standard/rules` source, which CI can't reach without a key. A person (not an agent: the guard blocks agents from
-`.copier-answers.yml`) switches it in three steps. None needs an SSH key:
+`.copier-answers.yml`) switches it in three steps, none of which needs an SSH key, and a project on `master` takes
+a fourth:
 
 1. Edit `_src_path` in `.copier-answers.yml` to `https://github.com/rileylum/standard.git` by hand, and commit it
    (`copier update` wants a clean tree). Copier can't change it, and until it changes the `template` job can't
@@ -55,6 +57,10 @@ Upgrading: a project made before 0.3.3 records the `git+ssh://` URL as its templ
    reads the template over HTTPS, brings in the CI workflow and moves the `@standard/rules` pin to the HTTPS URL.
 3. Run `pnpm install` and commit the updated `pnpm-lock.yaml` with the rest, or CI's first
    `pnpm install --frozen-lockfile` fails.
+4. On `master` only (a project made with a plain `git init`, where git's default branch is `master`): run
+   `git branch -m master main`, push `main`, and make it the repository's default branch on GitHub. The workflow
+   runs on pushes to `main`, and `check` measures baseline growth against `main`: on `master`, a push starts no run
+   and every pull request's `check` stops with exit 2.
 
 ## 0.3.2 — 2026-12-07
 

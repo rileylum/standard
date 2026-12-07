@@ -5,6 +5,7 @@ import { packageDir, realLayer } from "../support/index.ts"
 /**
  * Where projects install from (design P2): the repo is public, so copier.yml's standard_source default and the
  * README's create command use HTTPS, which needs no key, and no git+ssh URL to this repo remains in either file.
+ * Also the create instructions' `git init -b main`, and the 0.3.3 changelog entry's upgrade steps and wording.
  */
 
 const readRoot = (file: string) =>
@@ -51,5 +52,28 @@ layer(realLayer)("the HTTPS source", (it) => {
       const upgrading = changelog.slice(changelog.indexOf("Upgrading: a project made before 0.3.3"), changelog.indexOf("## 0.3.2"))
       expect(upgrading.indexOf("_src_path")).toBeLessThan(upgrading.indexOf("copier update"))
       expect(upgrading).not.toContain("SSH to GitHub works")
+    }))
+
+  it.effect("copier.yml's create instructions make the branch main too (R9)", () =>
+    Effect.gen(function*() {
+      const copier = yield* readRoot("copier.yml")
+      expect(copier).toContain("git init -b main && pnpm install")
+      expect(copier).not.toMatch(/git init &&/)
+    }))
+
+  it.effect("the 0.3.3 upgrade renames a master branch to main and makes main GitHub's default branch (R10)", () =>
+    Effect.gen(function*() {
+      const changelog = yield* readRoot("packages/rules/CHANGELOG.md")
+      const upgrading = changelog.slice(changelog.indexOf("Upgrading: a project made before 0.3.3"), changelog.indexOf("## 0.3.2"))
+      expect(upgrading).toContain("`git branch -m master main`")
+      expect(upgrading.replaceAll(/\s+/g, " ")).toContain("default branch on GitHub")
+    }))
+
+  it.effect("the 0.3.3 entry says GitHub emails whoever last changed the workflow's schedule, not the owner (R12)", () =>
+    Effect.gen(function*() {
+      const changelog = yield* readRoot("packages/rules/CHANGELOG.md")
+      const entry = changelog.slice(changelog.indexOf("## 0.3.3"), changelog.indexOf("## 0.3.2")).replaceAll(/\s+/g, " ")
+      expect(entry).toContain("GitHub emails whoever last changed the workflow's schedule")
+      expect(entry).not.toContain("GitHub emails the owner")
     }))
 })

@@ -1,5 +1,5 @@
 # Creates a project that conforms to the standard: `copier copy <this repo> <folder>`, then
-# `git init && pnpm install`. The template and @standard/rules share this repo's v<semver> tags, and the
+# `git init -b main && pnpm install`. The template and @standard/rules share this repo's v<semver> tags, and the
 # project pins the rules at the tag it was made from ({{ _commit }}), so `copier update` moves both.
 _subdirectory: template
 
