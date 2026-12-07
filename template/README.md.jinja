@@ -51,10 +51,12 @@ has two jobs:
   `--frozen-lockfile` fails when `pnpm-lock.yaml` isn't committed or doesn't match `package.json`.
 - `template` runs `copier check-update` and says whether the template this project was made from has a newer
   release. On pushes and pull requests a newer release is a warning in the run's annotations and summary, never a
-  failure: run the update below. If it can't reach the template, it warns with Copier's message instead.
+  failure: run the update below. If it can't check the template, it warns with the reason from Copier's output
+  instead. The usual cause is a `git+ssh` `_src_path` in `.copier-answers.yml`: change it to
+  `https://github.com/rileylum/standard.git` by hand.
 
 The workflow also runs weekly (Mondays, 06:00 UTC). That run skips `verify` and fails `template` when a newer
-release exists, so GitHub emails you. GitHub disables scheduled workflows in a public repository after 60 days with
+release exists or when it can't check the template, so GitHub emails you. GitHub disables scheduled workflows in a public repository after 60 days with
 no activity, so on an idle public project the weekly check stops until you turn the workflow back on (GitHub emails
 a warning first). Private repositories aren't disabled this way.
 
