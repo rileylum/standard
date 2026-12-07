@@ -11,9 +11,11 @@ on:
 permissions:
   contents: read
 
+# A newer run cancels an older one on a PR only. Push runs on main are never cancelled, so every push
+# gets its own growth check (from its own before) and test:real.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check-unit:
