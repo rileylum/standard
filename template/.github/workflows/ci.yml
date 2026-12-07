@@ -1,0 +1,82 @@
+# This project's CI: verify runs check, the tests and the build; template says whether the template has a newer
+# release. Every action is pinned to a full commit SHA, with its version in a comment.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Weekly, so a project that's behind its template is noticed when no one is pushing.
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      # The whole history, so check finds the merge-base with main (through origin/main) for its growth check.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.32.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # CI=true turns the baseline growth check on. A push to main measures growth from the previous tip;
+      # a push that creates the branch (before is all zeros) has no previous tip, so it uses the default base.
+      - name: pnpm check
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            pnpm check --base "$BEFORE"
+          else
+            pnpm check
+          fi
+      - run: pnpm test
+      - run: pnpm build
+
+  # A newer template release is a warning, never a red pull request. The weekly run fails instead, so GitHub
+  # emails the owner. A template that can't be checked only ever warns.
+  template:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: copier check-update
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          status=0
+          uvx --from copier==9.19.1 copier check-update -q 2> "$RUNNER_TEMP/check-update.err" || status=$?
+          case "$status" in
+            0)
+              echo "Template up to date." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            2)
+              message="A newer template release exists: run copier update, then pnpm install and pnpm check."
+              echo "::warning::$message"
+              echo "$message" >> "$GITHUB_STEP_SUMMARY"
+              if [ "$EVENT" = "schedule" ]; then
+                exit 1
+              fi
+              ;;
+            *)
+              reason=$(grep -v '^[[:space:]]*$' "$RUNNER_TEMP/check-update.err" | tail -n 1 || true)
+              [ -n "$reason" ] || reason="exit $status"
+              message="Couldn't check the template: $reason"
+              echo "::warning::${message//%/%25}"
+              echo "$message" >> "$GITHUB_STEP_SUMMARY"
+              ;;
+          esac

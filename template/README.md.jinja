@@ -41,6 +41,26 @@ pnpm build     # the UI, into apps/ui/dist
 
 The server runs from its sources on Node's type stripping (`node apps/server/src/main.ts`), so it has no build.
 
+## CI
+
+`.github/workflows/ci.yml` runs on GitHub Actions, on every pull request and every push to `main`, read-only. It
+has two jobs:
+
+- `verify` runs `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm test` and `pnpm build`. Actions sets `CI`, so
+  `check` fails on baseline growth: against `main` in a pull request, and against the previous tip on a push.
+  `--frozen-lockfile` fails when `pnpm-lock.yaml` isn't committed or doesn't match `package.json`.
+- `template` runs `copier check-update` and says whether the template this project was made from has a newer
+  release. On pushes and pull requests a newer release is a warning in the run's annotations and summary, never a
+  failure: run the update below. If it can't reach the template, it warns with Copier's message instead.
+
+The workflow also runs weekly (Mondays, 06:00 UTC). That run skips `verify` and fails `template` when a newer
+release exists, so GitHub emails you. GitHub disables scheduled workflows in a public repository after 60 days with
+no activity, so on an idle public project the weekly check stops until you turn the workflow back on (GitHub emails
+a warning first). Private repositories aren't disabled this way.
+
+Which checks a pull request must pass before merging is a repository setting (branch protection or rulesets), not
+this file: require `verify` there.
+
 ## Update
 
 ```sh

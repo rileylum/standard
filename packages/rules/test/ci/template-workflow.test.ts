@@ -1,0 +1,136 @@
+import { expect, layer } from "@effect/vitest"
+import { Effect, FileSystem, Path } from "effect"
+import { packageDir, realLayer } from "../support/index.ts"
+
+/**
+ * The CI a project gets from the template, read unrendered from template/.github/workflows/ci.yml: a plain file
+ * Copier copies verbatim, what triggers it, what each job runs, and what the template job says (design P1, P3, P7,
+ * P8, P9, P11, P12). Also the template README's CI section.
+ */
+
+const template = Effect.gen(function*() {
+  const path = yield* Path.Path
+  return path.resolve(packageDir, "../../template")
+})
+
+const readTemplate = (file: string) =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    return yield* fs.readFileString(path.join(yield* template, file))
+  }).pipe(Effect.orDie)
+
+const existsInTemplate = (file: string) =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    return yield* fs.exists(path.join(yield* template, file))
+  }).pipe(Effect.orDie)
+
+const WORKFLOW = ".github/workflows/ci.yml"
+const workflow = readTemplate(WORKFLOW)
+
+/** The text of each job under jobs:, by name. */
+const jobsOf = (text: string): Record<string, string> => {
+  const body = text.slice(text.indexOf("\njobs:\n") + "\njobs:\n".length)
+  const parts = body.split(/^ {2}(?=[\w-]+:\s*$)/m).filter((part) => part.trim() !== "")
+  return Object.fromEntries(parts.map((part) => [part.slice(0, part.indexOf(":")), part]))
+}
+
+/** The top-level block that starts with name:, up to the next top-level key. */
+const block = (text: string, name: string) => text.match(new RegExp(`^${name}:\\n((?: .*\\n|\\n)*)`, "m"))?.[1] ?? ""
+
+layer(realLayer)("template/.github/workflows/ci.yml", (it) => {
+  it.effect("is a plain file, not .jinja, so Copier copies its ${{ }} expressions verbatim", () =>
+    Effect.gen(function*() {
+      expect(yield* existsInTemplate(WORKFLOW)).toBe(true)
+      expect(yield* existsInTemplate(`${WORKFLOW}.jinja`)).toBe(false)
+      expect(yield* workflow).toContain("${{")
+    }))
+
+  it.effect("runs on pull requests, pushes to main, weekly and by hand", () =>
+    Effect.gen(function*() {
+      const on = block(yield* workflow, "on")
+      expect(on).toMatch(/^ {2}pull_request:\s*$/m)
+      expect(on).toMatch(/^ {2}push:\n {4}branches: \[main\]$/m)
+      expect(on).toMatch(/^ {2}schedule:\n(?: {4}#.*\n)* {4}- cron: "0 6 \* \* 1"$/m)
+      expect(on).toMatch(/^ {2}workflow_dispatch:\s*$/m)
+    }))
+
+  it.effect("is read-only: permissions grant contents: read", () =>
+    Effect.gen(function*() {
+      expect(block(yield* workflow, "permissions")).toBe("  contents: read\n\n")
+    }))
+
+  it.effect("has the jobs verify and template, each on ubuntu-24.04 with the whole history checked out", () =>
+    Effect.gen(function*() {
+      const jobs = jobsOf(yield* workflow)
+      expect(Object.keys(jobs).sort()).toEqual(["template", "verify"])
+      for (const job of Object.values(jobs)) {
+        expect(job).toMatch(/^ {4}runs-on: ubuntu-24\.04$/m)
+        expect(job).toContain("fetch-depth: 0")
+      }
+    }))
+
+  it.effect("pins every action to a full commit SHA with its version in a comment", () =>
+    Effect.gen(function*() {
+      const uses = [...(yield* workflow).matchAll(/uses: (.*)$/gm)].map(([, ref = ""]) => ref)
+      expect(uses.length).toBeGreaterThan(0)
+      for (const ref of uses) {
+        expect(ref).toMatch(/^[\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/)
+      }
+    }))
+
+  it.effect("verify skips the weekly run, and installs frozen, checks, tests and builds on node 24 and pnpm 10.32.1", () =>
+    Effect.gen(function*() {
+      const verify = jobsOf(yield* workflow).verify ?? ""
+      expect(verify).toContain("if: github.event_name != 'schedule'")
+      expect(verify).toContain("node-version: 24")
+      expect(verify).toContain("version: 10.32.1")
+      expect(verify).toMatch(/run: pnpm install --frozen-lockfile$/m)
+      expect(verify).toMatch(/^\s+pnpm check$/m)
+      expect(verify).toMatch(/run: pnpm test$/m)
+      expect(verify).toMatch(/run: pnpm build$/m)
+    }))
+
+  it.effect("a push measures growth from the previous tip, and leaves out --base when before is all zeros", () =>
+    Effect.gen(function*() {
+      const verify = jobsOf(yield* workflow).verify ?? ""
+      expect(verify).toContain("BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}")
+      expect(verify).toContain(`[ "$BEFORE" != "${"0".repeat(40)}" ]`)
+      expect(verify).toContain(`pnpm check --base "$BEFORE"`)
+    }))
+
+  it.effect("template runs copier check-update -q on Copier 9.19.1, and fails only on the weekly run", () =>
+    Effect.gen(function*() {
+      const job = jobsOf(yield* workflow).template ?? ""
+      expect(job).not.toContain("if:")
+      expect(job).toContain("uvx --from copier==9.19.1 copier check-update -q")
+      expect(job).toContain(`if [ "$EVENT" = "schedule" ]; then\n                exit 1`)
+    }))
+
+  it.effect("template says each outcome in the design's words", () =>
+    Effect.gen(function*() {
+      const job = jobsOf(yield* workflow).template ?? ""
+      expect(job).toContain("Template up to date.")
+      expect(job).toContain("A newer template release exists: run copier update, then pnpm install and pnpm check.")
+      expect(job).toContain("Couldn't check the template: $reason")
+      expect(job).toContain(`reason="exit $status"`)
+      expect(job).toContain("::warning::")
+      expect(job).toContain(`>> "$GITHUB_STEP_SUMMARY"`)
+    }))
+})
+
+layer(realLayer)("template/README.md.jinja", (it) => {
+  it.effect("has a CI section naming both jobs, the weekly failure, the 60-day disable and required checks", () =>
+    Effect.gen(function*() {
+      const readme = yield* readTemplate("README.md.jinja")
+      const section = readme.slice(readme.indexOf("\n## CI\n"), readme.indexOf("\n## Update\n"))
+      expect(section).toContain("## CI")
+      expect(section).toContain("`verify`")
+      expect(section).toContain("`template`")
+      expect(section).toContain("weekly")
+      expect(section).toContain("60 days")
+      expect(section).toContain("repository setting")
+    }))
+})
