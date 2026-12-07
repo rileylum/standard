@@ -39,7 +39,7 @@ created: a pnpm workspace with `apps/server` (Node, Effect RPC over HTTP), `apps
 and an `AGENTS.md` for coding agents. It needs [uv](https://docs.astral.sh/uv/), Node 24 and pnpm 10.
 
 ```sh
-uvx --from copier==9.19.1 copier copy git+ssh://git@github.com/rileylum/standard.git my-app
+uvx --from copier==9.19.1 copier copy https://github.com/rileylum/standard.git my-app
 cd my-app && git init && pnpm install
 git add -A && git commit -m "copier copy"   # pnpm-lock.yaml included: commit it now and whenever it changes
 pnpm check        # 0 errors (warnings: effect:unstableApiUsage only)
@@ -69,7 +69,7 @@ The package isn't on a registry. Install a release tag as a git dependency, pinn
 ```json
 {
   "devDependencies": {
-    "@standard/rules": "git+ssh://git@<host>/<owner>/standard.git#v0.2.0&path:packages/rules",
+    "@standard/rules": "git+https://github.com/<owner>/standard.git#v0.2.0&path:packages/rules",
     "@types/node": "24.19.4",
     "typescript": "7.0.2"
   },
@@ -363,6 +363,9 @@ pnpm check         # check on packages/rules itself
 
 `pnpm test:real` renders `template/` with Copier from a tagged temp clone and installs the project for real, so it
 needs [uv](https://docs.astral.sh/uv/) (`uvx`) and network access.
+
+GitHub Actions runs `pnpm check`, `pnpm test` and `pnpm test:real` on every pull request and every push to `main`
+(`.github/workflows/ci.yml`). A project made from the template gets its own CI; see its README.
 
 `fixtures/clean` passes every rule. Each `fixtures/violations/<rule>/` gives exactly that one rule.
 

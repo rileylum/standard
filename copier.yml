@@ -12,4 +12,4 @@ project_name:
 standard_source:
   type: str
   help: The git URL @standard/rules is installed from.
-  default: git+ssh://git@github.com/rileylum/standard.git
+  default: git+https://github.com/rileylum/standard.git

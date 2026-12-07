@@ -22,6 +22,37 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.3.3 — 2026-12-07
+
+Since 0.3.2. No rule is new or stricter and no engine moved. The version is a patch: CI for this repo and for
+projects, and projects install over HTTPS.
+
+- Template CI: a project made from this release has `.github/workflows/ci.yml`. On every pull request and every push
+  to `main` (read-only) its `verify` job runs `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm test` and
+  `pnpm build`. Actions sets `CI`, so `check` fails on baseline growth: against `main` in a pull request, against the
+  previous tip on a push. Its `template` job runs `copier check-update` and warns, without failing, when the template
+  has a newer release. A weekly run (Mondays, 06:00 UTC) fails that job instead, so GitHub emails the owner. GitHub
+  disables scheduled workflows in a public repository after 60 days with no activity; the template's README says so.
+  Every action is pinned to a commit SHA.
+- This repo runs `pnpm check`, `pnpm test` and `pnpm test:real` on GitHub Actions. `test:real` now builds
+  `packages/rules/dist` once per run (a vitest `globalSetup`), not once per test file, and the two `HOST=::1` tests
+  skip, saying why, where there's no IPv6 loopback.
+- HTTPS: the repo is public, so `standard_source` now defaults to `git+https://github.com/rileylum/standard.git`, and
+  the README creates projects with `copier copy https://github.com/rileylum/standard.git`. Neither needs a key or a
+  token, in CI or anywhere else. `check`'s pin rules already accept `git+https`.
+
+Upgrading: a project made before 0.3.3 records the `git+ssh://` URL as its template source and as its
+`@standard/rules` source, which CI can't reach without a key. A person (not an agent: the guard blocks agents from
+`.copier-answers.yml`) switches it in three steps:
+
+1. On a machine where SSH to GitHub works, run
+   `uvx --from copier==9.19.1 copier update -d standard_source=git+https://github.com/rileylum/standard.git`. This
+   brings in the CI workflow and moves the `@standard/rules` pin to the HTTPS URL.
+2. Edit `_src_path` in `.copier-answers.yml` to `https://github.com/rileylum/standard.git` by hand. Copier can't
+   change it, and until it changes the `template` job warns that it couldn't check the template.
+3. Run `pnpm install` and commit the updated `pnpm-lock.yaml` with the rest, or CI's first
+   `pnpm install --frozen-lockfile` fails.
+
 ## 0.3.2 — 2026-12-07
 
 Since 0.3.1. No rule is new or stricter and no engine moved. The version is a patch: a stop the guard can't check
