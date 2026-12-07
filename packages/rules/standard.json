@@ -42,7 +42,7 @@
     },
     "vitest": { "path": "vitest", "mayUse": [] },
     "fallow": { "path": "fallow", "mayUse": ["acl/fallow"], "entries": ["fallow/gen-docs.ts"] },
-    "test-support": { "path": "test/support", "mayUse": ["platform"] },
+    "test-support": { "path": "test/support", "mayUse": ["platform"], "entries": ["test/support/build-dist.ts"] },
     "coverage": {
       "path": "test/coverage",
       "mayUse": ["acl/effect-tsgo", "acl/fallow", "acl/oxlint", "catalog", "fallow", "platform"]
@@ -55,6 +55,7 @@
     "skeleton-worktrees": { "path": "test/skeleton/worktrees.real.test.ts", "mayUse": ["platform", "test-support", "vitest"] },
     "skeleton-ui": { "path": "test/skeleton/ui.real.test.ts", "mayUse": ["test-support"] },
     "skeleton-agents": { "path": "test/skeleton/agents.test.ts", "mayUse": ["test-support"] },
+    "ci-tests": { "path": "test/ci", "mayUse": [] },
     "release": { "path": "scripts", "mayUse": ["platform"], "entries": ["scripts/release.ts"] },
     "release-test": { "path": "test/release/release.test.ts", "mayUse": ["platform"] }
   }

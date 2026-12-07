@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem } from "effect"
 import {
-  built,
   check,
   commitAll,
   copyFixture,
@@ -23,7 +22,6 @@ describe("check stops with exit 2 when it can't give a verdict", () => {
   it.effect("a removed rule doc → exit 2 naming the rule", () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem
-      yield* built
       const pkg = yield* fs.makeTempDirectoryScoped({ prefix: "standard-package-" })
       for (const dir of ["dist", "docs"]) {
         yield* fs.copy(`${packageDir}/${dir}`, `${pkg}/${dir}`)

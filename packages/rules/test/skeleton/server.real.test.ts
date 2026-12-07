@@ -10,6 +10,7 @@ import {
   git,
   GuardTemp,
   hook,
+  ipv6Loopback,
   postStatus,
   Project,
   read,
@@ -405,7 +406,9 @@ layer(Layer.provideMerge(Layer.mergeAll(Project.layer, GuardTemp.layer), realLay
       expect(yield* runOnce("node", [CLIENT_FILE], root, { PORT: port })).toMatchObject({ code: 0, stdout: "Hello, probe!\n" })
     }), 60_000)
 
-  it.effect("HOST=::1 → the server listens on ::1, and a request to it with its own Host gets 200", () =>
+  it.effect.skipIf(!ipv6Loopback)(
+    "HOST=::1 → the server listens on ::1, and a request to it with its own Host gets 200 (skipped without an IPv6 loopback)",
+    () =>
     servesOnIpv6Loopback, 60_000)
 
   it.effect("HOST=\" 127.0.0.1\" → the server starts on the trimmed value and a Hello call gets 200", () =>
