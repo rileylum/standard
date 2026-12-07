@@ -81,12 +81,11 @@ layer(realLayer)("template/.github/workflows/ci.yml", (it) => {
       }
     }))
 
-  it.effect("verify skips the weekly run, and installs frozen, checks, tests and builds on node 24 and pnpm 10.32.1", () =>
+  it.effect("verify skips the weekly run, and installs frozen, checks, tests and builds on node 24", () =>
     Effect.gen(function*() {
       const verify = jobsOf(yield* workflow).verify ?? ""
       expect(verify).toContain("if: github.event_name != 'schedule'")
       expect(verify).toContain("node-version: 24")
-      expect(verify).toContain("version: 10.32.1")
       expect(verify).toMatch(/run: pnpm install --frozen-lockfile$/m)
       expect(verify).toMatch(/^\s+pnpm check$/m)
       expect(verify).toMatch(/run: pnpm test$/m)
@@ -101,12 +100,43 @@ layer(realLayer)("template/.github/workflows/ci.yml", (it) => {
       expect(verify).toContain(`pnpm check --base "$BEFORE"`)
     }))
 
-  it.effect("template runs copier check-update -q on Copier 9.19.1, and fails only on the weekly run", () =>
+  it.effect("verify's pnpm comes from the project's packageManager, not a version: input (R4)", () =>
+    Effect.gen(function*() {
+      const verify = jobsOf(yield* workflow).verify ?? ""
+      expect(verify).toContain("uses: pnpm/action-setup@")
+      expect(verify).not.toMatch(/^\s+version:/m)
+      const manifest = yield* readTemplate("package.json.jinja")
+      expect(manifest).toContain(`"packageManager": "pnpm@10.32.1"`)
+    }))
+
+})
+
+layer(realLayer)("template/.github/workflows/ci.yml: the template job", (it) => {
+  it.effect("template runs copier check-update --output-format json on Copier 9.19.1, and fails only on the weekly run", () =>
     Effect.gen(function*() {
       const job = jobsOf(yield* workflow).template ?? ""
       expect(job).not.toContain("if:")
-      expect(job).toContain("uvx --from copier==9.19.1 copier check-update -q")
-      expect(job).toContain(`if [ "$EVENT" = "schedule" ]; then\n                exit 1`)
+      expect(job).toContain("uvx --from copier==9.19.1 copier check-update --output-format json")
+      expect(job).not.toContain("check-update -q")
+      expect(job.split(`if [ "$EVENT" = "schedule" ]; then\n                exit 1`).length - 1).toBe(2)
+    }))
+
+  it.effect("template is behind only on exit 0 with update_available true; anything else is couldn't check (R3)", () =>
+    Effect.gen(function*() {
+      const job = jobsOf(yield* workflow).template ?? ""
+      expect(job).toContain(`if [ "$status" = 0 ]; then`)
+      expect(job).toContain("jq -r '.update_available'")
+      expect(job).toMatch(/^ +true\)$/m)
+      expect(job).toMatch(/^ +false\)$/m)
+      expect(job).toMatch(/^ +\*\)$/m)
+    }))
+
+  it.effect("couldn't check fails the weekly run as well as warning (R2)", () =>
+    Effect.gen(function*() {
+      const job = jobsOf(yield* workflow).template ?? ""
+      const couldnt = job.slice(job.indexOf("*)"))
+      expect(couldnt).toContain("Couldn't check the template:")
+      expect(couldnt).toContain(`if [ "$EVENT" = "schedule" ]; then\n                exit 1`)
     }))
 
   it.effect("template says each outcome in the design's words", () =>
@@ -114,7 +144,10 @@ layer(realLayer)("template/.github/workflows/ci.yml", (it) => {
       const job = jobsOf(yield* workflow).template ?? ""
       expect(job).toContain("Template up to date.")
       expect(job).toContain("A newer template release exists: run copier update, then pnpm install and pnpm check.")
-      expect(job).toContain("Couldn't check the template: $reason")
+      expect(job).toContain(
+        "Couldn't check the template: ${reason%.}. If .copier-answers.yml still has a git+ssh _src_path, change it to https://github.com/rileylum/standard.git by hand (see the 0.3.3 changelog)."
+      )
+      expect(job).toContain("grep -m 1 'fatal:'")
       expect(job).toContain(`reason="exit $status"`)
       expect(job).toContain("::warning::")
       expect(job).toContain(`>> "$GITHUB_STEP_SUMMARY"`)
@@ -132,5 +165,12 @@ layer(realLayer)("template/README.md.jinja", (it) => {
       expect(section).toContain("weekly")
       expect(section).toContain("60 days")
       expect(section).toContain("repository setting")
+    }))
+
+  it.effect("the create command makes the branch main, which CI's growth check and push trigger expect (R5)", () =>
+    Effect.gen(function*() {
+      const readme = yield* readTemplate("README.md.jinja")
+      expect(readme).toContain("git init -b main && pnpm install")
+      expect(readme).not.toMatch(/git init &&/)
     }))
 })

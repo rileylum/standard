@@ -37,6 +37,11 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
       yield* asCi("pnpm", ["build"])
     }), 240_000)
 
-  it.effect("template's copier check-update -q exits 0: the render is at the clone's tag", () =>
-    asCi("uvx", ["--from", "copier==9.19.1", "copier", "check-update", "-q"]), 120_000)
+  it.effect("template's copier check-update --output-format json says no update: the render is at the clone's tag", () =>
+    Effect.gen(function*() {
+      const args = ["--from", "copier==9.19.1", "copier", "check-update", "--output-format", "json"]
+      const run = yield* runOnce("uvx", args, yield* Project, { CI: "true" })
+      expect({ code: run.code, stderr: run.code === 0 ? "" : run.stderr }).toEqual({ code: 0, stderr: "" })
+      expect(JSON.parse(run.stdout)).toMatchObject({ update_available: false })
+    }), 120_000)
 })
