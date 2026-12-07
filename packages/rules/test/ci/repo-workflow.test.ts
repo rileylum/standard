@@ -37,10 +37,12 @@ layer(realLayer)(".github/workflows/ci.yml", (it) => {
       expect(block(yield* workflow, "permissions")).toBe("  contents: read\n\n")
     }))
 
-  it.effect("a newer run on the same PR cancels the older one; push runs on main are never cancelled", () =>
+  it.effect("a newer run on the same PR cancels the older one; each push gets a group of its own, so none is cancelled (R8)", () =>
     Effect.gen(function*() {
       const concurrency = block(yield* workflow, "concurrency")
-      expect(concurrency).toMatch(/group: .*\$\{\{ github\.ref \}\}/)
+      expect(concurrency).toContain(
+        "group: ${{ github.event_name == 'pull_request' && format('ci-{0}', github.ref) || format('ci-{0}', github.run_id) }}"
+      )
       expect(concurrency).toContain("cancel-in-progress: ${{ github.event_name == 'pull_request' }}")
       expect(concurrency).not.toContain("cancel-in-progress: true")
     }))
