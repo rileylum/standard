@@ -6,6 +6,7 @@ import {
   findingsOf,
   freePort,
   git,
+  ipv6Loopback,
   postText,
   realLayer,
   renderSkeleton,
@@ -129,7 +130,9 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
   it.effect("pnpm dev's shape: a browser's POST through Vite's proxy reaches the server and gets Hello, probe!", () =>
     greetsThroughVite({}), 60_000)
 
-  it.effect("HOST=::1 for both: Vite's proxy aims at http://[::1]:<port>, and the page still gets Hello, probe!", () =>
+  it.effect.skipIf(!ipv6Loopback)(
+    "HOST=::1 for both: Vite's proxy aims at http://[::1]:<port>, and the page still gets Hello, probe! (skipped without an IPv6 loopback)",
+    () =>
     greetsThroughVite({ HOST: "::1" }), 60_000)
 
   it.effect("Vite answers no CORS preflight: another localhost origin gets no Access-Control-Allow-Origin", () =>

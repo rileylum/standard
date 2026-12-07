@@ -1,10 +1,9 @@
 import { Effect, FileSystem, Path, Schema } from "effect"
 import { Process } from "../../src/platform/index.ts"
-import { packageDir } from "./paths.ts"
 
 /**
- * The check binary, end to end: built from this package once per test run, and run as a consumer runs it (through
- * node_modules/@standard/rules) on fixture copies.
+ * The check binary, end to end: run as a consumer runs it (through node_modules/@standard/rules) on fixture copies.
+ * test:real's globalSetup (build-dist.ts) builds dist/ once before any test file starts.
  */
 
 /** A finding as check --format json prints it. */
@@ -33,17 +32,6 @@ export interface Run {
 
 const BIN = "node_modules/@standard/rules/dist/main.js"
 
-const build = Effect.gen(function*() {
-  const proc = yield* Process
-  const result = yield* proc.runBin({ pkg: "typescript", bin: "tsc" }, ["-p", "tsconfig.build.json"], packageDir)
-  if (result.code !== 0) {
-    return yield* Effect.die(new Error(`build failed: ${result.stdout}${result.stderr}`))
-  }
-}).pipe(Effect.orDie)
-
-/** Builds the package once per test run, with the caller's Process; every check waits for it. */
-export const built = Effect.runSync(Effect.cached(build))
-
 interface CheckOptions {
   readonly ci?: boolean
   readonly bin?: string
@@ -57,7 +45,6 @@ interface CheckOptions {
  */
 export const check = (root: string, args: ReadonlyArray<string> = [], options: CheckOptions = {}) =>
   Effect.gen(function*() {
-    yield* built
     const proc = yield* Process
     const env = [...(options.ci === true ? ["CI=true"] : ["-u", "CI"]), ...(options.unset ?? []).flatMap((name) => ["-u", name])]
     const run: Run = yield* proc.run("env", [...env, process.execPath, options.bin ?? BIN, ...args], root)

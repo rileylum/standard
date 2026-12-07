@@ -1,0 +1,66 @@
+# The standard repo's CI: check and the unit tests in one job, test:real in another, run in parallel.
+# Every action is pinned to a full commit SHA, with its version in a comment.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A PR's runs share one group per ref, and a newer run cancels the older one. Every other run (a push to main, a
+# manual run) gets a group of its own, by run id: GitHub keeps one pending run per group and cancels an older
+# pending one whatever cancel-in-progress says, so in a shared group a third push would drop the second's queued
+# run. So every push gets its own growth check (from its own before) and test:real.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-{0}', github.ref) || format('ci-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check-unit:
+    runs-on: ubuntu-24.04
+    steps:
+      # The whole history, so check finds the merge-base with main (through origin/main) for its growth check.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # pnpm's version comes from packageManager in package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @standard/rules build
+      # CI=true turns the baseline growth check on. A push to main measures growth from the previous tip;
+      # a push that creates the branch (before is all zeros) has no previous tip, so it uses the default base.
+      - name: pnpm check
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            pnpm check --base "$BEFORE"
+          else
+            pnpm check
+          fi
+      - run: pnpm test
+
+  real:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      # The template tests run Copier through uvx.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: pnpm install --frozen-lockfile
+      # Verbose, so the log names every test, the skipped ::1 ones included.
+      - run: pnpm test:real --reporter=verbose

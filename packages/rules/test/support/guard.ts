@@ -53,7 +53,7 @@ const collect = (stream: Stream.Stream<Uint8Array, unknown>) => stream.pipe(Stre
 /**
  * Runs the rendered hook file's command for an event as the harness does: sh -c in the session's folder (the project
  * unless given), the payload on stdin, CLAUDE_PROJECT_DIR set for Claude, and the guard's settings in the environment
- * (STANDARD_CHECK=true unless given).
+ * (STANDARD_CHECK=true unless given); Codex runs get CLAUDE_PROJECT_DIR empty, never the caller's.
  */
 export const hook = (harness: Harness, event: HookEvent, payload: object, env: GuardEnv = {}) =>
   Effect.gen(function*() {
@@ -82,7 +82,9 @@ export const hook = (harness: Harness, event: HookEvent, payload: object, env: G
       const handle = yield* spawner.spawn(
         ChildProcess.make("sh", ["-c", yield* hookCommand(root, harness, event)], {
           cwd,
-          env: harness === "claude" ? { ...vars, CLAUDE_PROJECT_DIR: env.projectDir ?? root } : vars,
+          // Codex sets no CLAUDE_PROJECT_DIR; an empty value (read as unset) keeps the caller's, such as a Claude
+          // session's, from reaching the guard.
+          env: { ...vars, CLAUDE_PROJECT_DIR: harness === "claude" ? env.projectDir ?? root : "" },
           extendEnv: true,
           stdin: input
         })

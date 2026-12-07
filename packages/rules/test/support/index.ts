@@ -5,11 +5,11 @@ import { layer as platformLayer, Process } from "../../src/platform/index.ts"
 import type { ProcessResult } from "../../src/platform/index.ts"
 import { fixturesDir, packageDir } from "./paths.ts"
 
-export { append, built, check, commitAll, findingsOf, git, read, rulesOf, write } from "./e2e.ts"
+export { append, check, commitAll, findingsOf, git, read, rulesOf, write } from "./e2e.ts"
 export type { Finding, Run } from "./e2e.ts"
 export { fixturesDir, packageDir } from "./paths.ts"
 export { claudeWrite, codexUpdate, GuardTemp, hook, Project, sessionStart, stopping } from "./guard.ts"
-export { freePort, postStatus, postText, renderSkeleton, runOnce, runUntilOk, SKELETON_NAME, skeletonTag, startProcess } from "./skeleton.ts"
+export { freePort, ipv6Loopback, postStatus, postText, renderSkeleton, runOnce, runUntilOk, SKELETON_NAME, skeletonTag, startProcess } from "./skeleton.ts"
 
 /** The real platform plus Node's FileSystem and Path, for test:real. */
 export const realLayer = Layer.mergeAll(platformLayer, NodeServices.layer)

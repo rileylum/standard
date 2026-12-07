@@ -142,6 +142,18 @@ export const freePort: Effect.Effect<number> = Effect.callback<unknown>((resume)
   })
 }).pipe(Effect.map((address) => decodeAddress(address).port))
 
+/**
+ * Whether this machine has an IPv6 loopback: a server can listen on [::1]:0. Probed once per test file that loads
+ * this module; the ::1 tests skip without it (many containers and CI runners have no ::1).
+ */
+export const ipv6Loopback: boolean = await Effect.runPromise(
+  Effect.callback<boolean>((resume) => {
+    const server = createServer()
+    server.once("error", () => resume(Effect.succeed(false)))
+    server.listen(0, "::1", () => server.close(() => resume(Effect.succeed(true))))
+  })
+)
+
 /** Starts a long-running command with extra environment variables; it is killed when the scope closes. */
 export const startProcess = (
   cmd: string,
