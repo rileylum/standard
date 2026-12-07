@@ -31,7 +31,9 @@ projects, and projects install over HTTPS.
   to `main` (read-only) its `verify` job runs `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm test` and
   `pnpm build`. Actions sets `CI`, so `check` fails on baseline growth: against `main` in a pull request, against the
   previous tip on a push. Its `template` job runs `copier check-update` and warns, without failing, when the template
-  has a newer release. A weekly run (Mondays, 06:00 UTC) fails that job instead, so GitHub emails the owner. GitHub
+  has a newer release, or when it can't check (copier's `fatal:` line says why). A weekly run (Mondays, 06:00 UTC)
+  fails that job in both cases instead, so GitHub emails the owner. `pnpm` comes from the project's new
+  `packageManager` field (`pnpm@10.32.1`). The README's create command runs `git init -b main`. GitHub
   disables scheduled workflows in a public repository after 60 days with no activity; the template's README says so.
   Every action is pinned to a commit SHA.
 - This repo runs `pnpm check`, `pnpm test` and `pnpm test:real` on GitHub Actions. `test:real` now builds
@@ -43,13 +45,14 @@ projects, and projects install over HTTPS.
 
 Upgrading: a project made before 0.3.3 records the `git+ssh://` URL as its template source and as its
 `@standard/rules` source, which CI can't reach without a key. A person (not an agent: the guard blocks agents from
-`.copier-answers.yml`) switches it in three steps:
+`.copier-answers.yml`) switches it in three steps. None needs an SSH key:
 
-1. On a machine where SSH to GitHub works, run
-   `uvx --from copier==9.19.1 copier update -d standard_source=git+https://github.com/rileylum/standard.git`. This
-   brings in the CI workflow and moves the `@standard/rules` pin to the HTTPS URL.
-2. Edit `_src_path` in `.copier-answers.yml` to `https://github.com/rileylum/standard.git` by hand. Copier can't
-   change it, and until it changes the `template` job warns that it couldn't check the template.
+1. Edit `_src_path` in `.copier-answers.yml` to `https://github.com/rileylum/standard.git` by hand, and commit it
+   (`copier update` wants a clean tree). Copier can't change it, and until it changes the `template` job can't
+   check the template: it warns on pushes and pull requests and fails the weekly run.
+2. Run
+   `uvx --from copier==9.19.1 copier update -d standard_source=git+https://github.com/rileylum/standard.git`. It
+   reads the template over HTTPS, brings in the CI workflow and moves the `@standard/rules` pin to the HTTPS URL.
 3. Run `pnpm install` and commit the updated `pnpm-lock.yaml` with the rest, or CI's first
    `pnpm install --frozen-lockfile` fails.
 

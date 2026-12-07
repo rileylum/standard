@@ -40,7 +40,7 @@ and an `AGENTS.md` for coding agents. It needs [uv](https://docs.astral.sh/uv/),
 
 ```sh
 uvx --from copier==9.19.1 copier copy https://github.com/rileylum/standard.git my-app
-cd my-app && git init && pnpm install
+cd my-app && git init -b main && pnpm install
 git add -A && git commit -m "copier copy"   # pnpm-lock.yaml included: commit it now and whenever it changes
 pnpm check        # 0 errors (warnings: effect:unstableApiUsage only)
 pnpm test
