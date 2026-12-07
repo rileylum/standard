@@ -48,7 +48,10 @@ has two jobs:
 
 - `verify` runs `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm test` and `pnpm build`. Actions sets `CI`, so
   `check` fails on baseline growth: against `main` in a pull request, and against the previous tip on a push.
-  `--frozen-lockfile` fails when `pnpm-lock.yaml` isn't committed or doesn't match `package.json`.
+  `--frozen-lockfile` fails when `pnpm-lock.yaml` isn't committed or doesn't match `package.json`. The runner has
+  no SSH key, so `pnpm install` also fails while the `@standard/rules` pin in `package.json` is a `git+ssh` URL. The
+  pin comes from `standard_source` in `.copier-answers.yml`: run the update below with
+  `-d standard_source=git+https://github.com/rileylum/standard.git`.
 - `template` runs `copier check-update` and says whether the template this project was made from has a newer
   release. On pushes and pull requests a newer release is a warning in the run's annotations and summary, never a
   failure: run the update below. If it can't check the template, it warns with the reason from Copier's output
@@ -56,9 +59,10 @@ has two jobs:
   `https://github.com/rileylum/standard.git` by hand.
 
 The workflow also runs weekly (Mondays, 06:00 UTC). That run skips `verify` and fails `template` when a newer
-release exists or when it can't check the template, so GitHub emails you. GitHub disables scheduled workflows in a public repository after 60 days with
-no activity, so on an idle public project the weekly check stops until you turn the workflow back on (GitHub emails
-a warning first). Private repositories aren't disabled this way.
+release exists or when it can't check the template, and GitHub emails whoever last changed the workflow's schedule,
+usually whoever ran `copier copy` or `copier update`: not necessarily you. GitHub disables scheduled workflows in a
+public repository after 60 days with no activity, so on an idle public project the weekly check stops until you turn
+the workflow back on (GitHub emails a warning first). Private repositories aren't disabled this way.
 
 Which checks a pull request must pass before merging is a repository setting (branch protection or rulesets), not
 this file: require `verify` there.
@@ -70,4 +74,8 @@ uvx --from copier==9.19.1 copier update
 pnpm install && pnpm check
 ```
 
-This moves the template and the `@standard/rules` pin to a newer release together.
+This moves the template and the `@standard/rules` pin to a newer release together. The pin keeps its source, the
+`standard_source` answer in `.copier-answers.yml`. If that's still a `git+ssh` URL (a project made before 0.3.3), add
+`-d standard_source=git+https://github.com/rileylum/standard.git` to `copier update`: with an SSH key the update works
+without it, but the pin stays on SSH, and CI's `pnpm install` can't fetch it. With no newer release, the same command
+moves only the pin.

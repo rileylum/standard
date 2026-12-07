@@ -173,4 +173,23 @@ layer(realLayer)("template/README.md.jinja", (it) => {
       expect(readme).toContain("git init -b main && pnpm install")
       expect(readme).not.toMatch(/git init &&/)
     }))
+
+  it.effect("the CI and Update sections name standard_source and the -d that moves the pin to HTTPS (R11)", () =>
+    Effect.gen(function*() {
+      const readme = yield* readTemplate("README.md.jinja")
+      const ci = readme.slice(readme.indexOf("\n## CI\n"), readme.indexOf("\n## Update\n"))
+      const update = readme.slice(readme.indexOf("\n## Update\n"))
+      for (const section of [ci, update]) {
+        expect(section).toContain("`standard_source`")
+        expect(section).toContain("-d standard_source=git+https://github.com/rileylum/standard.git")
+      }
+    }))
+
+  it.effect("the weekly failure emails whoever last changed the workflow's schedule, not you (R12)", () =>
+    Effect.gen(function*() {
+      const readme = yield* readTemplate("README.md.jinja")
+      const ci = readme.slice(readme.indexOf("\n## CI\n"), readme.indexOf("\n## Update\n")).replaceAll(/\s+/g, " ")
+      expect(ci).toContain("GitHub emails whoever last changed the workflow's schedule")
+      expect(ci).not.toContain("GitHub emails you")
+    }))
 })
