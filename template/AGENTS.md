@@ -155,7 +155,9 @@ Once your first feature works, delete hello:
 
 The template and `@standard/rules` share one version: the tag this project was made from, recorded in
 `.copier-answers.yml`. Don't edit the `@standard/rules` pin by hand. Move both together with
-`uvx --from copier==9.19.1 copier update`, then `pnpm install` and `pnpm check`. The rules package's changelog,
+`uvx --from copier==9.19.1 copier update`, then `pnpm install` and `pnpm check`. If `standard_source` in
+`.copier-answers.yml` is still a `git+ssh` URL, add `-d standard_source=git+https://github.com/rileylum/standard.git`
+to the update, or CI can't install the pin. The rules package's changelog,
 `node_modules/@standard/rules/CHANGELOG.md`, says what each version needs from an upgrade. Update between sessions:
 the files it changes are protected, so a stop in a session it ran in fails on them (see Guards). If the person made
 this change, leave it and tell them; protected changes belong between sessions or through the prompt.
