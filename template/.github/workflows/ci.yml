@@ -45,7 +45,8 @@ jobs:
       - run: pnpm build
 
   # A newer template release is a warning, never a red pull request. The weekly run fails instead, so GitHub
-  # emails the owner. A template that can't be checked warns on pushes and pull requests and fails the weekly run.
+  # emails whoever last changed the workflow's schedule, usually whoever ran copier update. A template that can't be
+  # checked warns on pushes and pull requests and fails the weekly run.
   template:
     runs-on: ubuntu-24.04
     steps:
