@@ -51,6 +51,7 @@ const worktreesChangeNothing = Effect.gen(function*() {
   const root = yield* Project
   const without = yield* runOnce("pnpm", ["test"], root)
   expect(without.code).toBe(0)
+  expect(testFiles(without.stdout)).toBeDefined()
   yield* withWorktrees
   const run = yield* check(root, ["--format", "json"])
   const findings = findingsOf(run)
