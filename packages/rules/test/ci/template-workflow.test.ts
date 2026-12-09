@@ -121,6 +121,12 @@ layer(realLayer)("template/.github/workflows/ci.yml: the template job", (it) => 
       expect(job.split(`if [ "$EVENT" = "schedule" ]; then\n                exit 1`).length - 1).toBe(2)
     }))
 
+  it.effect("template's setup-uv doesn't cache: no Python files to key it on, so it would warn on every run", () =>
+    Effect.gen(function*() {
+      const job = jobsOf(yield* workflow).template ?? ""
+      expect(job).toMatch(/^ {6}- uses: astral-sh\/setup-uv@.*\n {8}with:\n {10}enable-cache: false$/m)
+    }))
+
   it.effect("template is behind only on exit 0 with update_available true; anything else is couldn't check (R3)", () =>
     Effect.gen(function*() {
       const job = jobsOf(yield* workflow).template ?? ""

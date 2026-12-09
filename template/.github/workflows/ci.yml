@@ -54,6 +54,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
       # Behind only on exit 0 with "update_available": true. Any other exit, or JSON without a true or false there,
       # is "couldn't check", whose reason is copier's first fatal: line (its git error), else its last stderr line.
       - name: copier check-update
