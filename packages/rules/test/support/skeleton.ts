@@ -154,7 +154,56 @@ export const ipv6Loopback: boolean = await Effect.runPromise(
   })
 )
 
-/** Starts a long-running command with extra environment variables; it is killed when the scope closes. */
+/**
+ * What runOnce, runUntilOk and startProcess change in a rendered project's commands: Claude Code's and Codex's
+ * agent markers and a medrengard child's guard settings removed, NO_COLOR=1 added. vitest (std-env) treats the
+ * first five as an agent and switches reporter (other agents it detects are not covered); the project's guard would
+ * read the STANDARD_* four; NO_COLOR keeps vitest's output plain.
+ * The caller's own pairs go on top, so a caller can still set CI=true or anything else. One list in two forms:
+ * env(1)'s arguments (projectEnv) and the spawner's env (spawnEnv).
+ */
+const removed: ReadonlyArray<string> = [
+  "AI_AGENT",
+  "CLAUDECODE",
+  "CLAUDE_CODE",
+  "CODEX_SANDBOX",
+  "CODEX_THREAD_ID",
+  "STANDARD_OWNS",
+  "STANDARD_CHECK",
+  "STANDARD_STUCK",
+  "STANDARD_STOP_ROUNDS"
+]
+const added = { NO_COLOR: "1" }
+
+const assignments = (env: Record<string, string>): ReadonlyArray<string> =>
+  Object.entries(env).map(([name, value]) => `${name}=${value}`)
+
+/** The change as env(1)'s arguments, for runOnce and runUntilOk: -u for each removed name, then the added pairs. */
+const projectEnv: ReadonlyArray<string> = [...removed.flatMap((name) => ["-u", name]), ...assignments(added)]
+
+/** env(1)'s arguments for a command in a rendered project: projectEnv, then the caller's pairs, then the command. */
+const inProject = (cmd: string, args: ReadonlyArray<string>, env: Record<string, string>): ReadonlyArray<string> => [
+  ...projectEnv,
+  ...assignments(env),
+  cmd,
+  ...args
+]
+
+/**
+ * The change as the spawner's env, for startProcess with extendEnv: true: each removed name undefined (the spawner
+ * deletes it from the inherited environment), then the added pairs, then the caller's.
+ */
+const spawnEnv = (env: Record<string, string>) => ({
+  ...Object.fromEntries(removed.map((name) => [name, undefined])),
+  ...added,
+  ...env
+})
+
+/**
+ * Starts a long-running command with extra environment variables (through spawnEnv, on top of the change); it is
+ * killed when the scope closes. Spawned directly, not through env(1), so a missing executable fails here with ENOENT
+ * instead of in an env(1) whose exit nobody reads.
+ */
 export const startProcess = (
   cmd: string,
   args: ReadonlyArray<string>,
@@ -163,15 +212,17 @@ export const startProcess = (
 ): Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner | Scope.Scope> =>
   Effect.gen(function*() {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-    yield* spawner.spawn(ChildProcess.make(cmd, args, { cwd, env, extendEnv: true }))
+    yield* spawner.spawn(ChildProcess.make(cmd, args, { cwd, env: spawnEnv(env), extendEnv: true }))
   }).pipe(Effect.orDie)
 
-/** Runs a command once with extra environment variables and returns how it ended: the exit code and its output. */
+/**
+ * Runs a command once with extra environment variables (after projectEnv) and returns how it ended: the exit code
+ * and its output.
+ */
 export const runOnce = (cmd: string, args: ReadonlyArray<string>, cwd: string, env: Record<string, string> = {}) =>
   Effect.gen(function*() {
     const process = yield* Process
-    const vars = Object.entries(env).map(([name, value]) => `${name}=${value}`)
-    return yield* process.run("env", [...vars, cmd, ...args], cwd)
+    return yield* process.run("env", inProject(cmd, args, env), cwd)
   }).pipe(Effect.orDie)
 
 /** A raw request to a local server: its status, or "closed" when the server closed the connection without one. */
@@ -230,12 +281,14 @@ export const postText = (port: string, { address, body, headers, method, path }:
     req.end(body)
   })
 
-/** Runs a command with extra environment variables until it exits 0, for a client while its server starts; returns stdout. */
+/**
+ * Runs a command with extra environment variables (after projectEnv) until it exits 0, for a client while its server
+ * starts; returns stdout.
+ */
 export const runUntilOk = (cmd: string, args: ReadonlyArray<string>, cwd: string, env: Record<string, string>) =>
   Effect.gen(function*() {
     const process = yield* Process
-    const vars = Object.entries(env).map(([name, value]) => `${name}=${value}`)
-    const result = yield* process.run("env", [...vars, cmd, ...args], cwd)
+    const result = yield* process.run("env", inProject(cmd, args, env), cwd)
     if (result.code !== 0) {
       return yield* Effect.fail(`${cmd} ${args.join(" ")}: ${result.stdout}${result.stderr}`)
     }

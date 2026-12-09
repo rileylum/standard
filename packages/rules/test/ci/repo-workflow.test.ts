@@ -76,6 +76,12 @@ layer(realLayer)(".github/workflows/ci.yml", (it) => {
       expect(jobs.real).toMatch(/run: pnpm test:real\b/m)
     }))
 
+  it.effect("real's setup-uv doesn't cache: no Python files to key it on, so it would warn on every run", () =>
+    Effect.gen(function*() {
+      const real = jobsOf(yield* workflow).real ?? ""
+      expect(real).toMatch(/^ {6}- uses: astral-sh\/setup-uv@.*\n {8}with:\n {10}enable-cache: false$/m)
+    }))
+
   it.effect("a push measures growth from the previous tip, and leaves out --base when before is all zeros", () =>
     Effect.gen(function*() {
       const check = jobsOf(yield* workflow)["check-unit"] ?? ""

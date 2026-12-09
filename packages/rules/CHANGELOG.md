@@ -22,6 +22,17 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.3.4 — 2026-12-09
+
+Since 0.3.3. No rule is new or stricter and no engine moved. The version is a patch: the template's CI stops
+warning on every run. Projects get it with `copier update`, then `pnpm install` (commit the updated
+`pnpm-lock.yaml`) and `pnpm check`.
+
+- Template CI: the `template` job's `astral-sh/setup-uv` step sets `enable-cache: false`. A project has no Python
+  files to key the cache on, so setup-uv warned "No file matched … The cache will never get invalidated" on every
+  run. Now the job's only warnings are its own: a newer template release, or a template it couldn't check.
+- This repo's `real` job does the same.
+
 ## 0.3.3 — 2026-12-07
 
 Since 0.3.2. No rule is new or stricter and no engine moved. The version is a patch: CI for this repo and for
