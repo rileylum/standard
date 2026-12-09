@@ -155,10 +155,11 @@ export const ipv6Loopback: boolean = await Effect.runPromise(
 )
 
 /**
- * How a rendered project's commands run in every real test: as on CI, whoever runs the tests. vitest (std-env)
- * treats the first five as an agent and switches reporter; the STANDARD_* four are a medrengard child's guard
- * settings, which the project's guard would read; NO_COLOR keeps vitest's output plain. Given to env(1) before the
- * caller's own pairs, so a caller can still set CI=true or anything else.
+ * What runOnce, runUntilOk and startProcess change in a rendered project's commands: Claude Code's and Codex's
+ * agent markers and a medrengard child's guard settings removed, NO_COLOR=1 added. vitest (std-env) treats the
+ * first five as an agent and switches reporter (other agents it detects are not covered); the project's guard would
+ * read the STANDARD_* four; NO_COLOR keeps vitest's output plain.
+ * Given to env(1) before the caller's own pairs, so a caller can still set CI=true or anything else.
  */
 const projectEnv: ReadonlyArray<string> = [
   "-u",

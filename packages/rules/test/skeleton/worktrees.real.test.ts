@@ -51,6 +51,7 @@ const worktreesChangeNothing = Effect.gen(function*() {
   const root = yield* Project
   const without = yield* runOnce("pnpm", ["test"], root)
   expect(without.code).toBe(0)
+  expect(without.stdout).toMatch(/Test Files\s+\d+ passed/u)
   expect(testFiles(without.stdout)).toBeDefined()
   yield* withWorktrees
   const run = yield* check(root, ["--format", "json"])
@@ -62,6 +63,7 @@ const worktreesChangeNothing = Effect.gen(function*() {
   expect(run.code).toBe(0)
   const tests = yield* runOnce("pnpm", ["test"], root)
   expect(tests.code).toBe(0)
+  expect(tests.stdout).toMatch(/Test Files\s+\d+ passed/u)
   expect(testFiles(tests.stdout)).toBeDefined()
   expect(testFiles(tests.stdout)).toBe(testFiles(without.stdout))
 })

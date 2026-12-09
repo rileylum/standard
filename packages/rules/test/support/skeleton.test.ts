@@ -4,8 +4,8 @@ import { Effect, FileSystem, Path, Schedule } from "effect"
 import { realLayer, runOnce, runUntilOk, startProcess } from "./index.ts"
 
 /**
- * The helpers that run a rendered project's commands (runOnce, runUntilOk, startProcess) start them as on CI,
- * whoever runs the tests: the agent and guard variables removed, NO_COLOR=1, and the caller's own pairs on top.
+ * The helpers that run a rendered project's commands (runOnce, runUntilOk, startProcess) start them with Claude
+ * Code's and Codex's agent markers and the guard settings removed, NO_COLOR=1, and the caller's own pairs on top.
  * Real processes in a real temp folder; the parent's environment is stubbed.
  */
 
