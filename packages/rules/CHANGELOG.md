@@ -22,6 +22,18 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.3.5 — 2026-12-10
+
+Since 0.3.4. No rule is new or stricter and no engine moved. The version is a patch: the guard stops taking a Codex
+session's root from `CLAUDE_PROJECT_DIR`. Projects get it with `copier update`, then `pnpm install` (commit the
+updated `pnpm-lock.yaml`) and `pnpm check`.
+
+- Guard: under `codex`, a session record made by a later event (a lazy start) and the stuck file of a stop let
+  through unchecked take their root from the event's `cwd` only. `CLAUDE_PROJECT_DIR` is Claude Code's, but a Codex
+  process can inherit one (started under Claude Code, say): the guard then judged Codex's edits against that
+  folder's repository, and outside any git repository allowed an edit it should block ("run git init"). Claude's
+  rule is unchanged: `CLAUDE_PROJECT_DIR`, else the event's `cwd`.
+
 ## 0.3.4 — 2026-12-09
 
 Since 0.3.3. No rule is new or stricter and no engine moved. The version is a patch: the template's CI stops
