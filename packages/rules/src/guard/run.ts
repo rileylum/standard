@@ -8,7 +8,7 @@ import type { EditUnreadable, GuardFailed, Output } from "./model.ts"
 import { postEdit } from "./post-edit.ts"
 import { preEdit } from "./pre-edit.ts"
 import { load } from "./session.ts"
-import { projectDir, stuckPath } from "./settings.ts"
+import { Harness, projectDir, stuckPath } from "./settings.ts"
 import { stop, UNCHECKED_HEADING, UNCHECKED_LINE, UNCHECKED_TITLE } from "./stop.ts"
 
 /**
@@ -43,8 +43,8 @@ const NOT_A_REPO_PERSON_HINT = "Run git init in the project (it needs no commit)
 const uncheckedLines = (reason: string, hint: string): string => `${reason}\n${UNCHECKED_LINE} ${hint}\n`
 
 /**
- * The root without the session's record: the lazy start's rule (CLAUDE_PROJECT_DIR, else the event's cwd, then its
- * git root), where a folder git can't locate is its own root.
+ * The root without the session's record: the lazy start's rule (CLAUDE_PROJECT_DIR, Claude only, else the event's
+ * cwd, then its git root), where a folder git can't locate is its own root.
  */
 const lateRoot = (cwd: string) =>
   Effect.gen(function*() {
@@ -112,6 +112,7 @@ const unchecked = (session: string, cwd: string, why: string, hint: string) => {
 }
 
 interface Dispatched {
+  readonly harness: typeof Harness.Service
   readonly parsed: Effect.Effect<GuardEvent, GuardFailed | EditUnreadable, Files>
   readonly render: (decision: Decision, canAsk: boolean) => Output
 }
@@ -119,10 +120,10 @@ interface Dispatched {
 /** The harness's parsed event and its renderer, or none for a command line the guard doesn't know. */
 const dispatch = (harness: string, event: string, input: string): Option.Option<Dispatched> => {
   if (harness === "claude" && isClaudeEvent(event)) {
-    return Option.some({ parsed: parseClaude(event, input), render: renderClaude })
+    return Option.some({ harness: "claude", parsed: parseClaude(event, input), render: renderClaude })
   }
   if (harness === "codex" && isCodexEvent(event)) {
-    return Option.some({ parsed: parseCodex(event, input), render: renderCodex })
+    return Option.some({ harness: "codex", parsed: parseCodex(event, input), render: renderCodex })
   }
   return Option.none()
 }
@@ -144,7 +145,7 @@ export const run = (argv: ReadonlyArray<string>, input: string): Effect.Effect<O
   if (Option.isNone(chosen) || argv.length !== 2) {
     return Effect.succeed({ stdout: "", stderr: `${USAGE}\n`, code: 2 })
   }
-  const { parsed, render } = chosen.value
+  const { harness: chosenHarness, parsed, render } = chosen.value
   const blocked = (reason: string) => Effect.succeed(render(Decision.Block({ reason }), true))
   // A failure while handling a parsed event: a continuing Stop is let through with a warning, anything else blocks.
   const failed = (event: GuardEvent) => (why: string, notARepo = false) =>
@@ -166,6 +167,7 @@ export const run = (argv: ReadonlyArray<string>, input: string): Effect.Effect<O
     // The payload itself failed: there is no event, so no continuing stop to trust.
     Effect.catchTag("EditUnreadable", (error) => blocked(error.message)),
     Effect.catch((error) => blocked(guardFailed(error.message))),
-    Effect.catchDefect((defect) => blocked(guardFailed(String(defect))))
+    Effect.catchDefect((defect) => blocked(guardFailed(String(defect)))),
+    Effect.provideService(Harness, chosenHarness)
   )
 }

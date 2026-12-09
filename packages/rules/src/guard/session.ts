@@ -176,7 +176,8 @@ export const save = (session: Session) => saveRecord(session.file, session.state
 /**
  * The session's record, made now if there is none: at SessionStart (starting), or else a lazy start. A record found
  * keeps its root, whatever cwd the event names. A new one pins the git root of the folder the session started in:
- * SessionStart's cwd, or for a lazy start the folder Claude Code names (CLAUDE_PROJECT_DIR), else the event's cwd.
+ * SessionStart's cwd, or for a lazy start the folder Claude Code names (CLAUDE_PROJECT_DIR, Claude only: projectDir),
+ * else the event's cwd.
  */
 export const load = Effect.fnUntraced(function*(session: string, cwd: string, starting = false) {
   const file = yield* stateFile(session)
