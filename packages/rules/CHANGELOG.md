@@ -33,6 +33,8 @@ updated `pnpm-lock.yaml`) and `pnpm check`.
   process can inherit one (started under Claude Code, say): the guard then judged Codex's edits against that
   folder's repository, and outside any git repository allowed an edit it should block ("run git init"). Claude's
   rule is unchanged: `CLAUDE_PROJECT_DIR`, else the event's `cwd`.
+- Upgrading: start a fresh Codex session after upgrading. A session record keeps its root, so a Codex session that
+  0.3.4 rooted at an inherited `CLAUDE_PROJECT_DIR` keeps that wrong root if it resumes under the same session ID.
 
 ## 0.3.4 — 2026-12-09
 
