@@ -159,41 +159,50 @@ export const ipv6Loopback: boolean = await Effect.runPromise(
  * agent markers and a medrengard child's guard settings removed, NO_COLOR=1 added. vitest (std-env) treats the
  * first five as an agent and switches reporter (other agents it detects are not covered); the project's guard would
  * read the STANDARD_* four; NO_COLOR keeps vitest's output plain.
- * Given to env(1) before the caller's own pairs, so a caller can still set CI=true or anything else.
+ * The caller's own pairs go on top, so a caller can still set CI=true or anything else. One list in two forms:
+ * env(1)'s arguments (projectEnv) and the spawner's env (spawnEnv).
  */
-const projectEnv: ReadonlyArray<string> = [
-  "-u",
+const removed: ReadonlyArray<string> = [
   "AI_AGENT",
-  "-u",
   "CLAUDECODE",
-  "-u",
   "CLAUDE_CODE",
-  "-u",
   "CODEX_SANDBOX",
-  "-u",
   "CODEX_THREAD_ID",
-  "-u",
   "STANDARD_OWNS",
-  "-u",
   "STANDARD_CHECK",
-  "-u",
   "STANDARD_STUCK",
-  "-u",
-  "STANDARD_STOP_ROUNDS",
-  "NO_COLOR=1"
+  "STANDARD_STOP_ROUNDS"
 ]
+const added = { NO_COLOR: "1" }
+
+const assignments = (env: Record<string, string>): ReadonlyArray<string> =>
+  Object.entries(env).map(([name, value]) => `${name}=${value}`)
+
+/** The change as env(1)'s arguments, for runOnce and runUntilOk: -u for each removed name, then the added pairs. */
+const projectEnv: ReadonlyArray<string> = [...removed.flatMap((name) => ["-u", name]), ...assignments(added)]
 
 /** env(1)'s arguments for a command in a rendered project: projectEnv, then the caller's pairs, then the command. */
 const inProject = (cmd: string, args: ReadonlyArray<string>, env: Record<string, string>): ReadonlyArray<string> => [
   ...projectEnv,
-  ...Object.entries(env).map(([name, value]) => `${name}=${value}`),
+  ...assignments(env),
   cmd,
   ...args
 ]
 
 /**
- * Starts a long-running command with extra environment variables (after projectEnv); it is killed when the scope
- * closes (env replaces itself with the command).
+ * The change as the spawner's env, for startProcess with extendEnv: true: each removed name undefined (the spawner
+ * deletes it from the inherited environment), then the added pairs, then the caller's.
+ */
+const spawnEnv = (env: Record<string, string>) => ({
+  ...Object.fromEntries(removed.map((name) => [name, undefined])),
+  ...added,
+  ...env
+})
+
+/**
+ * Starts a long-running command with extra environment variables (through spawnEnv, on top of the change); it is
+ * killed when the scope closes. Spawned directly, not through env(1), so a missing executable fails here with ENOENT
+ * instead of in an env(1) whose exit nobody reads.
  */
 export const startProcess = (
   cmd: string,
@@ -203,7 +212,7 @@ export const startProcess = (
 ): Effect.Effect<void, never, ChildProcessSpawner.ChildProcessSpawner | Scope.Scope> =>
   Effect.gen(function*() {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-    yield* spawner.spawn(ChildProcess.make("env", inProject(cmd, args, env), { cwd }))
+    yield* spawner.spawn(ChildProcess.make(cmd, args, { cwd, env: spawnEnv(env), extendEnv: true }))
   }).pipe(Effect.orDie)
 
 /**

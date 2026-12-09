@@ -1,11 +1,12 @@
 import { afterEach, expect, layer } from "@effect/vitest"
 import { vi } from "vitest"
-import { Effect, FileSystem, Path, Schedule } from "effect"
+import { Cause, Effect, Exit, FileSystem, Path, Schedule } from "effect"
 import { realLayer, runOnce, runUntilOk, startProcess } from "./index.ts"
 
 /**
  * The helpers that run a rendered project's commands (runOnce, runUntilOk, startProcess) start them with Claude
- * Code's and Codex's agent markers and the guard settings removed, NO_COLOR=1, and the caller's own pairs on top.
+ * Code's and Codex's agent markers and the guard settings removed, NO_COLOR=1, and the caller's own pairs on top;
+ * startProcess spawns the command itself, so a missing one fails at spawn.
  * Real processes in a real temp folder; the parent's environment is stubbed.
  */
 
@@ -102,4 +103,12 @@ layer(realLayer, { excludeTestServices: true })("a rendered project's commands r
       }))
       expect(parse(out)).toEqual({ ...asOnCi, PORT: "1" })
     }))
+
+  it.effect("startProcess fails at spawn when the command is missing, and names it", () =>
+    Effect.scoped(Effect.gen(function*() {
+      // As ui.real.test.ts starts vite, in a folder with no node_modules.
+      const exit = yield* Effect.exit(startProcess("node_modules/.bin/vite", ["--port", "1"], yield* tempDir, {}))
+      const defects = Exit.isFailure(exit) ? exit.cause.reasons.filter(Cause.isDieReason).map((reason) => String(reason.defect)) : []
+      expect(defects).toEqual([expect.stringMatching(/NotFound: ChildProcess\.spawn \(node_modules\/\.bin\/vite --port 1\)/u)])
+    })))
 })
