@@ -1,6 +1,6 @@
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { Config, Effect, Option } from "effect"
+import { Config, Context, Effect, Option } from "effect"
 import { currentUser } from "../platform/index.ts"
 import { GuardFailed } from "./model.ts"
 
@@ -16,10 +16,25 @@ const setting = (name: string) =>
 export const ownsFile = setting("STANDARD_OWNS")
 
 /**
- * CLAUDE_PROJECT_DIR: the folder Claude Code started the session in, which it sets for every hook. A record made by
- * a later hook takes its root from it, since the agent's working folder may have moved by then; Codex sets none.
+ * The harness whose hook this run answers, from the command line: run provides it. Anything that runs the guard's
+ * handlers without run (a test, say) is Claude's.
  */
-export const projectDir = setting("CLAUDE_PROJECT_DIR")
+export const Harness = Context.Reference<"claude" | "codex">("@standard/rules/guard/Harness", {
+  defaultValue: () => "claude"
+})
+
+/**
+ * CLAUDE_PROJECT_DIR, Claude only: the folder Claude Code started the session in, which it sets for every hook. A
+ * record made by a later hook takes its root from it, since the agent's working folder may have moved by then. Codex
+ * sets none of its own, but a Codex process can inherit one (started under Claude Code, say) that names another
+ * folder, so under codex it is never read.
+ */
+export const projectDir = Effect.gen(function*() {
+  if ((yield* Harness) === "codex") {
+    return Option.none<string>()
+  }
+  return yield* setting("CLAUDE_PROJECT_DIR")
+})
 
 /**
  * The guard's private folder for session records, the user's own: $XDG_RUNTIME_DIR/standard-guard, else

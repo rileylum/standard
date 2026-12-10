@@ -67,7 +67,9 @@ loops forever.
   project, say) moves nothing. A hook that finds no record (the hooks were turned on mid-session, say) makes one
   then, at the root of the folder Claude Code started in (`CLAUDE_PROJECT_DIR`), else of its own working folder;
   that late start never counts as passed, so the first stop runs the check whatever changed, and a failing one says
-  integrity wasn't recorded this session.
+  integrity wasn't recorded this session. (0.3.5) Under Codex the late start takes the root from the event's working
+  folder only: `CLAUDE_PROJECT_DIR` is Claude Code's, and a Codex process that inherits one (started under Claude
+  Code, say) would otherwise be judged against that folder's repository.
 - **A worktree under the project is a copy of the project.** (0.3.1) A Claude Code subagent with
   `isolation: worktree` works in a linked git worktree under `.claude/worktrees/`, and its hooks carry the parent's
   session id, so they load the parent's record. A person or another tool can put a worktree anywhere in the project
@@ -171,14 +173,14 @@ loops forever.
   couldn't check"), so a driver that reads it sees the unchecked stop; the warning names the file, or says it
   couldn't be written, and the stop goes through either way. The file is where `STANDARD_STUCK` says (a blank value
   counts as unset), else `stuck.md` in the root: the guard takes the session record's root, or, when the record
-  can't be read, `CLAUDE_PROJECT_DIR` or the event's folder and its git root; Claude's command takes
-  `$CLAUDE_PROJECT_DIR`, and Codex's the git root, or its folder outside git. Neither writes through a symbolic
-  link. A stuck file holding only these reports isn't the agent giving up: Stop records it as the start's, so the
-  next failing stop is blocked at round 1 as usual. The cost: an agent that deliberately makes the guard fail after
-  a blocked stop (corrupting its record, moving `node_modules`) gets the next stop through with a warning, two
-  rounds sooner than the guard's own give-up. Deliberate tampering stays out of scope, as before. And the stop
-  before may have been blocked for any reason (a failing check, the guard's own round, another hook), so a stop
-  that can't be checked can go through with no block of its own.
+  can't be read, `CLAUDE_PROJECT_DIR` (Claude only; since 0.3.5 the guard never reads it under Codex) or the event's
+  folder and its git root; Claude's command takes `$CLAUDE_PROJECT_DIR`, and Codex's the git root, or its folder
+  outside git. Neither writes through a symbolic link. A stuck file holding only these reports isn't the agent giving
+  up: Stop records it as the start's, so the next failing stop is blocked at round 1 as usual. The cost: an agent
+  that deliberately makes the guard fail after a blocked stop (corrupting its record, moving `node_modules`) gets
+  the next stop through with a warning, two rounds sooner than the guard's own give-up. Deliberate tampering stays
+  out of scope, as before. And the stop before may have been blocked for any reason (a failing check, the guard's
+  own round, another hook), so a stop that can't be checked can go through with no block of its own.
 
 ## Consequences
 

@@ -10,6 +10,7 @@ import {
   patchCall,
   payload,
   project,
+  readState,
   stateFile,
   toolCall,
   withEnv
@@ -239,6 +240,47 @@ describe("run: the stuck file for a stop let through unchecked", () => {
       expect((yield* run(["claude", "stop"], payload("claude-stop"))).code).toBe(2)
       expect(yield* fileExists("/project/stuck.md")).toBe(false)
     }).pipe(withEnv({ STANDARD_OWNS: OWNS, CLAUDE_PROJECT_DIR: "/project" }), outsideGit))
+})
+
+describe("run: the root under Codex ignores CLAUDE_PROJECT_DIR", () => {
+  /** /project is a repository; /work and /elsewhere are folders in none. */
+  const withOutsiders = Effect.provide(project(files, { absolute: { [OWNS]: "src/**\n" }, notRepos: ["/work", "/elsewhere"] }))
+
+  it.effect("a continuing Codex Stop let through outside git writes the stuck file under its cwd, not CLAUDE_PROJECT_DIR", () =>
+    Effect.gen(function*() {
+      const output = yield* run(["codex", "stop"], payload("codex-stop", { stop_hook_active: true, cwd: "/work" }))
+      expect(output.code).toBe(0)
+      expect(yield* readFile("/work/stuck.md")).toContain("This stop was let through unchecked")
+      expect(yield* fileExists("/project/stuck.md")).toBe(false)
+    }).pipe(withEnv({ STANDARD_OWNS: OWNS, CLAUDE_PROJECT_DIR: "/project" }), outsideGit))
+
+  it.effect("a Codex lazy start pins the event cwd's git root, whatever CLAUDE_PROJECT_DIR names", () =>
+    Effect.gen(function*() {
+      const output = yield* run(["codex", "pre-edit"], patchCall("*** Begin Patch\n*** Add File: src/a/b.ts\n+x\n*** End Patch"))
+      expect(output).toEqual({ stdout: "", stderr: "", code: 0 })
+      expect((yield* readState(CODEX_SESSION)).root).toBe("/project")
+    }).pipe(withEnv({ STANDARD_OWNS: OWNS, CLAUDE_PROJECT_DIR: "/elsewhere" }), withOutsiders))
+
+  it.effect("a Codex edit from a folder outside git blocks, though CLAUDE_PROJECT_DIR names a repository", () =>
+    Effect.gen(function*() {
+      const output = yield* run(
+        ["codex", "pre-edit"],
+        payload("codex-apply-patch", { cwd: "/work", tool_input: { command: "*** Begin Patch\n*** Add File: x.ts\n+x\n*** End Patch" } })
+      )
+      expect(output.code).toBe(2)
+      expect(output.stderr).toContain("not a git repository")
+      expect(yield* hasState(CODEX_SESSION)).toBe(false)
+    }).pipe(withEnv({ STANDARD_OWNS: OWNS, CLAUDE_PROJECT_DIR: "/project" }), withOutsiders))
+
+  it.effect("a Claude lazy start still pins CLAUDE_PROJECT_DIR's git root over the event's cwd", () =>
+    Effect.gen(function*() {
+      const output = yield* run(["claude", "pre-edit"], payload("claude-write", {
+        cwd: "/work",
+        tool_input: { file_path: "/project/src/a/b.ts", content: "x" }
+      }))
+      expect(output).toEqual({ stdout: "", stderr: "", code: 0 })
+      expect((yield* readState(CLAUDE_SESSION)).root).toBe("/project")
+    }).pipe(withEnv({ STANDARD_OWNS: OWNS, CLAUDE_PROJECT_DIR: "/project" }), withOutsiders))
 })
 
 describe("run: Codex patches", () => {

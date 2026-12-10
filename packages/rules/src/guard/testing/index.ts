@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { ConfigProvider, Context, Effect, Layer, Option, Ref, Schema } from "effect"
-import { currentUser, Files, Git } from "../../platform/index.ts"
+import { currentUser, Files, Git, GitFailed } from "../../platform/index.ts"
 import type { ProcessFailed, ProcessResult } from "../../platform/index.ts"
 import { filesLayer, gitLayer, processLayer } from "../../platform/testing/index.ts"
 import { SessionState, WorktreeState } from "../index.ts"
@@ -127,6 +127,8 @@ interface RepoLayout {
   readonly nested: string | undefined
   readonly ignored: (rel: string) => boolean
   readonly worktrees: ReadonlyArray<string>
+  /** Absolute folders that are in no repository: git can't locate them, or anything under them. */
+  readonly notRepos: ReadonlyArray<string>
 }
 
 /** git's own folder for a linked worktree: <common dir>/worktrees/<its folder's name>, as git worktree add makes it. */
@@ -195,6 +197,9 @@ const locateIn = ({ dirs, nested, worktrees }: RepoLayout) => (cwd: string) => {
     : { toplevel: ROOT, ...dirs, prefix: "" }
 }
 
+/** What git says for a folder in no repository. */
+const NOT_A_REPO = "fatal: not a git repository (or any of the parent directories): .git"
+
 /** The queries on a checkout's commits, index and HEAD; a root that is no checkout has none of them. */
 const repoQueries = (files: Files["Service"], repoOf: (root: string) => Ref.Ref<Repo> | undefined) => {
   const current = (root: string) => {
@@ -261,7 +266,10 @@ const projectGit = (layout: RepoLayout) => Layer.effectContext(
     const git = Git.of({
       ...base,
       ...repoQueries(files, repoOf),
-      locate: (cwd) => Effect.succeed(locateIn(layout)(cwd)),
+      locate: (cwd) =>
+        layout.notRepos.some((folder) => cwd === folder || cwd.startsWith(`${folder}/`))
+          ? Effect.fail(new GitFailed({ args: ["rev-parse"], message: NOT_A_REPO }))
+          : Effect.succeed(locateIn(layout)(cwd)),
       worktrees: (root) => Effect.succeed(root === ROOT ? worktrees.map((folder) => `${ROOT}/${folder}`) : []),
       tracked: (root) => {
         const key = checkoutOf(worktrees, root)
@@ -325,6 +333,8 @@ export const project = (
      * each are its checkout, as git worktree add would make it.
      */
     readonly worktrees?: ReadonlyArray<string>
+    /** Absolute folders outside ROOT that are in no git repository: locating one fails, as git's own does. */
+    readonly notRepos?: ReadonlyArray<string>
   } = {}
 ) => {
   const initial = { ...Object.fromEntries(Object.entries(rels).map(([rel, text]) => [`${ROOT}/${rel}`, text])), ...options.absolute }
@@ -332,7 +342,8 @@ export const project = (
     dirs: options.gitDirs ?? { gitDir: `${ROOT}/.git`, commonDir: `${ROOT}/.git` },
     nested: options.nested,
     ignored: options.ignored ?? (() => false),
-    worktrees: options.worktrees ?? []
+    worktrees: options.worktrees ?? [],
+    notRepos: options.notRepos ?? []
   }
   return Layer.mergeAll(
     projectGit(layout).pipe(Layer.provideMerge(filesLayer(initial))),
