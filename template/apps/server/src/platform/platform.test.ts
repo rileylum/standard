@@ -15,7 +15,11 @@ const freePort = Effect.callback<number>((resume) => {
   })
 })
 
-describe("server/platform", () => {
+// Codex's sandbox denies every socket, loopback included, and sets this for the commands it runs.
+// These tests then skip; outside the sandbox (Stop, the lead's rerun, CI) they run.
+const noNetwork = process.env.CODEX_SANDBOX_NETWORK_DISABLED === "1"
+
+describe.skipIf(noNetwork)("server/platform", () => {
   it.effect("with no HOST set, the server listens on 127.0.0.1 only", () =>
     Effect.gen(function*() {
       const port = yield* freePort

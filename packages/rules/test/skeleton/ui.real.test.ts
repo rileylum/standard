@@ -81,6 +81,10 @@ const refusesForeignPreflight = Effect.gen(function*() {
   expect(own.body).toContain("\"greeting\":\"Hello, probe!\"")
 })
 
+/** Vitest's summary line for the run's tests (uncoloured: runOnce sets NO_COLOR=1), trimmed. */
+const testsLine = (stdout: string): string | undefined =>
+  stdout.split("\n").map((line) => line.trim()).find((line) => line.startsWith("Tests "))
+
 /** Each config gets one type error at a package root: check names exactly that file, and exits 1. */
 const typeChecksToolConfigs = Effect.gen(function*() {
   const root = yield* Project
@@ -112,10 +116,17 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
       expect(run.code).toBe(0)
     }), 120_000)
 
-  it.effect("pnpm test → exit 0, run once", () =>
+  it.effect("pnpm test → exit 0, run once, all 18 tests run (CODEX_SANDBOX_NETWORK_DISABLED scrubbed)", () =>
     Effect.gen(function*() {
       const run = yield* runOnce("pnpm", ["test"], yield* Project)
-      expect(run.stdout).toContain("passed")
+      expect(testsLine(run.stdout)).toBe("Tests  18 passed (18)")
+      expect(run.code).toBe(0)
+    }), 120_000)
+
+  it.effect("pnpm test with CODEX_SANDBOX_NETWORK_DISABLED=1 (Codex's sandbox) → the 7 socket tests skip, exit 0", () =>
+    Effect.gen(function*() {
+      const run = yield* runOnce("pnpm", ["test"], yield* Project, { CODEX_SANDBOX_NETWORK_DISABLED: "1" })
+      expect(testsLine(run.stdout)).toBe("Tests  11 passed | 7 skipped (18)")
       expect(run.code).toBe(0)
     }), 120_000)
 

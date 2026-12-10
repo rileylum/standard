@@ -31,6 +31,10 @@ const answeringWith = (status: number) =>
     ({ close }) => Effect.sync(close)
   ).pipe(Effect.map(({ port }) => port))
 
+// Codex's sandbox denies every socket, loopback included, and sets this for the commands it runs.
+// The tests that open one then skip; outside the sandbox (Stop, the lead's rerun, CI) they run.
+const noNetwork = process.env.CODEX_SANDBOX_NETWORK_DISABLED === "1"
+
 const greetAt = (url: string) =>
   Effect.gen(function*() {
     const client = yield* HelloClient
@@ -38,24 +42,24 @@ const greetAt = (url: string) =>
   }).pipe(Effect.provide(HelloClient.layerAt(url)))
 
 describe("ui/platform", () => {
-  it.effect("no server at the URL → \"Can't reach the server.\"", () =>
+  it.effect.skipIf(noNetwork)("no server at the URL → \"Can't reach the server.\"", () =>
     Effect.gen(function*() {
       expect(yield* greetAt(`http://127.0.0.1:${yield* deadPort}/rpc`)).toBe("Can't reach the server.")
     }))
 
-  it.effect("a server that answers 413 → \"The server refused the request (413).\"", () =>
+  it.effect.skipIf(noNetwork)("a server that answers 413 → \"The server refused the request (413).\"", () =>
     Effect.gen(function*() {
       const port = yield* answeringWith(413)
       expect(yield* greetAt(`http://127.0.0.1:${port}/rpc`)).toBe("The server refused the request (413).")
     }).pipe(Effect.scoped))
 
-  it.effect("a server that answers 500 → \"The server failed (500).\"", () =>
+  it.effect.skipIf(noNetwork)("a server that answers 500 → \"The server failed (500).\"", () =>
     Effect.gen(function*() {
       const port = yield* answeringWith(500)
       expect(yield* greetAt(`http://127.0.0.1:${port}/rpc`)).toBe("The server failed (500).")
     }).pipe(Effect.scoped))
 
-  it.effect("a proxy's 502 (Vite's, when the server is down) → \"Can't reach the server.\"", () =>
+  it.effect.skipIf(noNetwork)("a proxy's 502 (Vite's, when the server is down) → \"Can't reach the server.\"", () =>
     Effect.gen(function*() {
       const port = yield* answeringWith(502)
       expect(yield* greetAt(`http://127.0.0.1:${port}/rpc`)).toBe("Can't reach the server.")

@@ -10,12 +10,13 @@ import { realLayer, runOnce, runUntilOk, startProcess } from "./index.ts"
  * Real processes in a real temp folder; the parent's environment is stubbed.
  */
 
-/** The variables a project's command must never see: std-env's agent markers and a medrengard child's guard settings. */
+/** The variables a project's command must never see: std-env's agent markers, Codex's sandbox network marker and a medrengard child's guard settings. */
 const removed = [
   "AI_AGENT",
   "CLAUDECODE",
   "CLAUDE_CODE",
   "CODEX_SANDBOX",
+  "CODEX_SANDBOX_NETWORK_DISABLED",
   "CODEX_THREAD_ID",
   "STANDARD_OWNS",
   "STANDARD_CHECK",
