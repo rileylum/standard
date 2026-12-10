@@ -22,6 +22,15 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.3.6 — 2026-12-10
+
+Since 0.3.5. No rule is new or stricter and no engine moved. The version is a patch: template tests only. Projects
+get it with `copier update`, then `pnpm install` (commit the updated `pnpm-lock.yaml`) and `pnpm check`.
+
+- Template: the template's socket tests (`apps/*/src/platform/platform.test.ts`) skip when
+  `CODEX_SANDBOX_NETWORK_DISABLED=1`, as Codex's sandbox sets it, so a Codex session's `pnpm test` passes in the
+  sandbox with them skipped; everywhere else they run. Projects get it with `copier update`.
+
 ## 0.3.5 — 2026-12-10
 
 Since 0.3.4. No rule is new or stricter and no engine moved. The version is a patch: the guard stops taking a Codex
