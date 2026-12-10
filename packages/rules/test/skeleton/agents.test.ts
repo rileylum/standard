@@ -59,6 +59,11 @@ layer(realLayer)("template/AGENTS.md", (it) => {
       expect(guide).toContain("pnpm check")
     }))
 
+  it.effect("names CODEX_SANDBOX_NETWORK_DISABLED, the variable a socket test skips on", () =>
+    Effect.gen(function*() {
+      expect(yield* readTemplate("AGENTS.md")).toContain("CODEX_SANDBOX_NETWORK_DISABLED")
+    }))
+
   it.effect("template/CLAUDE.md is exactly @AGENTS.md", () =>
     Effect.gen(function*() {
       expect(yield* readTemplate("CLAUDE.md")).toBe("@AGENTS.md\n")

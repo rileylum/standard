@@ -156,8 +156,10 @@ export const ipv6Loopback: boolean = await Effect.runPromise(
 
 /**
  * What runOnce, runUntilOk and startProcess change in a rendered project's commands: Claude Code's and Codex's
- * agent markers and a medrengard child's guard settings removed, NO_COLOR=1 added. vitest (std-env) treats the
- * first five as an agent and switches reporter (other agents it detects are not covered); the project's guard would
+ * agent markers, Codex's sandbox network marker and a medrengard child's guard settings removed, NO_COLOR=1 added.
+ * vitest (std-env) treats AI_AGENT, CLAUDECODE, CLAUDE_CODE, CODEX_SANDBOX and CODEX_THREAD_ID as an agent and
+ * switches reporter (other agents it detects are not covered); the template's socket tests skip on
+ * CODEX_SANDBOX_NETWORK_DISABLED, so a run here runs them whatever the outer shell holds; the project's guard would
  * read the STANDARD_* four; NO_COLOR keeps vitest's output plain.
  * The caller's own pairs go on top, so a caller can still set CI=true or anything else. One list in two forms:
  * env(1)'s arguments (projectEnv) and the spawner's env (spawnEnv).
@@ -167,6 +169,7 @@ const removed: ReadonlyArray<string> = [
   "CLAUDECODE",
   "CLAUDE_CODE",
   "CODEX_SANDBOX",
+  "CODEX_SANDBOX_NETWORK_DISABLED",
   "CODEX_THREAD_ID",
   "STANDARD_OWNS",
   "STANDARD_CHECK",

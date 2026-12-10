@@ -104,6 +104,8 @@ What happens:
 - The two apps share nothing but `protocol/`: the server never imports the UI, and the UI never imports the server.
 - `platform/` in each app holds the app's adapters to the outside world: its config (`process.env`), and its network
   clients and servers. Features get those through services that `platform/` provides, never directly.
+  A test that opens a socket skips when `CODEX_SANDBOX_NETWORK_DISABLED` is `1` (Codex's sandbox, which denies
+  every socket, loopback included) and runs everywhere else, as in `apps/ui/src/platform/platform.test.ts`.
   `apps/server/src/main.ts` and `apps/ui/src/shell/` are the composition roots: they wire the runtime (Node, the
   page's `document`) and the layers together, and hold no feature logic.
 
