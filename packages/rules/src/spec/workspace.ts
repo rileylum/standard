@@ -6,8 +6,9 @@ import type { Override } from "./overrides.ts"
 
 /**
  * What check reads from a pnpm-workspace.yaml: its packages: globs and its overrides, with the lines they are written
- * on. The yaml package parses the file, so any shape pnpm reads (flow lists over several lines, comments, quotes,
- * anchors, aliases, merge keys) is read the same; what check still can't read fails closed, naming its line.
+ * on. The yaml package parses the file, so valid YAML (flow lists over several lines, comments, quotes, anchors,
+ * aliases, merge keys) is read as pnpm reads it; what check can't read fails closed, naming its line. pnpm's parser is
+ * looser, and reads some YAML that isn't valid, such as a flow list whose lines are indented with tabs or not at all.
  */
 
 /** A packages: glob and its 1-based line. */

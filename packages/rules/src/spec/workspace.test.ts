@@ -239,6 +239,13 @@ describe("spec.workspace: a document it can't read", () => {
     expect(unreadableAt("overrides:", "  @s/x: 1.0.0")).toEqual([[2, "document", "Plain value cannot start with reserved character @"]])
   })
 
+  it("YAML that isn't valid is refused at its line, though pnpm's looser parser lets these pass", () => {
+    // A flow list's lines indented with a tab, or not at all; and a comment with no space before its #.
+    expect(kindsAt("packages: [", "\tapps/*", "]")).toEqual([[2, "document", "parse"]])
+    expect(kindsAt("packages: [", "apps/*", "]")).toEqual([[2, "document", "parse"]])
+    expect(kindsAt("packages: [apps/*]# note")).toEqual([[1, "document", "parse"]])
+  })
+
   it("a top level that isn't a mapping", () => {
     expect(read("- apps/*")).toEqual({
       packages: [],

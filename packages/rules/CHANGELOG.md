@@ -25,9 +25,11 @@ The release script (`pnpm release`) refuses an engine bump with neither.
 ## 0.3.8 — 2026-12-11
 
 Since 0.3.7. One rule is new: `standard:unreadable-workspace`. The error fires only on files pnpm refuses, or past
-10 000 alias resolutions (as the `yaml` package counts them: an alias inside an aliased value multiplies). One shape
-apart: a list or mapping as a top-level key, which pnpm turns into text and `check` already rejected before. The
-warning fires on a file pnpm reads and fails nothing. So the version is a patch, as 0.3.1 was with
+10 000 alias resolutions (as the `yaml` package counts them: an alias inside an aliased value multiplies). Two kinds
+of file apart, which pnpm reads: one with a list or mapping as a top-level key, which pnpm turns into text; and one
+that isn't valid YAML but gets past pnpm's looser parser, such as a flow list whose lines are indented with tabs or
+not at all, or a comment with no space before its `#`. 0.3.7 rejected the first kind too, and passed some of the
+second. The warning fires on a file pnpm reads and fails nothing. So the version is a patch, as 0.3.1 was with
 `standard:worktree-import`. No other rule is stricter and no engine moved. One dependency is new: `yaml` (2.9.1, no
 dependencies of its own).
 

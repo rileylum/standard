@@ -300,9 +300,9 @@ describe("pins.check: a pnpm-workspace.yaml it can't read", () => {
   })
 
   it("each reason the file can't be read has its own fix", () => {
-    expect(fixOf("packages: [")).toEqual(["Fix the YAML in pnpm-workspace.yaml at this line; pnpm refuses the file as it is too."])
+    expect(fixOf("packages: [")).toEqual(["Fix the YAML in pnpm-workspace.yaml at this line; it isn't valid, even if pnpm reads it."])
     expect(fixOf("overrides:", "  <<: foo", "  a: 1.0.0")).toEqual([
-      "Fix the YAML in pnpm-workspace.yaml at this line; pnpm refuses the file as it is too."
+      "Fix the YAML in pnpm-workspace.yaml at this line; it isn't valid, even if pnpm reads it."
     ])
     expect(fixOf("- apps/*")).toEqual([
       "Make pnpm-workspace.yaml one YAML mapping, with keys such as packages: and overrides:; pnpm refuses the file as it is too."

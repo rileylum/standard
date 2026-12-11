@@ -298,7 +298,7 @@ const unreadableOverride = (pkg: PackageJson, { line, text }: Unreadable): Findi
 
 /** How to fix each kind of unreadable pnpm-workspace.yaml, for the file named file (mirrored in the rule's doc). */
 const WORKSPACE_FIXES: Record<UnreadableKind, (file: string) => string> = {
-  "parse": (file) => `Fix the YAML in ${file} at this line; pnpm refuses the file as it is too.`,
+  "parse": (file) => `Fix the YAML in ${file} at this line; it isn't valid, even if pnpm reads it.`,
   "not-mapping": (file) =>
     `Make ${file} one YAML mapping, with keys such as packages: and overrides:; pnpm refuses the file as it is too.`,
   "second-document": (file) =>
