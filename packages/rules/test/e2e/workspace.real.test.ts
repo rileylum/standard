@@ -72,15 +72,6 @@ describe("tool configs at a workspace package's root (R23)", () => {
       expect(run.code).toBe(0)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
-  it.effect("a glob the matcher can't read (\"!apps/[w]eb\") → no package root is exempt: fails closed", () =>
-    Effect.gen(function*() {
-      const root = yield* copyFixture("workspace-configs")
-      yield* write(root, "pnpm-workspace.yaml", "packages:\n  - apps/*\n  - \"!apps/[w]eb\"\n")
-      const run = yield* check(root, ["--format", "json"])
-      expect(placed(run)).toEqual(UNMAPPED_WEB_CONFIG)
-      expect(run.code).toBe(1)
-    }).pipe(Effect.scoped, Effect.provide(realLayer)))
-
   it.effect("--affected, only pnpm-workspace.yaml changed (apps/web dropped) → the whole project: the config is reported", () =>
     Effect.gen(function*() {
       const root = yield* copyFixture("workspace-configs")
@@ -98,6 +89,56 @@ describe("tool configs at a workspace package's root (R23)", () => {
       yield* write(root, "apps/web/tools/vite.config.ts", "export default {}\n")
       const [finding] = findingsOf(yield* check(root, ["--format", "json"]))
       expect(finding?.fix).toContain("a workspace package's root")
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
+/** packages: as pnpm reads it but the old line reader didn't, read with the yaml package; and one pnpm refuses. */
+describe("packages: read as YAML", () => {
+  for (const [written, yaml] of [
+    ["a flow list over several lines", "packages: [\n  apps/*\n]\n"],
+    ["a flow list with an inline comment", "packages: [apps/* # inline\n]\n"],
+    ["a flow list over several lines with a comment line", "packages: [\n  # the apps\n  apps/*\n]\n"],
+    ["an alias of an anchored list", "base: &b\n  - apps/*\npackages: *b\n"]
+  ] as const) {
+    it.effect(`packages: as ${written} → the same exemption: no findings, exit 0`, () =>
+      Effect.gen(function*() {
+        const root = yield* copyFixture("workspace-configs")
+        yield* write(root, "pnpm-workspace.yaml", yaml)
+        const run = yield* check(root, ["--format", "json"])
+        expect(run.stderr).toBe("")
+        expect(findingsOf(run)).toEqual([])
+        expect(run.code).toBe(0)
+      }).pipe(Effect.scoped, Effect.provide(realLayer)))
+  }
+
+  it.effect("packages: apps/* (not a list) → standard:unreadable-workspace error at line 1, and the config is unmapped", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("workspace-configs")
+      yield* write(root, "pnpm-workspace.yaml", "packages: apps/*\n")
+      const run = yield* check(root, ["--format", "json"])
+      expect(placed(run)).toEqual([
+        ...UNMAPPED_WEB_CONFIG,
+        ["standard:unreadable-workspace", "pnpm-workspace.yaml"]
+      ])
+      const unreadable = findingsOf(run).filter((finding) => finding.rule === "unreadable-workspace")
+      expect(unreadable).toHaveLength(1)
+      expect(unreadable[0]).toMatchObject({ severity: "error", line: 1 })
+      expect(run.code).toBe(1)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("a glob the matcher can't read (\"!apps/[w]eb\") → no package root is exempt, and the glob is named as a warning", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("workspace-configs")
+      yield* write(root, "pnpm-workspace.yaml", "packages:\n  - apps/*\n  - \"!apps/[w]eb\"\n")
+      const run = yield* check(root, ["--format", "json"])
+      expect(placed(run)).toEqual([
+        ...UNMAPPED_WEB_CONFIG,
+        ["standard:unreadable-workspace", "pnpm-workspace.yaml"]
+      ])
+      const named = findingsOf(run).find((finding) => finding.rule === "unreadable-workspace")
+      expect(named).toMatchObject({ severity: "warning", line: 3 })
+      expect(named?.message).toContain("!apps/[w]eb")
+      expect(run.code).toBe(1)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 

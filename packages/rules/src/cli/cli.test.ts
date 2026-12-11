@@ -75,6 +75,27 @@ describe("pipeline: stages", () => {
 
 })
 
+/** The package roots the engines get for a pnpm-workspace.yaml, with apps/a holding a package.json. */
+const rootsFor = (yaml: string) =>
+  withEngine([], (d, calls) =>
+    Effect.gen(function*() {
+      const outcome = yield* pipeline(options(), d)
+      expect(outcome.findings).toEqual([])
+      return (yield* Ref.get(calls)).map((ctx) => ctx.packageRoots)
+    })).pipe(Effect.provide(platform({
+      untracked: ["apps/a/package.json"],
+      files: { [`${ROOT}/apps/a/package.json`]: "{}\n", [`${ROOT}/pnpm-workspace.yaml`]: yaml }
+    })))
+
+describe("pipeline: package roots", () => {
+  it.effect("packages: as a flow list over several lines gives the same package roots as the block list", () =>
+    Effect.gen(function*() {
+      const block = yield* rootsFor("packages:\n  - apps/*\n")
+      expect(block).toEqual([["apps/a"]])
+      expect(yield* rootsFor("packages: [\n  apps/*\n]\n")).toEqual(block)
+    }))
+})
+
 const SUPPRESSION = "oxlint-" + "disable"
 
 /** A project with a linked worktree at wt: git lists its files as untracked, and Git.worktrees names it. */
