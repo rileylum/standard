@@ -78,4 +78,4 @@ export const isVersionTag = (ref: string): boolean => VERSION_TAG.test(ref)
 export { effectiveOverrides, fromRecord, installedSpec, overriddenName } from "./overrides.ts"
 export { workspace } from "./workspace.ts"
 export type { Override } from "./overrides.ts"
-export type { Workspace } from "./workspace.ts"
+export type { UnreadableKind, Workspace } from "./workspace.ts"

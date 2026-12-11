@@ -3,7 +3,7 @@ import type { Finding } from "../findings/index.ts"
 import { Files, seenFiles } from "../platform/index.ts"
 import type { FileError, Git, GitFailed } from "../platform/index.ts"
 import { fromRecord, isCommitSha, isVersionTag, parse as parseSpec, workspace as readWorkspaceText } from "../spec/index.ts"
-import type { Override, Workspace as WorkspaceRead } from "../spec/index.ts"
+import type { Override, UnreadableKind, Workspace as WorkspaceRead } from "../spec/index.ts"
 
 const ENGINE = "standard"
 const SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"] as const
@@ -296,11 +296,30 @@ const unreadableOverride = (pkg: PackageJson, { line, text }: Unreadable): Findi
   fix: `Write overrides: as a mapping of package names to version strings, as name: "1.2.3", pinned like any dependency.`
 })
 
+/** How to fix each kind of unreadable pnpm-workspace.yaml, for the file named file (mirrored in the rule's doc). */
+const WORKSPACE_FIXES: Record<UnreadableKind, (file: string) => string> = {
+  "parse": (file) => `Fix the YAML in ${file} at this line; pnpm refuses the file as it is too.`,
+  "not-mapping": (file) =>
+    `Make ${file} one YAML mapping, with keys such as packages: and overrides:; pnpm refuses the file as it is too.`,
+  "second-document": (file) =>
+    `Keep ${file} to one YAML document: remove this --- and move what follows into the first; pnpm refuses the ` +
+    `file as it is too.`,
+  "duplicate-key": (file) =>
+    `Write each key once in ${file} (1 and "1" are the same key); pnpm refuses the file as it is too.`,
+  "alias-limit": (file) =>
+    `Use fewer aliases and merge keys in ${file}, writing repeated values out (check follows at most 100), and never ` +
+    `merge a mapping into itself.`,
+  "unnamed-key": (file) =>
+    `Write each key of ${file} as a plain name, such as overrides:, not a list or mapping; pnpm turns such a key ` +
+    `into text, but check can't tell which key it is.`,
+  "not-globs": () => `Write packages: as a list of glob strings, as packages: [apps/*] or one - apps/* per line.`
+}
+
 /**
  * standard:unreadable-workspace (an error): a pnpm-workspace.yaml check can't read, or whose packages: isn't a list
- * of globs, so it can't tell which folders are packages or what the file overrides. pnpm refuses such a file too.
+ * of globs, so it can't tell which folders are packages or what the file overrides. The fix depends on why.
  */
-const unreadableWorkspace = (pkg: PackageJson, { line, reason }: Unreadable): Finding => ({
+const unreadableWorkspace = (pkg: PackageJson, { line, reason, kind }: Unreadable): Finding => ({
   engine: ENGINE,
   rule: "unreadable-workspace",
   file: pkg.file,
@@ -308,7 +327,7 @@ const unreadableWorkspace = (pkg: PackageJson, { line, reason }: Unreadable): Fi
   severity: "error",
   message: `check can't read ${pkg.file} here, so it can't tell which folders are packages or what the file overrides: ` +
     (reason ?? ""),
-  fix: `Make ${pkg.file} one YAML mapping, with packages: a list of glob strings; pnpm refuses the file as it is too.`
+  fix: WORKSPACE_FIXES[kind ?? "parse"](pkg.file)
 })
 
 const unreadableFinding = (pkg: PackageJson, entry: Unreadable): Finding =>

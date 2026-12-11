@@ -1,6 +1,6 @@
 ---
 id: standard:unreadable-workspace
-fix: Make pnpm-workspace.yaml one YAML mapping, with packages: a list of glob strings; pnpm refuses the file as it is too.
+fix: Fix what the message names; each finding carries the fix for its reason, listed in this rule's doc.
 adr: dependencies
 since: 0.3.8
 ---
@@ -16,22 +16,34 @@ things come from it: the `packages:` globs, whose package roots get the `*.confi
 `standard:unmapped-file`, and the `overrides`, which are held to `standard:unpinned-dependency`. When `check` can't
 read the file, it can tell neither, so it says so instead of passing the file unread:
 
-- **error**: the file isn't valid YAML (the message gives the parser's error, such as `Map keys must be unique`
-  for a key written twice); an alias names no anchor before it; the file holds a second document (`---`); its top
-  level isn't a mapping; or `packages:` isn't a list of non-empty strings (`packages: apps/*`). pnpm refuses each of
-  these too. When only `packages:` is wrong, the overrides are still read and checked.
+- **error**: the file isn't valid YAML (the message gives the parser's error), or an alias names no anchor before
+  it; the file holds a second document (`---`); its top level isn't a mapping; a key is written twice, at the top
+  level or in `overrides:` (`1` and `"1"` are one key, as pnpm reads them); a top-level key is a list or mapping;
+  aliases and merge keys are followed more than 100 times; or `packages:` isn't a list of non-empty strings
+  (`packages: apps/*`). pnpm refuses each of these too, except a list or mapping as a key, which it turns into text,
+  and many aliases, which it follows. When only `packages:` is wrong, the overrides are still read and checked.
 - **warning**: a `packages:` glob uses syntax `check` can't match (it reads `*`, `?`, `**` and `{a,b}`, and a
   leading `!`), such as `!apps/[w]eb`. pnpm reads the file, so `check` doesn't fail on it, but it exempts no package
   root's `*.config.*` files, so they are reported as `standard:unmapped-file`.
 
-An empty `packages:` or `overrides:` is read as absent, as pnpm reads it. An override whose value isn't a string,
-or an `overrides:` that isn't a mapping, is `standard:unpinned-dependency` at its line, not this rule.
+An empty or falsy `packages:` or `overrides:` (`false`, `""`) is read as absent, as pnpm reads it. An override whose
+key is a list or mapping or whose value isn't a string, or an `overrides:` that isn't a mapping, is
+`standard:unpinned-dependency` at its line, not this rule.
 
 **Example:** `check can't read pnpm-workspace.yaml here, so it can't tell which folders are packages or what the file overrides: packages: isn't a list of globs`
 
-**Fix:** make `pnpm-workspace.yaml` one YAML mapping, with `packages:` a list of glob strings
-(`packages: [apps/*]`, or one `- apps/*` per line). For the warning, write the glob with `*`, `?`, `**` and `{a,b}`
-only, or leave the configs reported as unmapped.
+**Fix:** each finding carries the fix for its reason:
+
+| Reason (the message's end) | Fix |
+| --- | --- |
+| the parser's error, or `Unresolved alias …` | Fix the YAML at this line; pnpm refuses the file as it is too. |
+| `the top level isn't a mapping` | Make the file one YAML mapping, with keys such as `packages:` and `overrides:`. |
+| `a second document starts here` | Keep the file to one YAML document: remove this `---` and move what follows into the first. |
+| `Map keys must be unique` | Write each key once (`1` and `"1"` are the same key). |
+| `Excessive alias count …` | Use fewer aliases and merge keys, writing repeated values out (check follows at most 100), and never merge a mapping into itself. |
+| `a key here isn't a name …` | Write each key as a plain name, such as `overrides:`, not a list or mapping. |
+| `packages: isn't a list of globs` | Write `packages:` as a list of glob strings, as `packages: [apps/*]` or one `- apps/*` per line. |
+| the warning: a glob check can't match | Write the glob with `*`, `?`, `**` and `{a,b}` only, or leave the configs reported as unmapped. |
 
 **Baselinable:** No: `standard:*` rules are never baselined.
 

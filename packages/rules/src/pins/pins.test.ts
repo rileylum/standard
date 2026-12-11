@@ -153,6 +153,10 @@ const withOverrides = (fields: OverrideFields): PackageJson =>
 
 const yaml = (...lines: ReadonlyArray<string>) => ({ file: "pnpm-workspace.yaml", text: `${lines.join("\n")}\n` })
 
+/** The fix of each finding on a pnpm-workspace.yaml made of these lines. */
+const fixOf = (...lines: ReadonlyArray<string>) =>
+  check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml(...lines) }).map((finding) => finding.fix)
+
 /** check on a root package.json with a pnpm-workspace.yaml that overrides @standard/rules to spec. */
 const standardOverride = (spec: string) =>
   check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("overrides:", `  "@standard/rules": "${spec}"`) })
@@ -252,9 +256,7 @@ describe("pins.check: pnpm-workspace.yaml as pnpm reads it", () => {
       "check can't read pnpm-workspace.yaml here, so it can't tell which folders are packages or what the file " +
         "overrides: packages: isn't a list of globs"
     )
-    expect(alone[0]?.fix).toBe(
-      "Make pnpm-workspace.yaml one YAML mapping, with packages: a list of glob strings; pnpm refuses the file as it is too."
-    )
+    expect(alone[0]?.fix).toBe("Write packages: as a list of glob strings, as packages: [apps/*] or one - apps/* per line.")
     const both = check([withOverrides({})], {
       typescript: TYPESCRIPT,
       workspace: yaml("packages: apps/*", "overrides:", "  left-pad: ^1.0.0")
@@ -269,6 +271,28 @@ describe("pins.check: pnpm-workspace.yaml as pnpm reads it", () => {
     const findings = check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("packages: []", "packages: []") })
     expect(findings.map((finding) => [finding.rule, finding.severity, finding.line])).toEqual([["unreadable-workspace", "error", 2]])
     expect(findings[0]?.message).toContain("what the file overrides: Map keys must be unique")
+  })
+
+  it("each reason the file can't be read has its own fix", () => {
+    expect(fixOf("packages: [")).toEqual(["Fix the YAML in pnpm-workspace.yaml at this line; pnpm refuses the file as it is too."])
+    expect(fixOf("- apps/*")).toEqual([
+      "Make pnpm-workspace.yaml one YAML mapping, with keys such as packages: and overrides:; pnpm refuses the file as it is too."
+    ])
+    expect(fixOf("packages: []", "---", "overrides: {}")).toEqual([
+      "Keep pnpm-workspace.yaml to one YAML document: remove this --- and move what follows into the first; pnpm " +
+        "refuses the file as it is too."
+    ])
+    expect(fixOf("overrides:", `  "1": ^1.0.0`, "  1: 1.0.0")).toEqual([
+      `Write each key once in pnpm-workspace.yaml (1 and "1" are the same key); pnpm refuses the file as it is too.`
+    ])
+    expect(fixOf("a: &x", "  <<: *x")).toEqual([
+      "Use fewer aliases and merge keys in pnpm-workspace.yaml, writing repeated values out (check follows at most " +
+        "100), and never merge a mapping into itself."
+    ])
+    expect(fixOf("? [overrides]", ": { left-pad: ^1.0.0 }")).toEqual([
+      "Write each key of pnpm-workspace.yaml as a plain name, such as overrides:, not a list or mapping; pnpm turns " +
+        "such a key into text, but check can't tell which key it is."
+    ])
   })
 })
 

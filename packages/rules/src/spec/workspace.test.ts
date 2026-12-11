@@ -14,6 +14,10 @@ const unreadableAt = (...lines: ReadonlyArray<string>) =>
 const overridesAt = (...lines: ReadonlyArray<string>) =>
   read(...lines).overrides.map((override) => [override.key, override.spec, override.line])
 
+/** The unreadable parts of a pnpm-workspace.yaml made of these lines: line, scope and kind. */
+const kindsAt = (...lines: ReadonlyArray<string>) =>
+  read(...lines).unreadable.map((entry) => [entry.line, entry.scope, entry.kind])
+
 const NOTHING = { packages: [], overrides: [], unreadable: [] }
 
 describe("spec.workspace: packages:", () => {
@@ -45,7 +49,9 @@ describe("spec.workspace: packages:", () => {
     expect(read("packages: apps/*")).toEqual({
       packages: [],
       overrides: [],
-      unreadable: [{ line: 1, text: "packages: apps/*", scope: "packages", reason: "packages: isn't a list of globs" }]
+      unreadable: [
+        { line: 1, text: "packages: apps/*", scope: "packages", reason: "packages: isn't a list of globs", kind: "not-globs" }
+      ]
     })
     expect(unreadableAt("packages:", "  - apps/*", "  - ''")).toEqual([[1, "packages", "packages: isn't a list of globs"]])
     expect(unreadableAt("# root", "packages:", "  - [a]")).toEqual([[2, "packages", "packages: isn't a list of globs"]])
@@ -89,6 +95,22 @@ describe("spec.workspace: overrides:", () => {
     expect(workspace("overrides:\r\n  foo: 1.2.3\r\n").overrides).toEqual([{ key: "foo", name: "foo", spec: "1.2.3", line: 2 }])
   })
 
+  it("a falsy overrides: is absent, as packages: and pnpm read it", () => {
+    expect(read(`overrides: ""`)).toEqual(NOTHING)
+    expect(read("overrides: false")).toEqual(NOTHING)
+  })
+
+  it("a lone CR ends a line, as pnpm reads it, so lines stay aligned", () => {
+    expect(workspace("packages:\r  - apps/*\roverrides:\r  foo: 1.2.3\r")).toEqual({
+      packages: [{ glob: "apps/*", line: 2 }],
+      overrides: [{ key: "foo", name: "foo", spec: "1.2.3", line: 4 }],
+      unreadable: []
+    })
+  })
+
+})
+
+describe("spec.workspace: overrides: in flow style, with anchors, aliases and merge keys", () => {
   it("flow style, anchors, aliases and merge keys are read, a merged override at its line in the anchored mapping", () => {
     expect(overridesAt("overrides: {foo: 1.2.3}")).toEqual([["foo", "1.2.3", 1]])
     expect(overridesAt("defaults: &d", "  foo: 1.2.3", "overrides:", "  <<: *d", "  bar: 2.0.0")).toEqual([
@@ -98,6 +120,23 @@ describe("spec.workspace: overrides:", () => {
     expect(overridesAt("v: &pin 1.0.0", "overrides:", "  baz: *pin", "  qux: &q 2.0.0")).toEqual([
       ["baz", "1.0.0", 3],
       ["qux", "2.0.0", 4]
+    ])
+  })
+
+  it("a merge key's overrides keep the place of the <<: an own key before it stays first, and wins", () => {
+    const text = [
+      "r: &r",
+      `  "@standard/rules@<0.3.5": 0.3.2`,
+      "  left-pad: 1.0.0",
+      "overrides:",
+      `  "@standard/rules@>=0.3.0": 0.3.7`,
+      "  left-pad: 2.0.0",
+      "  <<: *r"
+    ]
+    expect(overridesAt(...text)).toEqual([
+      ["@standard/rules@>=0.3.0", "0.3.7", 5],
+      ["left-pad", "2.0.0", 6],
+      ["@standard/rules@<0.3.5", "0.3.2", 2]
     ])
   })
 
@@ -122,6 +161,23 @@ describe("spec.workspace: overrides:", () => {
     expect(read2.overrides.map((override) => override.key)).toEqual(["ok"])
     expect(read2.unreadable.map((entry) => [entry.line, entry.scope])).toEqual([[2, "entry"], [4, "entry"], [5, "entry"]])
   })
+
+  it("each override key that isn't a name is its own unreadable entry", () => {
+    expect(read("overrides:", "  ? [a]", "  : 1.0.0", "  ? {b: c}", "  : 2.0.0", "  ok: 1.0.0")).toEqual({
+      packages: [],
+      overrides: [{ key: "ok", name: "ok", spec: "1.0.0", line: 6 }],
+      unreadable: [
+        { line: 2, text: "? [a]", scope: "entry" },
+        { line: 4, text: "? {b: c}", scope: "entry" }
+      ]
+    })
+  })
+
+  it("a literal block value is read with its newline; a lone - or a bad escape is invalid YAML", () => {
+    expect(overridesAt("overrides:", "  qux: |", "    1.0.0")).toEqual([["qux", "1.0.0\n", 2]])
+    expect(kindsAt("overrides:", "  dash: -")).toEqual([[2, "document", "parse"]])
+    expect(kindsAt("overrides:", String.raw`  bad: "\q"`)).toEqual([[2, "document", "parse"]])
+  })
 })
 
 describe("spec.workspace: a document it can't read", () => {
@@ -129,15 +185,41 @@ describe("spec.workspace: a document it can't read", () => {
     expect(read("packages: []", "packages: []")).toEqual({
       packages: [],
       overrides: [],
-      unreadable: [{ line: 2, text: "packages: []", scope: "document", reason: "Map keys must be unique" }]
+      unreadable: [{ line: 2, text: "packages: []", scope: "document", reason: "Map keys must be unique", kind: "duplicate-key" }]
     })
     expect(unreadableAt("packages: []", "---", "overrides: {}")).toEqual([[2, "document", "a second document starts here"]])
     expect(unreadableAt("overrides:", "  a: 1.0.0", "overrides:", "  effect: 3.22.6")).toEqual([[3, "document", "Map keys must be unique"]])
+    expect(kindsAt("packages: []", "---", "overrides: {}")).toEqual([[2, "document", "second-document"]])
+  })
+
+  it("two keys with the same text (1 and \"1\") are a duplicate key, though the yaml package tells them apart", () => {
+    expect(read("overrides:", `  "1": ^1.0.0`, "  1: 1.0.0")).toEqual({
+      packages: [],
+      overrides: [],
+      unreadable: [{ line: 3, text: "1: 1.0.0", scope: "document", reason: "Map keys must be unique", kind: "duplicate-key" }]
+    })
+    expect(kindsAt(`"true": [a]`, "true: [b]")).toEqual([[2, "document", "duplicate-key"]])
+  })
+
+  it("a top-level key that isn't a name is the whole document unreadable at its line", () => {
+    expect(read("packages: [a]", "? [overrides]", ": { left-pad: ^1.0.0 }")).toEqual({
+      packages: [],
+      overrides: [],
+      unreadable: [
+        {
+          line: 2,
+          text: "? [overrides]",
+          scope: "document",
+          reason: "a key here isn't a name (it is a list or a mapping)",
+          kind: "unnamed-key"
+        }
+      ]
+    })
   })
 
   it("invalid YAML at the parser's line, with its text", () => {
     const unclosed = read("packages: [", "  apps/*")
-    expect(unclosed.unreadable.map((entry) => [entry.line, entry.scope])).toEqual([[2, "document"]])
+    expect(unclosed.unreadable.map((entry) => [entry.line, entry.scope, entry.kind])).toEqual([[2, "document", "parse"]])
     expect(unclosed.unreadable[0]?.reason).toBeTypeOf("string")
     expect(unreadableAt("overrides:", "  @s/x: 1.0.0")).toEqual([[2, "document", "Plain value cannot start with reserved character @"]])
   })
@@ -146,7 +228,7 @@ describe("spec.workspace: a document it can't read", () => {
     expect(read("- apps/*")).toEqual({
       packages: [],
       overrides: [],
-      unreadable: [{ line: 1, text: "- apps/*", scope: "document", reason: "the top level isn't a mapping" }]
+      unreadable: [{ line: 1, text: "- apps/*", scope: "document", reason: "the top level isn't a mapping", kind: "not-mapping" }]
     })
   })
 
@@ -154,7 +236,8 @@ describe("spec.workspace: a document it can't read", () => {
     expect(unreadableAt("packages: [a]", "overrides: *nope")).toEqual([
       [2, "document", "Unresolved alias (the anchor must be set before the alias): nope"]
     ])
-    expect(unreadableAt("a: &x", "  <<: *x", "  b: 1.0.0").map(([line, scope]) => [line, scope])).toEqual([[1, "document"]])
+    expect(kindsAt("packages: [a]", "overrides: *nope")).toEqual([[2, "document", "parse"]])
+    expect(kindsAt("a: &x", "  <<: *x", "  b: 1.0.0")).toEqual([[1, "document", "alias-limit"]])
   })
 })
 
