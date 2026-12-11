@@ -24,7 +24,10 @@ in the project's own `node_modules` rather than in the standard's install.
   `package.json`'s `pnpm.overrides` and `resolutions`, and the root `pnpm-workspace.yaml`'s `overrides` (npm's own
   `overrides` field, which pnpm doesn't read, isn't). An override of `@standard/rules` must name a release like a
   declared spec, and the growth check reads the standard's version from the override pnpm applies. `check` reads the
-  YAML with a small line reader that takes one `name: spec` per line and reports any other form in the block.
+  file with the `yaml` package, as pnpm reads it (flow style, comments, anchors, aliases and merge keys included), and
+  reports what it can't read: an override whose value isn't a string as `standard:unpinned-dependency`, and a file
+  pnpm itself refuses (invalid YAML, not one mapping, a `packages:` that isn't a list of globs) as
+  `standard:unreadable-workspace`.
 - `effect` must be an exact 4.x version wherever it is declared or overridden: `standard:effect-version`.
 - The root `package.json` must declare `typescript` at exactly the version the standard pins:
   `standard:typescript-version`.

@@ -22,6 +22,23 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.3.8 — 2026-12-11
+
+Since 0.3.7. One rule is new: `standard:unreadable-workspace`. It fires only on a `pnpm-workspace.yaml` pnpm itself
+refuses, so the version is a patch, as 0.3.1 was with `standard:worktree-import`. No other rule is stricter and no
+engine moved. One dependency is new: `yaml` (2.9.1, no dependencies of its own).
+
+- Check: `check` reads the root `pnpm-workspace.yaml` with the `yaml` package instead of two line readers. A
+  `packages:` flow list over several lines, a comment inside a flow list, flow-style `overrides`, anchors, aliases and
+  merge keys are read as pnpm reads them. Before, they gave a false `standard:unpinned-dependency` on the file and a
+  false `standard:unmapped-file` on each workspace package's `*.config.*`. An empty `packages:` or `overrides:` is
+  read as absent, as pnpm reads it.
+- New `standard:unreadable-workspace` (error, can't be baselined): a `pnpm-workspace.yaml` that isn't valid YAML,
+  isn't one mapping, or whose `packages:` isn't a list of globs. Before, a `packages:` check couldn't read exempted
+  no package root, with nothing naming the file.
+- The same rule, as a warning, names a `packages:` glob check can't match (it reads `*`, `?`, `**` and `{a,b}`). The
+  glob still exempts no package root, as before.
+
 ## 0.3.7 — 2026-12-11
 
 Since 0.3.6. No check rule is new or stricter and no engine moved. The guard is stricter: `.github/**` is owned

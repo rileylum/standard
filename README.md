@@ -84,7 +84,8 @@ The package isn't on a registry. Install a release tag as a git dependency, pinn
   a full 40-character commit sha, and a commit pin or a `file:`/`link:` path for `@standard/rules`
   (`standard:unpinned-dependency`). pnpm overrides (`pnpm.overrides`, `resolutions`, and `overrides` in
   `pnpm-workspace.yaml`) are held to the same rules, and the growth check reads the standard's version from an
-  override that replaces it.
+  override that replaces it. `check` reads `pnpm-workspace.yaml` with the `yaml` package, as pnpm does, and reports
+  a file it can't read as `standard:unreadable-workspace`.
 - pnpm builds the package on install (its `prepare` script compiles `dist/`). pnpm 10 runs a git dependency's
   build scripts only when you allow them, so add the package to `onlyBuiltDependencies` in your
   `pnpm-workspace.yaml` (create the file if you don't have one) before `pnpm install`. Without it, the install stops

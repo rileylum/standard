@@ -192,14 +192,6 @@ describe("pins.check: overrides (R18)", () => {
     )
   })
 
-  it("a pnpm-workspace.yaml whose top level the reader can't see, such as a flow document, is reported, not passed", () => {
-    const findings = check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("{ overrides: { effect: 3.22.6 } }") })
-    expect(findings.map((finding) => [finding.rule, finding.file, finding.line])).toEqual([
-      ["unpinned-dependency", "pnpm-workspace.yaml", 1]
-    ])
-    expect(findings[0]?.message).toContain("check can't tell whether pnpm-workspace.yaml overrides any dependency")
-  })
-
   it("an override of @standard/rules meets R4/R9: a branch is unpinned, a commit or a path names no release", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567"
     expect(standardOverride(`git+ssh://git@example.com/o/standard.git#rules-package/9-release`).map((f) => f.rule)).toEqual([
@@ -226,6 +218,57 @@ describe("pins.check: overrides (R18)", () => {
       typescript: TYPESCRIPT,
       workspace: yaml("overrides:", "  y: '-'", "  typescript: $typescript")
     })).toEqual([])
+  })
+})
+
+describe("pins.check: pnpm-workspace.yaml as pnpm reads it", () => {
+  it("a flow document is read like any other, so its effect override meets effect-version", () => {
+    const findings = check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("{ overrides: { effect: 3.22.6 } }") })
+    expect(findings.map((finding) => [finding.rule, finding.file, finding.line])).toEqual([
+      ["effect-version", "pnpm-workspace.yaml", 1]
+    ])
+  })
+
+  it("flow-style overrides and a merged override are held to the pin rules, a merged one at its anchored line", () => {
+    const flow = check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("overrides: {left-pad: ^1.0.0}") })
+    expect(flow.map((finding) => [finding.rule, finding.file, finding.line])).toEqual([["unpinned-dependency", "pnpm-workspace.yaml", 1]])
+    const merged = check([withOverrides({})], {
+      typescript: TYPESCRIPT,
+      workspace: yaml("defaults: &d", "  left-pad: ^1.0.0", "overrides:", "  <<: *d", "  right: 2.0.0")
+    })
+    expect(merged.map((finding) => [finding.rule, finding.file, finding.line])).toEqual([["unpinned-dependency", "pnpm-workspace.yaml", 2]])
+  })
+
+  it("a multiline flow packages: list gives no finding on pnpm-workspace.yaml", () => {
+    expect(check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("packages: [", "  apps/*", "]") })).toEqual([])
+  })
+
+  it("packages: that isn't a list is one standard:unreadable-workspace error at its line, and overrides are still checked", () => {
+    const alone = check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("packages: apps/*") })
+    expect(alone.map((finding) => [`${finding.engine}:${finding.rule}`, finding.severity, finding.file, finding.line])).toEqual([
+      ["standard:unreadable-workspace", "error", "pnpm-workspace.yaml", 1]
+    ])
+    expect(alone[0]?.message).toBe(
+      "check can't read pnpm-workspace.yaml here, so it can't tell which folders are packages or what the file " +
+        "overrides: packages: isn't a list of globs"
+    )
+    expect(alone[0]?.fix).toBe(
+      "Make pnpm-workspace.yaml one YAML mapping, with packages: a list of glob strings; pnpm refuses the file as it is too."
+    )
+    const both = check([withOverrides({})], {
+      typescript: TYPESCRIPT,
+      workspace: yaml("packages: apps/*", "overrides:", "  left-pad: ^1.0.0")
+    })
+    expect(both.map((finding) => [finding.rule, finding.line])).toEqual([
+      ["unpinned-dependency", 3],
+      ["unreadable-workspace", 1]
+    ])
+  })
+
+  it("a pnpm-workspace.yaml that isn't valid YAML is standard:unreadable-workspace at the parser's line, with its text", () => {
+    const findings = check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("packages: []", "packages: []") })
+    expect(findings.map((finding) => [finding.rule, finding.severity, finding.line])).toEqual([["unreadable-workspace", "error", 2]])
+    expect(findings[0]?.message).toContain("what the file overrides: Map keys must be unique")
   })
 })
 

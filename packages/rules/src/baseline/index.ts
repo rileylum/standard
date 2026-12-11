@@ -4,7 +4,7 @@ import { ruleId } from "../findings/index.ts"
 import type { Finding, Slack } from "../findings/index.ts"
 import { Files, Git } from "../platform/index.ts"
 import type { FileError, GitFailed } from "../platform/index.ts"
-import { effectiveOverrides, installedSpec, parse as parseSpec, workspaceOverrides } from "../spec/index.ts"
+import { effectiveOverrides, installedSpec, parse as parseSpec, workspace } from "../spec/index.ts"
 
 /** Where a consumer's baseline lives, relative to its root. */
 export const BASELINE_FILE = ".standard/baseline.json"
@@ -350,8 +350,8 @@ export const standardVersionAt = Effect.fnUntraced(function*(
   if (declared === undefined) {
     return Option.none()
   }
-  const workspace = yield* git.show(root, ref, "pnpm-workspace.yaml")
-  const fromWorkspace = Option.match(workspace, { onNone: () => [], onSome: (text) => workspaceOverrides(text).overrides })
+  const workspaceText = yield* git.show(root, ref, "pnpm-workspace.yaml")
+  const fromWorkspace = Option.match(workspaceText, { onNone: () => [], onSome: (text) => workspace(text).overrides })
   const spec = installedSpec(effectiveOverrides(manifest, fromWorkspace), PACKAGE, declared)
   if (spec === undefined) {
     return Option.none()

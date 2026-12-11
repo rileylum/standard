@@ -1,0 +1,179 @@
+import { describe, expect, it } from "@effect/vitest"
+import { workspace } from "./index.ts"
+
+const GIT = "git+ssh://git@example.com/org/standard.git"
+
+/** The workspace read from these lines. */
+const read = (...lines: ReadonlyArray<string>) => workspace(lines.join("\n"))
+
+/** The unreadable parts of a pnpm-workspace.yaml made of these lines: line, scope and reason. */
+const unreadableAt = (...lines: ReadonlyArray<string>) =>
+  read(...lines).unreadable.map((entry) => [entry.line, entry.scope, entry.reason])
+
+/** The overrides read from these lines, as [key, spec, line]. */
+const overridesAt = (...lines: ReadonlyArray<string>) =>
+  read(...lines).overrides.map((override) => [override.key, override.spec, override.line])
+
+const NOTHING = { packages: [], overrides: [], unreadable: [] }
+
+describe("spec.workspace: packages:", () => {
+  it("a flow list over several lines, with a comment inside, is read at each glob's line", () => {
+    expect(read("packages: [", "  apps/*", "]")).toEqual({ packages: [{ glob: "apps/*", line: 2 }], overrides: [], unreadable: [] })
+    expect(read("packages: [apps/* # c", "]").packages).toEqual([{ glob: "apps/*", line: 1 }])
+    expect(read("packages: [", "  # the apps", "  apps/*", "]").packages).toEqual([{ glob: "apps/*", line: 3 }])
+  })
+
+  it("quoted entries, a block list, and an aliased list at the anchored list's lines", () => {
+    expect(read(`packages: ["apps/*", 'protocol']`).packages).toEqual([
+      { glob: "apps/*", line: 1 },
+      { glob: "protocol", line: 1 }
+    ])
+    expect(read("packages:", "  # the apps", "  - apps/* # inline", "  - 'libs/*'").packages).toEqual([
+      { glob: "apps/*", line: 3 },
+      { glob: "libs/*", line: 4 }
+    ])
+    expect(read("base: &b", "  - apps/*", "packages: *b").packages).toEqual([{ glob: "apps/*", line: 2 }])
+  })
+
+  it("an empty or falsy packages: is absent, as pnpm reads it", () => {
+    expect(read("packages:")).toEqual(NOTHING)
+    expect(read("packages: false")).toEqual(NOTHING)
+    expect(read(`packages: ""`)).toEqual(NOTHING)
+  })
+
+  it("packages: that isn't a list of non-empty strings is unreadable at the key's line; overrides are still read", () => {
+    expect(read("packages: apps/*")).toEqual({
+      packages: [],
+      overrides: [],
+      unreadable: [{ line: 1, text: "packages: apps/*", scope: "packages", reason: "packages: isn't a list of globs" }]
+    })
+    expect(unreadableAt("packages:", "  - apps/*", "  - ''")).toEqual([[1, "packages", "packages: isn't a list of globs"]])
+    expect(unreadableAt("# root", "packages:", "  - [a]")).toEqual([[2, "packages", "packages: isn't a list of globs"]])
+    expect(overridesAt("packages: apps/*", "overrides:", "  left-pad: ^1.0.0")).toEqual([["left-pad", "^1.0.0", 3]])
+  })
+})
+
+describe("spec.workspace: overrides:", () => {
+  it("reads plain and quoted keys and values, comments, line numbers", () => {
+    const text = [
+      "packages:",
+      "  - packages/*",
+      "overrides:",
+      "  # pinned for the audit",
+      "  foo: 1.2.3",
+      `  "@standard/rules": "${GIT}#v0.1.0&path:packages/rules"`,
+      "",
+      "  'bar@1>baz': '2.0.0' # a comment",
+      `  qux: ${GIT}#main   # a plain value keeps the # glued to it`,
+      "  it's: \"$it's\"",
+      "onlyBuiltDependencies:",
+      "  - fallow"
+    ].join("\n")
+    expect(workspace(text)).toEqual({
+      packages: [{ glob: "packages/*", line: 2 }],
+      overrides: [
+        { key: "foo", name: "foo", spec: "1.2.3", line: 5 },
+        { key: "@standard/rules", name: "@standard/rules", spec: `${GIT}#v0.1.0&path:packages/rules`, line: 6 },
+        { key: "bar@1>baz", name: "baz", spec: "2.0.0", line: 8 },
+        { key: "qux", name: "qux", spec: `${GIT}#main`, line: 9 },
+        { key: "it's", name: "it's", spec: "$it's", line: 10 }
+      ],
+      unreadable: []
+    })
+  })
+
+  it("no overrides key, an empty one, or an empty flow mapping, is no overrides; CRLF line ends read the same", () => {
+    expect(workspace("packages:\n  - a\n").overrides).toEqual([])
+    expect(read("overrides:")).toEqual(NOTHING)
+    expect(workspace("overrides: {} # none yet\n")).toEqual(NOTHING)
+    expect(workspace("overrides:\r\n  foo: 1.2.3\r\n").overrides).toEqual([{ key: "foo", name: "foo", spec: "1.2.3", line: 2 }])
+  })
+
+  it("flow style, anchors, aliases and merge keys are read, a merged override at its line in the anchored mapping", () => {
+    expect(overridesAt("overrides: {foo: 1.2.3}")).toEqual([["foo", "1.2.3", 1]])
+    expect(overridesAt("defaults: &d", "  foo: 1.2.3", "overrides:", "  <<: *d", "  bar: 2.0.0")).toEqual([
+      ["foo", "1.2.3", 2],
+      ["bar", "2.0.0", 5]
+    ])
+    expect(overridesAt("v: &pin 1.0.0", "overrides:", "  baz: *pin", "  qux: &q 2.0.0")).toEqual([
+      ["baz", "1.0.0", 3],
+      ["qux", "2.0.0", 4]
+    ])
+  })
+
+  it("a key written in the mapping wins over a merged one, and an earlier merged mapping over a later one", () => {
+    const text = ["a: &a", "  x: 1.0.0", "  y: 1.0.0", "b: &b", "  y: 2.0.0", "  z: 2.0.0", "overrides:", "  <<: [*a, *b]", "  x: 3.0.0"]
+    expect(overridesAt(...text)).toEqual([
+      ["x", "3.0.0", 9],
+      ["y", "1.0.0", 3],
+      ["z", "2.0.0", 6]
+    ])
+  })
+
+  it("an override whose value isn't a string, or overrides: that isn't a mapping, is an unreadable entry", () => {
+    expect(read("overrides:", "  foo: 1")).toEqual({
+      packages: [],
+      overrides: [],
+      unreadable: [{ line: 2, text: "foo: 1", scope: "entry" }]
+    })
+    expect(unreadableAt("overrides: [foo]")).toEqual([[1, "entry", undefined]])
+    expect(unreadableAt("overrides:", "- effect")).toEqual([[1, "entry", undefined]])
+    const read2 = read("overrides:", "  foo:", "    bar: 1.0.0", "  nil:", "  yes: true", "  ok: 1.0.0")
+    expect(read2.overrides.map((override) => override.key)).toEqual(["ok"])
+    expect(read2.unreadable.map((entry) => [entry.line, entry.scope])).toEqual([[2, "entry"], [4, "entry"], [5, "entry"]])
+  })
+})
+
+describe("spec.workspace: a document it can't read", () => {
+  it("a duplicate key or a second document is unreadable at its line, and nothing else is read", () => {
+    expect(read("packages: []", "packages: []")).toEqual({
+      packages: [],
+      overrides: [],
+      unreadable: [{ line: 2, text: "packages: []", scope: "document", reason: "Map keys must be unique" }]
+    })
+    expect(unreadableAt("packages: []", "---", "overrides: {}")).toEqual([[2, "document", "a second document starts here"]])
+    expect(unreadableAt("overrides:", "  a: 1.0.0", "overrides:", "  effect: 3.22.6")).toEqual([[3, "document", "Map keys must be unique"]])
+  })
+
+  it("invalid YAML at the parser's line, with its text", () => {
+    const unclosed = read("packages: [", "  apps/*")
+    expect(unclosed.unreadable.map((entry) => [entry.line, entry.scope])).toEqual([[2, "document"]])
+    expect(unclosed.unreadable[0]?.reason).toBeTypeOf("string")
+    expect(unreadableAt("overrides:", "  @s/x: 1.0.0")).toEqual([[2, "document", "Plain value cannot start with reserved character @"]])
+  })
+
+  it("a top level that isn't a mapping", () => {
+    expect(read("- apps/*")).toEqual({
+      packages: [],
+      overrides: [],
+      unreadable: [{ line: 1, text: "- apps/*", scope: "document", reason: "the top level isn't a mapping" }]
+    })
+  })
+
+  it("an alias that names no anchor, at the alias's line; one past the alias limit, at line 1", () => {
+    expect(unreadableAt("packages: [a]", "overrides: *nope")).toEqual([
+      [2, "document", "Unresolved alias (the anchor must be set before the alias): nope"]
+    ])
+    expect(unreadableAt("a: &x", "  <<: *x", "  b: 1.0.0").map(([line, scope]) => [line, scope])).toEqual([[1, "document"]])
+  })
+})
+
+describe("spec.workspace: what pnpm reads besides block style", () => {
+  it("a flow document, an indented one, an escaped key, a top-level merge key, markers and a BOM", () => {
+    expect(overridesAt("{ overrides: { effect: 3.22.6 } }")).toEqual([["effect", "3.22.6", 1]])
+    expect(overridesAt("# workspace", "  packages:", "    - a", "  overrides:", "    effect: 3.22.6")).toEqual([["effect", "3.22.6", 5]])
+    expect(overridesAt(String.raw`"\x6fverrides":`, "  effect: 3.22.6")).toEqual([["effect", "3.22.6", 2]])
+    expect(overridesAt("packages:", "  - a", "<<: { overrides: { effect: 3.22.6 } }")).toEqual([["effect", "3.22.6", 3]])
+    const text = ["﻿%YAML 1.2", "---", "packages:", "- packages/*", '"overrides":', "  foo: 1.0.0", "..."].join("\n")
+    expect(workspace(text)).toEqual({
+      packages: [{ glob: "packages/*", line: 4 }],
+      overrides: [{ key: "foo", name: "foo", spec: "1.0.0", line: 6 }],
+      unreadable: []
+    })
+  })
+
+  it("an empty file, or one of comments only, holds nothing", () => {
+    expect(workspace("")).toEqual(NOTHING)
+    expect(workspace("# nothing yet\n")).toEqual(NOTHING)
+  })
+})

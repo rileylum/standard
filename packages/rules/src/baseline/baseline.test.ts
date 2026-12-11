@@ -304,6 +304,13 @@ describe("standardVersionAt: overrides (R18)", () => {
       expect(yield* atWith(JSON.stringify(resolutions), undefined)).toEqual(Option.some("0.5.0"))
     }))
 
+  it.effect("an override written in flow style is read as the version, as pnpm reads it", () =>
+    Effect.gen(function*() {
+      const declared = { name: "app", devDependencies: { "@standard/rules": TAG("0.1.0") } }
+      const flow = `overrides: { "@standard/rules": "${TAG("0.2.0")}" }\n`
+      expect(yield* atWith(JSON.stringify(declared), flow)).toEqual(Option.some("0.2.0"))
+    }))
+
   it.effect("an override pnpm doesn't apply, or under a parent, leaves the declared spec; a branch gives installed", () =>
     Effect.gen(function*() {
       const declared = { name: "app", devDependencies: { "@standard/rules": TAG("0.1.0") } }

@@ -71,6 +71,7 @@ const VIOLATIONS = {
   "pins-effect-version": "standard:effect-version",
   "pins-typescript-version": "standard:typescript-version",
   "pins-unpinned-dependency": "standard:unpinned-dependency",
+  "pins-unreadable-workspace": "standard:unreadable-workspace",
   "suppression-ts-expect-error": "standard:inline-suppression",
   "tsconfig-drift": "standard:tsconfig-drift",
   "ts-type-error": "ts:type-error",
@@ -103,6 +104,14 @@ describe("check on fixture copies", () => {
         expect(run.code).toBe(code)
       }).pipe(Effect.scoped, Effect.provide(realLayer)))
   }
+
+  it.effect("violations/pins-unreadable-workspace: one error, at pnpm-workspace.yaml:1", () =>
+    Effect.gen(function*() {
+      const run = yield* check(yield* copyFixture("violations/pins-unreadable-workspace"), ["--format", "json"])
+      expect(findingsOf(run).map((finding) => [finding.rule, finding.severity, finding.file, finding.line])).toEqual([
+        ["unreadable-workspace", "error", "pnpm-workspace.yaml", 1]
+      ])
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
   it.effect("human output gives §3's three lines per finding", () =>
     Effect.gen(function*() {
