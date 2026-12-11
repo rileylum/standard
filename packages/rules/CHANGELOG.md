@@ -22,6 +22,25 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.3.7 — 2026-12-11
+
+Since 0.3.6. No check rule is new or stricter and no engine moved. The guard is stricter: `.github/**` is owned
+config. The version is a patch: the guard isn't a check rule (nothing to baseline, no `since`), and `pnpm check`
+and CI are unaffected; only a session's edits under `.github/` change. Projects get it with `copier update`, which
+moves the `@standard/rules` pin (the guard) and updates `AGENTS.md`, then `pnpm install` (commit the updated
+`pnpm-lock.yaml`) and `pnpm check`.
+
+- Guard: everything under the root's `.github/` is config, like `package.json`: the CI workflows, `CODEOWNERS`,
+  `dependabot.yml`, `.github/workflows/test/**` and `.github/fixtures/**` (no longer free to create as tests), and
+  anything else there, committed action bundles (`.github/actions/*/dist/**`) included. A session edits them only
+  when its Owns lists them; with no Owns, Claude Code asks the person first, and a shell write to one fails Stop.
+  Before, most of these paths were free, so a session with no Owns could weaken the CI that judges its own change
+  (drop `--frozen-lockfile`, append `|| true` to `pnpm check`) unasked. `.github/` folders below the root, and a
+  `CODEOWNERS` at the root or in `docs/`, are not included.
+- Codex: Codex can't ask, so a Codex session with no Owns is blocked on `.github/**`: make the change in Claude
+  Code, which asks you first, make it yourself, or give the slice Owns for it.
+- Docs: the guards ADR, `README.md` and `AGENTS.md` list `.github/` under config.
+
 ## 0.3.6 — 2026-12-10
 
 Since 0.3.5. No rule is new or stricter and no engine moved. The version is a patch: template tests only. Projects
