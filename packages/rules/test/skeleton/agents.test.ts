@@ -129,8 +129,10 @@ layer(realLayer)("README.md and template/AGENTS.md Guards", (it) => {
       const guide = yield* readTemplate("AGENTS.md")
       expect(protectedList(readme).length).toBeGreaterThan(10)
       expect(protectedList(guide)).toEqual(protectedList(readme))
-      // pnpm's config and ignore files at any depth are config; snapshots and test folders are tests.
-      expect(protectedList(readme)).toEqual(expect.arrayContaining([".npmrc", ".pnpmfile.cjs", ".gitignore", ".ignore", "__snapshots__/", "test/"]))
+      // pnpm's config, ignore files at any depth and .github/ are config; snapshots and test folders are tests.
+      expect(protectedList(readme)).toEqual(
+        expect.arrayContaining([".npmrc", ".pnpmfile.cjs", ".gitignore", ".ignore", ".github/", "__snapshots__/", "test/"])
+      )
       expect(readme.replaceAll(/\s+/gu, " ").toLowerCase()).toContain(PERSON_MADE_IT)
       expect(readme).toContain("pnpm exec check --save-baseline")
       expect(readme).not.toContain("pnpm check --save-baseline")

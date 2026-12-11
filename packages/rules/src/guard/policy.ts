@@ -69,7 +69,8 @@ const POLICY: ReadonlyArray<PolicyClass> = [
   {
     name: "Config",
     // pnpm's own config (.npmrc can swap the shell scripts run in), and what hides files: git's ignore files, and
-    // the .ignore files tools that walk the tree (fallow among them) obey.
+    // the .ignore files tools that walk the tree (fallow among them) obey. And GitHub's, all of the root's .github/:
+    // its workflows are the CI that judges every change, so a session can't weaken the gate that checks its own work.
     globs: [
       "**/package.json",
       "pnpm-workspace.yaml",
@@ -78,7 +79,8 @@ const POLICY: ReadonlyArray<PolicyClass> = [
       "**/.npmrc",
       "**/.pnpmfile.cjs",
       "**/.gitignore",
-      "**/.ignore"
+      "**/.ignore",
+      ".github/**"
     ],
     rule: "owned",
     message: "config is part of the standard's gate"

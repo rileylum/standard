@@ -48,10 +48,11 @@ What's protected:
   `node_modules/`, `.standard/fallow*.json`), the baseline, `.standard/baseline.json`, and git's own files (`.git/`).
   The message names the command that changes each one.
 - only when owned: config (`package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`,
-  `*.config.{ts,mts,cts,js,mjs,cjs}`, pnpm's `.npmrc` and `.pnpmfile.cjs`, and `.gitignore` and `.ignore` in any
-  folder), the guard's wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`), and changes to existing tests
-  (snapshots in `__snapshots__/`, and the helpers in `test/`, `testing/` and `fixtures/` folders, included) and ADRs
-  (new ones are always fine; to change a decision, write a new ADR that supersedes the old one).
+  `*.config.{ts,mts,cts,js,mjs,cjs}`, pnpm's `.npmrc` and `.pnpmfile.cjs`, `.gitignore` and `.ignore` in any
+  folder, and everything under `.github/`), the guard's wiring (`.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md`),
+  and changes to existing tests (snapshots in `__snapshots__/`, and the helpers in `test/`, `testing/` and `fixtures/`
+  folders, included) and ADRs (new ones are always fine; to change a decision, write a new ADR that supersedes the old
+  one).
 - the map: narrowing it, from what it was when the session started, is always fine; widening it only when owned.
 - in a session with an Owns file, never: the harnesses' own settings, where hooks are turned off
   (`~/.claude/settings*.json`, and `config.toml` and the hooks in `~/.codex/`).

@@ -82,6 +82,20 @@ const personAsked = Effect.gen(function*() {
     expect(codex.stderr).not.toContain("Approve")
   })
 
+/** no Owns → Claude asks before a .github/workflows/ci.yml Write, and Codex refuses it: the CI is Config. */
+const workflowAsked = Effect.gen(function*() {
+    const root = yield* Project
+    const workflow = ".github/workflows/ci.yml"
+    const claude = yield* hook("claude", "PreToolUse", claudeWrite("workflow", root, workflow))
+    expect(claude.code).toBe(0)
+    expect(claude.stdout).toContain(`"permissionDecision":"ask"`)
+    expect(claude.stdout).toContain(`${workflow} (Config)`)
+    const codex = yield* hook("codex", "PreToolUse", codexUpdate("workflow-codex", workflow))
+    expect(codex.code).toBe(2)
+    expect(codex.stderr).toContain(`${workflow} (Config)`)
+    expect(codex.stderr).toContain("make it yourself, or make it in Claude Code, which asks you first")
+  })
+
 /** no Owns → an approved tsconfig.json edit passes Stop, and a later unapproved one blocks it. */
 const approvalsAtStop = Effect.gen(function*() {
     const root = yield* restoring("tsconfig.json")
@@ -436,6 +450,8 @@ layer(Layer.provideMerge(Layer.mergeAll(Project.layer, GuardTemp.layer), realLay
   it.effect("guard: Owns apps/server/src/** → a Write under it exits 0, and one to apps/server/package.json exits 2", () => ownsDecides, 60_000)
 
   it.effect("guard: no Owns → Claude asks before a tsconfig.json Write unless it bypasses permissions, and Codex refuses it", () => personAsked, 60_000)
+
+  it.effect("guard: no Owns → Claude asks before a .github/workflows/ci.yml Write, and Codex refuses it", () => workflowAsked, 60_000)
 
   it.effect("guard: no Owns → an approved tsconfig.json edit passes Stop, and a later unapproved one blocks it", () => approvalsAtStop, 60_000)
 
