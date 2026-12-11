@@ -28,7 +28,7 @@ read the file, it can tell neither, so it says so instead of passing the file un
   map's item, aliases past the limit, and some YAML that isn't valid, since its parser is looser: a flow list, flow
   mapping or quoted text whose lines are indented with tabs or not at all, or a comment with no space before its `#`.
   When only `packages:` is wrong, the overrides are still read and checked.
-- **warning**: a `packages:` glob uses syntax `check` can't match (it reads `*`, `?`, `**` and `{a,b}`, and a
+- **warning**: a `packages:` glob uses syntax `check` can't match (it reads `*`, `?`, `**`, `{a,b}` and a
   leading `!`), such as `!apps/[w]eb`. pnpm reads the file, so `check` doesn't fail on it, but it exempts no package
   root's `*.config.*` files, so they are reported as `standard:unmapped-file`.
 
@@ -53,7 +53,7 @@ file overrides: Map keys must be unique`.
 | `a key here isn't a name …` | Write each key of `pnpm-workspace.yaml` as a plain name, such as `overrides:`, not a list or mapping; pnpm turns such a key into text, but check can't tell which key it is. |
 | `packages: isn't a list of globs` | Write `packages:` as a list of glob strings, as `packages: [apps/*]` or one `- apps/*` per line. |
 | `this packages: entry isn't a glob string` | Write this entry as a glob string, such as `apps/*`, or remove it; pnpm refuses the file as it is too. |
-| the warning: a glob check can't match | Write the glob with `*`, `?`, `**` and `{a,b}` only, or leave the configs reported as unmapped. |
+| the warning: a glob check can't match | Write the glob with `*`, `?`, `**`, `{a,b}` and a leading `!` only, or leave the configs reported as unmapped. |
 
 **Baselinable:** No: `standard:*` rules are never baselined.
 

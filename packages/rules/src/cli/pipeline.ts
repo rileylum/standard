@@ -232,9 +232,9 @@ const unsupportedGlob = (file: string, { glob, line }: Glob): Finding => ({
   file,
   line,
   severity: "warning",
-  message: `check can't match this packages: glob (it reads *, ?, ** and {a,b}), so it exempts no package root's ` +
-    `*.config.* files: ${glob}`,
-  fix: "Write the glob with *, ?, ** and {a,b} only, or leave the configs reported as unmapped."
+  message: `check can't match this packages: glob (it reads *, ?, **, {a,b} and a leading !), so it exempts no package ` +
+    `root's *.config.* files: ${glob}`,
+  fix: "Write the glob with *, ?, **, {a,b} and a leading ! only, or leave the configs reported as unmapped."
 })
 
 /** The package roots and the findings for the globs check can't match. */

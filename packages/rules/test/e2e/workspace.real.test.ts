@@ -137,7 +137,17 @@ describe("packages: read as YAML", () => {
       ])
       const named = findingsOf(run).find((finding) => finding.rule === "unreadable-workspace")
       expect(named).toMatchObject({ severity: "warning", line: 3 })
-      expect(named?.message).toContain("!apps/[w]eb")
+      // check reads the leading ! and not the class ([w]), so the message and the fix count the ! as read.
+      expect(named?.message).toBe(
+        "check can't match this packages: glob (it reads *, ?, **, {a,b} and a leading !), so it exempts no package " +
+          "root's *.config.* files: !apps/[w]eb"
+      )
+      expect(named?.fix).toBe(
+        "Write the glob with *, ?, **, {a,b} and a leading ! only, or leave the configs reported as unmapped."
+      )
+      // The error shown in full is the config's, so its fix points to the warning.
+      const unmapped = findingsOf(run).find((finding) => finding.rule === "unmapped-file")
+      expect(unmapped?.fix).toContain("or a packages: glob check can't match; see --warnings.")
       expect(run.code).toBe(1)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })

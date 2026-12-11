@@ -1,6 +1,6 @@
 ---
 id: standard:unmapped-file
-fix: Move it into an existing module; if it is a tool config (*.config.*), to the project root or a workspace package's root, where it is exempt; or declare a new module for it in standard.json, which is a reviewed change to the map.
+fix: Move it into an existing module; if it is a tool config (*.config.*), to the project root or a workspace package's root, where it is exempt; or declare a new module for it in standard.json, which is a reviewed change to the map. If it is already at a package's root, pnpm-workspace.yaml has no packages: glob for that package, or a packages: glob check can't match; see --warnings.
 adr: context-map
 since: 0.1.0
 ---
@@ -33,6 +33,9 @@ module (packages from npm are fine). Importing one, or importing a module from o
 package's root. If it really is a new module, that is a widening of the map: declare
 it in `standard.json` (its `path` and `mayUse`), give it an `index.ts`, and have the change reviewed like any other
 change to the map.
+
+If it is a tool config already at a package's root, `pnpm-workspace.yaml` has no `packages:` glob for that package, or a
+`packages:` glob `check` can't match: `check --warnings` names that glob and its line.
 
 **Baselinable:** No.
 

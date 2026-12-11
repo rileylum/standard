@@ -51,8 +51,10 @@ rule is stricter and no engine moved. One dependency is new: `yaml` (2.9.1, no d
   couldn't read exempted no package root, with nothing naming the file. Fix steps: after upgrading, run `pnpm check`;
   for each finding, do what its fix says (the rule's doc lists one per reason): most often, make the file one mapping
   with `packages:` a list of glob strings (`packages: [apps/*]`), as pnpm requires.
-- The same rule, as a warning, names a `packages:` glob check can't match (it reads `*`, `?`, `**` and `{a,b}`). The
-  glob still exempts no package root, as before.
+- The same rule, as a warning, names a `packages:` glob check can't match (it reads `*`, `?`, `**`, `{a,b}` and a
+  leading `!`). The glob still exempts no package root, as before.
+- Changed message: `standard:unmapped-file`'s fix says what to look for when a tool config is already at a package's
+  root: no `packages:` glob for that package, or one check can't match (`--warnings` names it).
 
 ## 0.3.7 — 2026-12-11
 
