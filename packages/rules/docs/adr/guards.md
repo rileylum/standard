@@ -38,7 +38,7 @@ loops forever.
   | Generated | `.standard/fallow*.json`, `pnpm-lock.yaml`, `dist/`, `*.tsbuildinfo`, `node_modules/`, `.copier-answers.yml` | no one by hand: the tool that writes it |
   | Baseline | `.standard/baseline.json` | no session: the person, with `check --save-baseline --rule <id> --adr <path>` |
   | Map | `standard.json` | narrowing the session start's map: anyone; widening: only when owned |
-  | Config | `package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.{ts,mts,cts,js,mjs,cjs}`, `.npmrc`, `.pnpmfile.cjs`, and `.gitignore` and `.ignore` in any folder | only when owned |
+  | Config | `package.json`, `pnpm-workspace.yaml`, `tsconfig*.json`, `*.config.{ts,mts,cts,js,mjs,cjs}`, `.npmrc`, `.pnpmfile.cjs`, `.gitignore` and `.ignore` in any folder, and everything under `.github/` | only when owned |
   | Guard wiring | `.claude/`, `.codex/`, `AGENTS.md`, `CLAUDE.md` | only when owned |
   | Tests | `*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}`, `__snapshots__/`, `testing/`, `fixtures/`, `test/` (each folder at any depth) | create (absent at the session's start): anyone; change or delete: only when owned |
   | ADRs | `docs/adr/` | create (absent at the session's start): anyone; change or delete: only when owned |

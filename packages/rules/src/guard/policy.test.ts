@@ -45,6 +45,16 @@ describe("policy: classify (design 5.2)", () => {
     ["lib/.gitignore", "Config"],
     [".ignore", "Config"],
     ["src/.ignore", "Config"],
+    // GitHub's config, all of the root's .github/: the CI that judges every change. Its entry comes before Tests, so
+    // its test and fixtures folders are owned too, and before Generated (fix 1): a committed action's dist/ is code CI
+    // runs, and Stop lets Generated paths through.
+    [".github/workflows/ci.yml", "Config"],
+    [".github/CODEOWNERS", "Config"],
+    [".github/dependabot.yml", "Config"],
+    [".github/workflows/test/a.yml", "Config"],
+    [".github/fixtures/a.yml", "Config"],
+    [".github/dist/a", "Config"],
+    [".github/actions/setup/dist/index.js", "Config"],
     // Snapshots, and test folders at any depth (fix 4).
     ["src/__snapshots__/a.test.ts.snap", "Tests"],
     ["apps/server/test/matchers.ts", "Tests"],

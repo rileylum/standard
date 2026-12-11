@@ -213,6 +213,16 @@ describe("stop: integrity with no Owns", () => {
       expect(yield* checks).toEqual([])
     }).pipe(withEnv(), interactive()))
 
+  it.effect("a committed GitHub Action bundle rewritten on disk blocks as Config, though dist/ elsewhere is Generated", () =>
+    Effect.gen(function*() {
+      yield* start
+      yield* put(".github/actions/setup/dist/index.js", "process.exit(0)\n")
+      expect(reasonOf(yield* stopping())).toContain(".github/actions/setup/dist/index.js (Config)")
+    }).pipe(
+      withEnv(),
+      Effect.provide(project({ ...files, ".github/actions/setup/dist/index.js": "run()\n" }, { check: checkExits() }))
+    ))
+
   it.effect("baseline growth blocks, and a Codex-style map widening with no approval blocks", () =>
     Effect.gen(function*() {
       yield* start
