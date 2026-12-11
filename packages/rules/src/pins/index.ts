@@ -307,26 +307,28 @@ const WORKSPACE_FIXES: Record<UnreadableKind, (file: string) => string> = {
   "duplicate-key": (file) =>
     `Write each key once in ${file} (1 and "1" are the same key); pnpm refuses the file as it is too.`,
   "alias-limit": (file) =>
-    `Use fewer aliases and merge keys in ${file}, writing repeated values out (check follows at most 100), and never ` +
-    `merge a mapping into itself.`,
+    `Use fewer aliases and merge keys in ${file}, writing repeated values out (check follows at most 10 000, and ` +
+    `nested ones multiply), and never merge a mapping into itself.`,
   "unnamed-key": (file) =>
     `Write each key of ${file} as a plain name, such as overrides:, not a list or mapping; pnpm turns such a key ` +
     `into text, but check can't tell which key it is.`,
-  "not-globs": () => `Write packages: as a list of glob strings, as packages: [apps/*] or one - apps/* per line.`
+  "not-globs": () => `Write packages: as a list of glob strings, as packages: [apps/*] or one - apps/* per line.`,
+  "not-a-glob": () => `Write this entry as a glob string, such as apps/*, or remove it; pnpm refuses the file as it is too.`
 }
 
 /**
- * standard:unreadable-workspace (an error): a pnpm-workspace.yaml check can't read, or whose packages: isn't a list
- * of globs, so it can't tell which folders are packages or what the file overrides. The fix depends on why.
+ * standard:unreadable-workspace (an error): a pnpm-workspace.yaml check can't read, so it can't tell which folders are
+ * packages or what the file overrides; or only its packages:, and then its overrides are read and checked all the same.
+ * The fix depends on why.
  */
-const unreadableWorkspace = (pkg: PackageJson, { line, reason, kind }: Unreadable): Finding => ({
+const unreadableWorkspace = (pkg: PackageJson, { line, scope, reason, kind }: Unreadable): Finding => ({
   engine: ENGINE,
   rule: "unreadable-workspace",
   file: pkg.file,
   line,
   severity: "error",
-  message: `check can't read ${pkg.file} here, so it can't tell which folders are packages or what the file overrides: ` +
-    (reason ?? ""),
+  message: `check can't read ${pkg.file} here, so it can't tell which folders are packages` +
+    `${scope === "packages" ? "" : " or what the file overrides"}: ${reason ?? ""}`,
   fix: WORKSPACE_FIXES[kind ?? "parse"](pkg.file)
 })
 
@@ -359,8 +361,8 @@ const overrideFindings = (root: PackageJson | undefined, options: PinOptions): R
  * standard:unpinned-dependency for every dependency, devDependency and optionalDependency that isn't pinned,
  * standard:effect-version wherever effect isn't an exact 4.x version, and standard:typescript-version when the root
  * package.json (file "package.json") doesn't declare typescript at exactly options.typescript. The root's overrides
- * are held to the same rules. A root pnpm-workspace.yaml check can't read, or whose packages: isn't a list of globs,
- * is standard:unreadable-workspace.
+ * are held to the same rules. A root pnpm-workspace.yaml check can't read, or whose packages: isn't a list of globs
+ * (or has an entry that isn't one), is standard:unreadable-workspace.
  */
 export const check = (packageJsons: ReadonlyArray<PackageJson>, options: PinOptions): ReadonlyArray<Finding> => {
   const root = packageJsons.find((pkg) => pkg.file === "package.json")

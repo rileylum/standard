@@ -45,7 +45,7 @@ describe("spec.workspace: packages:", () => {
     expect(read(`packages: ""`)).toEqual(NOTHING)
   })
 
-  it("packages: that isn't a list of non-empty strings is unreadable at the key's line; overrides are still read", () => {
+  it("packages: that isn't a list is unreadable at the key's line; overrides are still read", () => {
     expect(read("packages: apps/*")).toEqual({
       packages: [],
       overrides: [],
@@ -53,9 +53,24 @@ describe("spec.workspace: packages:", () => {
         { line: 1, text: "packages: apps/*", scope: "packages", reason: "packages: isn't a list of globs", kind: "not-globs" }
       ]
     })
-    expect(unreadableAt("packages:", "  - apps/*", "  - ''")).toEqual([[1, "packages", "packages: isn't a list of globs"]])
-    expect(unreadableAt("# root", "packages:", "  - [a]")).toEqual([[2, "packages", "packages: isn't a list of globs"]])
     expect(overridesAt("packages: apps/*", "overrides:", "  left-pad: ^1.0.0")).toEqual([["left-pad", "^1.0.0", 3]])
+  })
+
+  it("a packages: entry that isn't a non-empty string is unreadable at its own line, and no glob is read", () => {
+    const reason = "this packages: entry isn't a glob string"
+    expect(read("packages:", "  - apps/*", "  -", "  - libs/*")).toEqual({
+      packages: [],
+      overrides: [],
+      unreadable: [{ line: 3, text: "-", scope: "packages", reason, kind: "not-a-glob" }]
+    })
+    expect(unreadableAt("packages:", "  - apps/*", "  - ''")).toEqual([[3, "packages", reason]])
+    expect(unreadableAt("# root", "packages:", "  - [a]")).toEqual([[3, "packages", reason]])
+    // Every bad entry, an aliased one where the list names it.
+    expect(unreadableAt("v: &v 5", "packages: [", "  *v,", "  apps/*,", "  true", "]")).toEqual([
+      [3, "packages", reason],
+      [5, "packages", reason]
+    ])
+    expect(overridesAt("packages: [5]", "overrides:", "  left-pad: ^1.0.0")).toEqual([["left-pad", "^1.0.0", 3]])
   })
 })
 
@@ -231,13 +246,65 @@ describe("spec.workspace: a document it can't read", () => {
       unreadable: [{ line: 1, text: "- apps/*", scope: "document", reason: "the top level isn't a mapping", kind: "not-mapping" }]
     })
   })
+})
 
-  it("an alias that names no anchor, at the alias's line; one past the alias limit, at line 1", () => {
+/** Lists that each hold the one before ten times, so n of them take 10^n alias resolutions as the yaml package counts them. */
+const nested = (lists: number) =>
+  Array.from({ length: lists }, (_, n) => `l${n + 1}: &l${n + 1} [${Array.from({ length: 10 }, () => `*l${n}`).join(", ")}]`)
+
+describe("spec.workspace: aliases and merge keys it can't follow", () => {
+  it("an alias that names no anchor before it is invalid YAML, at the alias's line", () => {
     expect(unreadableAt("packages: [a]", "overrides: *nope")).toEqual([
       [2, "document", "Unresolved alias (the anchor must be set before the alias): nope"]
     ])
     expect(kindsAt("packages: [a]", "overrides: *nope")).toEqual([[2, "document", "parse"]])
-    expect(kindsAt("a: &x", "  <<: *x", "  b: 1.0.0")).toEqual([[1, "document", "alias-limit"]])
+    expect(kindsAt("a: 1.0.0", "overrides: *later", "later: &later {}")).toEqual([[2, "document", "parse"]])
+  })
+
+  it("a merge key that brings in anything but mappings is invalid YAML, at its line, as pnpm refuses it", () => {
+    expect(read("overrides:", "  a: 1.0.0", "  <<: foo")).toEqual({
+      packages: [],
+      overrides: [],
+      unreadable: [
+        { line: 3, text: "<<: foo", scope: "document", reason: "Merge sources must be maps or map aliases", kind: "parse" }
+      ]
+    })
+    expect(kindsAt("overrides:", "  <<:", "  a: 1.0.0")).toEqual([[2, "document", "parse"]])
+    expect(kindsAt("overrides:", "  a: 1.0.0", "  <<: [", "    { b: 1.0.0 },", "    foo", "  ]")).toEqual([[3, "document", "parse"]])
+    expect(kindsAt("v: &v 1.0.0", "catalog:", "  <<: *v")).toEqual([[3, "document", "parse"]])
+  })
+
+  it("101 aliases under a key check doesn't read are followed; more than 10 000 resolutions are not", () => {
+    const many = Array.from({ length: 101 }, (_, n) => `  p${n}: *v`)
+    expect(read("packages: [apps/*]", "v: &v 1.0.0", "catalog:", ...many)).toEqual({
+      packages: [{ glob: "apps/*", line: 1 }],
+      overrides: [],
+      unreadable: []
+    })
+    expect(read("l0: &l0 [x]", ...nested(3), "packages: *l0").unreadable).toEqual([])
+    expect(read("l0: &l0 [x]", ...nested(5), "packages: *l0")).toEqual({
+      packages: [],
+      overrides: [],
+      unreadable: [
+        {
+          line: 1,
+          text: "l0: &l0 [x]",
+          scope: "document",
+          reason: "its aliases and merge keys take more than 10 000 resolutions",
+          kind: "alias-limit"
+        }
+      ]
+    })
+    // Only the limit is the limit: an ordered map with one aliased key twice is invalid YAML, as pnpm refuses it.
+    expect(kindsAt("x: &x a", "y: !!omap [*x : 1, *x : 2]")).toEqual([[1, "document", "parse"]])
+  })
+
+  it("a mapping merged into itself, or into one of its values, never ends: past the limit, at the merge key's line", () => {
+    expect(unreadableAt("a: &x", "  <<: *x", "  b: 1.0.0")).toEqual([
+      [2, "document", "its aliases and merge keys take more than 10 000 resolutions"]
+    ])
+    expect(kindsAt("a: &x", "  <<: *x", "  b: 1.0.0")).toEqual([[2, "document", "alias-limit"]])
+    expect(kindsAt("a: &x", "  b:", "    <<: [*x]")).toEqual([[3, "document", "alias-limit"]])
   })
 })
 

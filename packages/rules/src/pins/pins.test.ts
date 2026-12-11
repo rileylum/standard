@@ -247,14 +247,24 @@ describe("pins.check: pnpm-workspace.yaml as pnpm reads it", () => {
     expect(check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("packages: [", "  apps/*", "]") })).toEqual([])
   })
 
+  it("101 aliases under catalog: give no finding", () => {
+    const many = Array.from({ length: 101 }, (_, n) => `  p${n}: *v`)
+    expect(check([withOverrides({})], {
+      typescript: TYPESCRIPT,
+      workspace: yaml("packages: [apps/*]", "v: &v 1.0.0", "catalog:", ...many)
+    })).toEqual([])
+  })
+})
+
+describe("pins.check: a pnpm-workspace.yaml it can't read", () => {
   it("packages: that isn't a list is one standard:unreadable-workspace error at its line, and overrides are still checked", () => {
     const alone = check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("packages: apps/*") })
     expect(alone.map((finding) => [`${finding.engine}:${finding.rule}`, finding.severity, finding.file, finding.line])).toEqual([
       ["standard:unreadable-workspace", "error", "pnpm-workspace.yaml", 1]
     ])
+    // Only packages: is unreadable, so the message doesn't say the overrides are.
     expect(alone[0]?.message).toBe(
-      "check can't read pnpm-workspace.yaml here, so it can't tell which folders are packages or what the file " +
-        "overrides: packages: isn't a list of globs"
+      "check can't read pnpm-workspace.yaml here, so it can't tell which folders are packages: packages: isn't a list of globs"
     )
     expect(alone[0]?.fix).toBe("Write packages: as a list of glob strings, as packages: [apps/*] or one - apps/* per line.")
     const both = check([withOverrides({})], {
@@ -270,11 +280,30 @@ describe("pins.check: pnpm-workspace.yaml as pnpm reads it", () => {
   it("a pnpm-workspace.yaml that isn't valid YAML is standard:unreadable-workspace at the parser's line, with its text", () => {
     const findings = check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("packages: []", "packages: []") })
     expect(findings.map((finding) => [finding.rule, finding.severity, finding.line])).toEqual([["unreadable-workspace", "error", 2]])
-    expect(findings[0]?.message).toContain("what the file overrides: Map keys must be unique")
+    expect(findings[0]?.message).toBe(
+      "check can't read pnpm-workspace.yaml here, so it can't tell which folders are packages or what the file " +
+        "overrides: Map keys must be unique"
+    )
+  })
+
+  it("each packages: entry that isn't a glob string is its own finding at its line, with its own fix", () => {
+    const entries = check([withOverrides({})], { typescript: TYPESCRIPT, workspace: yaml("packages:", "  - apps/*", "  -", "  - 5") })
+    expect(entries.map((finding) => [finding.rule, finding.severity, finding.line])).toEqual([
+      ["unreadable-workspace", "error", 3],
+      ["unreadable-workspace", "error", 4]
+    ])
+    expect(entries[0]?.message).toBe(
+      "check can't read pnpm-workspace.yaml here, so it can't tell which folders are packages: this packages: entry " +
+        "isn't a glob string"
+    )
+    expect(entries[0]?.fix).toBe("Write this entry as a glob string, such as apps/*, or remove it; pnpm refuses the file as it is too.")
   })
 
   it("each reason the file can't be read has its own fix", () => {
     expect(fixOf("packages: [")).toEqual(["Fix the YAML in pnpm-workspace.yaml at this line; pnpm refuses the file as it is too."])
+    expect(fixOf("overrides:", "  <<: foo", "  a: 1.0.0")).toEqual([
+      "Fix the YAML in pnpm-workspace.yaml at this line; pnpm refuses the file as it is too."
+    ])
     expect(fixOf("- apps/*")).toEqual([
       "Make pnpm-workspace.yaml one YAML mapping, with keys such as packages: and overrides:; pnpm refuses the file as it is too."
     ])
@@ -287,7 +316,7 @@ describe("pins.check: pnpm-workspace.yaml as pnpm reads it", () => {
     ])
     expect(fixOf("a: &x", "  <<: *x")).toEqual([
       "Use fewer aliases and merge keys in pnpm-workspace.yaml, writing repeated values out (check follows at most " +
-        "100), and never merge a mapping into itself."
+        "10 000, and nested ones multiply), and never merge a mapping into itself."
     ])
     expect(fixOf("? [overrides]", ": { left-pad: ^1.0.0 }")).toEqual([
       "Write each key of pnpm-workspace.yaml as a plain name, such as overrides:, not a list or mapping; pnpm turns " +

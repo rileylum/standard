@@ -24,11 +24,12 @@ The release script (`pnpm release`) refuses an engine bump with neither.
 
 ## 0.3.8 — 2026-12-11
 
-Since 0.3.7. One rule is new: `standard:unreadable-workspace`. Its error fires on a `pnpm-workspace.yaml` pnpm
-itself refuses, and on two shapes pnpm reads but no project writes (a list or mapping as a top-level key, more than
-100 alias resolutions), which `check` already rejected before; its warning fires on a file pnpm reads and fails
-nothing. So the version is a patch, as 0.3.1 was with `standard:worktree-import`. No other rule is stricter and no
-engine moved. One dependency is new: `yaml` (2.9.1, no dependencies of its own).
+Since 0.3.7. One rule is new: `standard:unreadable-workspace`. The error fires only on files pnpm refuses, or past
+10 000 alias resolutions (as the `yaml` package counts them: an alias inside an aliased value multiplies). One shape
+apart: a list or mapping as a top-level key, which pnpm turns into text and `check` already rejected before. The
+warning fires on a file pnpm reads and fails nothing. So the version is a patch, as 0.3.1 was with
+`standard:worktree-import`. No other rule is stricter and no engine moved. One dependency is new: `yaml` (2.9.1, no
+dependencies of its own).
 
 - Check: `check` reads the root `pnpm-workspace.yaml` with the `yaml` package instead of two line readers. A
   `packages:` flow list over several lines, a comment inside a flow list, flow-style `overrides`, anchors, aliases and
@@ -37,9 +38,9 @@ engine moved. One dependency is new: `yaml` (2.9.1, no dependencies of its own).
   `overrides:` is read as absent, as pnpm reads it.
 - New `standard:unreadable-workspace` (error, can't be baselined): a `pnpm-workspace.yaml` that isn't valid YAML,
   isn't one mapping, writes a key twice, or whose `packages:` isn't a list of globs. Before, a `packages:` check
-  couldn't read exempted no package root, with nothing naming the file. Fix steps: run `pnpm check` before
-  upgrading; for each finding, do what its fix says (the rule's doc lists one per reason): most often, make the file
-  one mapping with `packages:` a list of glob strings (`packages: [apps/*]`), as pnpm requires.
+  couldn't read exempted no package root, with nothing naming the file. Fix steps: after upgrading, run `pnpm check`;
+  for each finding, do what its fix says (the rule's doc lists one per reason): most often, make the file one mapping
+  with `packages:` a list of glob strings (`packages: [apps/*]`), as pnpm requires.
 - The same rule, as a warning, names a `packages:` glob check can't match (it reads `*`, `?`, `**` and `{a,b}`). The
   glob still exempts no package root, as before.
 

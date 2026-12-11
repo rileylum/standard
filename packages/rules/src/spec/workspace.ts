@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { isAlias, isMap, isNode, isScalar, isSeq, LineCounter, parseDocument, visit } from "yaml"
-import type { Document, Node, Pair, YAMLMap, YAMLSeq } from "yaml"
+import type { Alias, Document, Node, Pair, YAMLMap, YAMLSeq } from "yaml"
 import { overriddenName } from "./overrides.ts"
 import type { Override } from "./overrides.ts"
 
@@ -22,8 +22,8 @@ interface Unreadable {
   /** The source line at line, trimmed. */
   readonly text: string
   /**
-   * "document": the file itself, so nothing else is read. "packages": the packages: value (overrides are still read).
-   * "entry": overrides: as a whole, or one override.
+   * "document": the file itself, so nothing else is read. "packages": the packages: value or one of its entries
+   * (overrides are still read). "entry": overrides: as a whole, or one override.
    */
   readonly scope: "entry" | "packages" | "document"
   /** For "document" and "packages": what is wrong (the parser's error text, or a fixed phrase). */
@@ -33,9 +33,10 @@ interface Unreadable {
 }
 
 /**
- * Why a document or its packages: can't be read: invalid YAML (an alias that names no anchor included), a top level
- * that isn't a mapping, a second document, a key written twice, more aliases than check follows, a key that isn't a
- * name (a list or mapping as a key), or packages: that isn't a list of globs.
+ * Why a document or its packages: can't be read: invalid YAML (an alias that names no anchor, or a merge key that brings
+ * in anything but mappings, included), a top level that isn't a mapping, a second document, a key written twice, more
+ * aliases than check follows, a key that isn't a name (a list or mapping as a key), packages: that isn't a list, or an
+ * entry of it that isn't a glob string.
  */
 export type UnreadableKind =
   | "parse"
@@ -45,6 +46,7 @@ export type UnreadableKind =
   | "alias-limit"
   | "unnamed-key"
   | "not-globs"
+  | "not-a-glob"
 
 /** What check reads from a pnpm-workspace.yaml. */
 export interface Workspace {
@@ -56,15 +58,20 @@ export interface Workspace {
   readonly unreadable: ReadonlyArray<Unreadable>
 }
 
-/** The source and its line counter, which turns a node's offset into its line. */
+/** The source, its line counter (which turns a node's offset into its line) and the nodes its aliases name. */
 interface Source {
   readonly doc: Document.Parsed
   readonly lines: ReadonlyArray<string>
   readonly counter: LineCounter
+  /** Each alias in document order and the node it names; undefined for one that names no anchor before it. */
+  readonly targets: ReadonlyMap<Alias, Written>
 }
 
-/** Merge keys and aliases past this many are refused, as the yaml package's default refuses an alias bomb. */
-const MAX_ALIAS_COUNT = 100
+/**
+ * The alias and merge-key resolutions check follows, as the yaml package counts them (its maxAliasCount, where an alias
+ * inside an aliased value multiplies): more than a project writes, few enough to stop an alias bomb.
+ */
+const MAX_ALIAS_COUNT = 10_000
 
 const lineAt = (source: Source, offset: number | undefined): number =>
   offset === undefined ? 1 : source.counter.linePos(offset).line
@@ -113,8 +120,28 @@ const partOf = (pair: Pair, part: "key" | "value"): Written => {
 /** A sequence's items as nodes. */
 const itemsOf = (seq: YAMLSeq): ReadonlyArray<Written> => seq.items.map((item) => (isNode(item) ? item : undefined))
 
+/**
+ * The node each alias names: the last one before it with its anchor. One pass finds them all; the yaml package's own
+ * resolve walks the document again for each alias, seconds for a file with thousands.
+ */
+const targetsOf = (doc: Document.Parsed): ReadonlyMap<Alias, Written> => {
+  const anchored = new Map<string, Node>()
+  const targets = new Map<Alias, Written>()
+  visit(doc, {
+    Alias: (_key, alias) => {
+      targets.set(alias, anchored.get(alias.source))
+    },
+    Value: (_key, node) => {
+      if (node.anchor !== undefined) {
+        anchored.set(node.anchor, node)
+      }
+    }
+  })
+  return targets
+}
+
 /** A node with an alias followed to the node it names; undefined for none, or an alias that names no anchor. */
-const resolved = (source: Source, node: Written): Written => (isAlias(node) ? node.resolve(source.doc) : node)
+const resolved = (source: Source, node: Written): Written => (isAlias(node) ? source.targets.get(node) : node)
 
 const offsetOf = (node: Written): number | undefined => node?.range?.[0]
 
@@ -131,46 +158,46 @@ type Entries = { readonly entries: ReadonlyArray<Entry> } | { readonly duplicate
 
 const DUPLICATE = "Map keys must be unique"
 
-/** The mappings a merge key's value brings in, in order: one mapping, or a list of them. */
-const mergedMaps = (source: Source, pair: Pair): ReadonlyArray<YAMLMap> => {
+/** What a merge key's value brings in, in order: one node, or each of a list; all mappings once aliasProblem finds none. */
+const mergedNodes = (source: Source, pair: Pair): ReadonlyArray<Written> => {
   const value = resolved(source, partOf(pair, "value"))
-  const from = isSeq(value) ? itemsOf(value).map((item) => resolved(source, item)) : [value]
-  return from.filter((node): node is YAMLMap => isMap(node))
+  return isSeq(value) ? itemsOf(value).map((item) => resolved(source, item)) : [value]
 }
 
-/** Where an entry with this key already stands among entries; -1 for none, and always for a key that isn't a name. */
-const indexOf = (entries: ReadonlyArray<Entry>, key: string | undefined): number =>
-  key === undefined ? -1 : entries.findIndex((entry) => entry.key === key)
+const isMapping = (node: Written): node is YAMLMap => isMap(node)
+
+/** What tells an entry from the others in its mapping: its key's text, or its pair for a key that isn't a name. */
+type Id = string | Pair
+
+const idOf = ({ key, pair }: Entry): Id => key ?? pair
 
 /** Brings in a merge key's mappings, each key unless one already holds it; the first key written twice in them, if any. */
-const merge = (source: Source, entries: Array<Entry>, pair: Pair): Pair | undefined => {
-  for (const merged of mergedMaps(source, pair)) {
+const merge = (source: Source, entries: Map<Id, Entry>, pair: Pair): Pair | undefined => {
+  for (const merged of mergedNodes(source, pair).filter(isMapping)) {
     const inner = entriesOf(source, merged)
     if ("duplicate" in inner) {
       return inner.duplicate
     }
-    entries.push(...inner.entries.filter((entry) => indexOf(entries, entry.key) === -1))
+    for (const entry of inner.entries) {
+      if (!entries.has(idOf(entry))) {
+        entries.set(idOf(entry), entry)
+      }
+    }
   }
   return undefined
 }
 
 /**
- * Puts a key written in the mapping in place: in a merged key's place when it replaces one, else at the end; the pair
- * back if the mapping already wrote a key with its text.
+ * Puts a key written in the mapping in place: in a merged key's place when it replaces one (a Map keeps the place of a
+ * key it holds), else at the end; the pair back if the mapping already wrote a key with its text.
  */
-const place = (entries: Array<Entry>, own: Set<string>, entry: Entry): Pair | undefined => {
-  if (entry.key !== undefined && own.has(entry.key)) {
+const place = (entries: Map<Id, Entry>, own: Set<Id>, entry: Entry): Pair | undefined => {
+  const id = idOf(entry)
+  if (own.has(id)) {
     return entry.pair
   }
-  if (entry.key !== undefined) {
-    own.add(entry.key)
-  }
-  const index = indexOf(entries, entry.key)
-  if (index === -1) {
-    entries.push(entry)
-  } else {
-    entries[index] = entry
-  }
+  own.add(id)
+  entries.set(id, entry)
   return undefined
 }
 
@@ -180,8 +207,8 @@ const place = (entries: Array<Entry>, own: Set<string>, entry: Entry): Pair | un
  * a merged one replaces it in place. Keys that aren't names are each their own entry.
  */
 const entriesOf = (source: Source, map: YAMLMap): Entries => {
-  const entries: Array<Entry> = []
-  const own = new Set<string>()
+  const entries = new Map<Id, Entry>()
+  const own = new Set<Id>()
   for (const pair of map.items) {
     const duplicate = isMergeKey(partOf(pair, "key"))
       ? merge(source, entries, pair)
@@ -190,7 +217,7 @@ const entriesOf = (source: Source, map: YAMLMap): Entries => {
       return { duplicate }
     }
   }
-  return { entries }
+  return { entries: [...entries.values()] }
 }
 
 const pairOffset = (pair: Pair): number | undefined => offsetOf(partOf(pair, "key")) ?? offsetOf(partOf(pair, "value"))
@@ -207,25 +234,32 @@ const keyOf = (source: Source, key: Written): string | undefined => {
 const isEmpty = (node: Written): boolean => node === undefined || (isScalar(node) && !node.value)
 
 const NOT_GLOBS = "packages: isn't a list of globs"
+const NOT_A_GLOB = "this packages: entry isn't a glob string"
 
-/** The packages: globs, or the key's line unreadable when it isn't a list of non-empty strings, as pnpm requires. */
+/** One packages: glob, or the entry's own line unreadable when it isn't a non-empty string, as pnpm requires. */
+const globOf = (source: Source, item: Written): Glob | Unreadable => {
+  const node = resolved(source, item)
+  return isScalar(node) && isText(node.value) && node.value !== ""
+    ? { glob: node.value, line: lineAt(source, offsetOf(node)) }
+    : unreadableAt(source, "packages", { offset: offsetOf(item), reason: NOT_A_GLOB, kind: "not-a-glob" })
+}
+
+/**
+ * The packages: globs. A value that isn't a list is unreadable at the key's line, and each entry that isn't a glob at its
+ * own; either way pnpm refuses the file, so no glob is read.
+ */
 const packagesOf = (source: Source, pair: Pair | undefined): Pick<Workspace, "packages" | "unreadable"> => {
   const value = pair === undefined ? undefined : resolved(source, partOf(pair, "value"))
   if (pair === undefined || isEmpty(value)) {
     return { packages: [], unreadable: [] }
   }
-  const items = isSeq(value) ? itemsOf(value).map((item) => resolved(source, item)) : []
-  const globs = items.flatMap((item) =>
-    isScalar(item) && isText(item.value) && item.value !== ""
-      ? [{ glob: item.value, line: lineAt(source, offsetOf(item)) }]
-      : []
-  )
-  return isSeq(value) && globs.length === items.length
-    ? { packages: globs, unreadable: [] }
-    : {
-      packages: [],
-      unreadable: [unreadableAt(source, "packages", { offset: offsetOf(partOf(pair, "key")), reason: NOT_GLOBS, kind: "not-globs" })]
-    }
+  if (!isSeq(value)) {
+    const problem: Problem = { offset: offsetOf(partOf(pair, "key")), reason: NOT_GLOBS, kind: "not-globs" }
+    return { packages: [], unreadable: [unreadableAt(source, "packages", problem)] }
+  }
+  const read = itemsOf(value).map((item) => globOf(source, item))
+  const unreadable = read.filter((entry): entry is Unreadable => "scope" in entry)
+  return { packages: unreadable.length > 0 ? [] : read.filter((entry): entry is Glob => "glob" in entry), unreadable }
 }
 
 /** One override, or its key's line unreadable when its key isn't a name or its value isn't a string. */
@@ -260,41 +294,63 @@ const overridesOf = (source: Source, pair: Pair | undefined): Pick<Workspace, "o
   }
 }
 
-/** The first alias that names no anchor before it, if any: pnpm refuses the file then. */
-const unresolvedAlias = (source: Source): { readonly offset: number | undefined; readonly name: string } | undefined => {
-  let found: { readonly offset: number | undefined; readonly name: string } | undefined
+/** The first alias that names no anchor before it, if any: invalid YAML, as pnpm reads it. */
+const unresolvedProblem = (source: Source): Problem | undefined => {
+  const unresolved = [...source.targets].find(([, node]) => node === undefined)?.[0]
+  return unresolved === undefined
+    ? undefined
+    : {
+      offset: offsetOf(unresolved),
+      reason: `Unresolved alias (the anchor must be set before the alias): ${unresolved.source}`,
+      kind: "parse"
+    }
+}
+
+const BAD_MERGE = "Merge sources must be maps or map aliases"
+const PAST_LIMIT = "its aliases and merge keys take more than 10 000 resolutions"
+
+/**
+ * Why a merge key can't be followed, if it can't, given the nodes it sits in (path): it brings in one of them, which
+ * never ends and so is past any limit, or something that isn't a mapping (invalid YAML, as pnpm reads it).
+ */
+const mergeProblem = (source: Source, pair: Pair, path: ReadonlyArray<Document | Node | Pair>): Problem | undefined => {
+  const brought = mergedNodes(source, pair)
+  if (brought.some((node) => node !== undefined && path.includes(node))) {
+    return { offset: pairOffset(pair), reason: PAST_LIMIT, kind: "alias-limit" }
+  }
+  return brought.every(isMapping) ? undefined : { offset: pairOffset(pair), reason: BAD_MERGE, kind: "parse" }
+}
+
+/** The first merge key in the document that can't be followed, if any. */
+const firstMergeProblem = (source: Source): Problem | undefined => {
+  let found: Problem | undefined
   visit(source.doc, {
-    Alias: (_key, node) => {
-      if (node.resolve(source.doc) !== undefined) {
-        return undefined
-      }
-      found = { offset: node.range?.[0], name: node.source }
-      return visit.BREAK
+    Pair: (_key, pair, path) => {
+      found = isMergeKey(partOf(pair, "key")) ? mergeProblem(source, pair, path) : undefined
+      return found === undefined ? undefined : visit.BREAK
     }
   })
   return found
 }
 
 /**
- * Why aliases can't be followed, if they can't: one that names no anchor (invalid YAML, as pnpm reads it), or more
- * alias and merge-key resolutions than the limit (a mapping merged into itself never ends, so it hits the limit too).
+ * More alias and merge-key resolutions than the limit, if so. The yaml package throws a ReferenceError for that alone,
+ * without saying which alias passed the limit, so it is at line 1; any other error is the file's, as a parser's is.
  */
-const aliasProblem = (source: Source): Problem | undefined => {
-  const unresolved = unresolvedAlias(source)
-  if (unresolved !== undefined) {
-    return {
-      offset: unresolved.offset,
-      reason: `Unresolved alias (the anchor must be set before the alias): ${unresolved.name}`,
-      kind: "parse"
-    }
-  }
+const limitProblem = (source: Source): Problem | undefined => {
   try {
     source.doc.toJS({ maxAliasCount: MAX_ALIAS_COUNT, mapAsMap: true })
     return undefined
   } catch (error) {
-    return { offset: undefined, reason: error instanceof Error ? error.message : String(error), kind: "alias-limit" }
+    return error instanceof ReferenceError
+      ? { offset: undefined, reason: PAST_LIMIT, kind: "alias-limit" }
+      : { offset: undefined, reason: error instanceof Error ? error.message : String(error), kind: "parse" }
   }
 }
+
+/** Why aliases and merge keys can't be followed, if they can't. With none, each merge key brings in mappings, and ends. */
+const aliasProblem = (source: Source): Problem | undefined =>
+  unresolvedProblem(source) ?? firstMergeProblem(source) ?? limitProblem(source)
 
 /** The kind of a parser error, by its code; any other code is invalid YAML. */
 const ERROR_KINDS = new Map<string, UnreadableKind>([
@@ -330,18 +386,19 @@ const topLevel = (source: Source, top: YAMLMap): ReadonlyMap<string, Pair> | Pro
 const isProblem = (read: object): read is Problem => "kind" in read
 
 /**
- * Reads a pnpm-workspace.yaml as pnpm does (YAML 1.2 with merge keys). Invalid YAML, a second document, an alias
- * that can't be followed, a top level that isn't a mapping, a top-level key that isn't a name, or a key written twice
- * (at the top level or in overrides:) makes the whole document unreadable at its line; then nothing else is read. A
- * packages: that isn't a list of non-empty strings is unreadable, and overrides are still read; overrides: that isn't
- * a mapping, or an override whose key isn't a name or whose value isn't a string, is an unreadable entry. An empty or
- * falsy packages: or overrides: is absent, as pnpm reads it. A lone CR ends a line, as pnpm reads it.
+ * Reads a pnpm-workspace.yaml as pnpm does (YAML 1.2 with merge keys). Invalid YAML, a second document, an alias or
+ * merge key that can't be followed, a top level that isn't a mapping, a top-level key that isn't a name, or a key
+ * written twice (at the top level or in overrides:) makes the whole document unreadable at its line; then nothing else
+ * is read. A packages: that isn't a list, or an entry of it that isn't a non-empty string, is unreadable at its line,
+ * and overrides are still read; overrides: that isn't a mapping, or an override whose key isn't a name or whose value
+ * isn't a string, is an unreadable entry. An empty or falsy packages: or overrides: is absent, as pnpm reads it. A lone
+ * CR ends a line, as pnpm reads it.
  */
 export const workspace = (written: string): Workspace => {
   const text = written.replaceAll(/\r(?!\n)/gu, "\n")
   const counter = new LineCounter()
   const doc = parseDocument(text, { merge: true, lineCounter: counter, prettyErrors: false })
-  const source: Source = { doc, lines: text.replace(/^﻿/u, "").split(/\r?\n/u), counter }
+  const source: Source = { doc, lines: text.replace(/^﻿/u, "").split(/\r?\n/u), counter, targets: targetsOf(doc) }
   const problem = documentProblem(source)
   if (problem !== undefined) {
     return documentUnreadable(source, problem)
