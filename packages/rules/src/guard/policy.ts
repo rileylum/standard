@@ -37,6 +37,8 @@ export const OWNS_MESSAGE = "a slice's Owns is set by its design"
 
 const GIT_MESSAGE = "it is git's own: change it only with git commands"
 
+const CONFIG_MESSAGE = "config is part of the standard's gate"
+
 const generated = (globs: ReadonlyArray<string>, tool: string): PolicyClass => ({
   name: "Generated",
   globs,
@@ -54,6 +56,11 @@ const EVERYTHING_ELSE: PolicyClass = {
 /** The classes in order; classify takes the first that matches. */
 const POLICY: ReadonlyArray<PolicyClass> = [
   { name: "Git", globs: ["**/.git", "**/.git/**"], rule: "never", message: GIT_MESSAGE },
+  // GitHub's config, all of the root's .github/: its workflows are the CI that judges every change, so a session can't
+  // weaken the gate that checks its own work. Config, in an entry of its own before Generated: a committed action's
+  // dist/ is code CI runs, and Stop lets Generated paths through. The rest of Config stays below, where
+  // **/package.json can't catch Generated paths such as node_modules.
+  { name: "Config", globs: [".github/**"], rule: "owned", message: CONFIG_MESSAGE },
   generated([".standard/fallow*.json"], "pnpm check"),
   generated(["pnpm-lock.yaml", "**/node_modules/**"], "pnpm install"),
   generated(["**/dist/**", "**/*.tsbuildinfo"], "pnpm build"),
@@ -69,8 +76,7 @@ const POLICY: ReadonlyArray<PolicyClass> = [
   {
     name: "Config",
     // pnpm's own config (.npmrc can swap the shell scripts run in), and what hides files: git's ignore files, and
-    // the .ignore files tools that walk the tree (fallow among them) obey. And GitHub's, all of the root's .github/:
-    // its workflows are the CI that judges every change, so a session can't weaken the gate that checks its own work.
+    // the .ignore files tools that walk the tree (fallow among them) obey. GitHub's .github/ is Config too, above.
     globs: [
       "**/package.json",
       "pnpm-workspace.yaml",
@@ -79,11 +85,10 @@ const POLICY: ReadonlyArray<PolicyClass> = [
       "**/.npmrc",
       "**/.pnpmfile.cjs",
       "**/.gitignore",
-      "**/.ignore",
-      ".github/**"
+      "**/.ignore"
     ],
     rule: "owned",
-    message: "config is part of the standard's gate"
+    message: CONFIG_MESSAGE
   },
   {
     name: "Guard wiring",
