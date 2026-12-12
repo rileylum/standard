@@ -242,7 +242,8 @@ export const worstFirst = (
 const encodeOutput = Schema.encodeSync(Schema.Struct({
   findings: Schema.Array(Finding),
   slack: Schema.Array(Slack),
-  complexity: Schema.optionalKey(Schema.Array(FunctionComplexity))
+  complexity: Schema.optionalKey(Schema.Array(FunctionComplexity)),
+  complexityUnavailable: Schema.optionalKey(Schema.String)
 }))
 
 interface RenderOptions {
@@ -252,6 +253,10 @@ interface RenderOptions {
   readonly slack?: ReadonlyArray<Slack>
   /** The functions --complexity lists, worst first; left out when it wasn't asked for, which prints nothing. */
   readonly complexity?: ReadonlyArray<FunctionComplexity>
+  /** Why --complexity has no list to give: json says it in the list's place; human output leaves it to stderr. */
+  readonly complexityUnavailable?: string
+  /** The run covers only the changed files (--affected), so an empty complexity list says that of them alone. */
+  readonly affected?: boolean
 }
 
 const slackLine = ({ allowed, file, found, rule }: Slack): string =>
@@ -265,9 +270,9 @@ const complexityLine = ({ cognitive, cyclomatic, file, line, lines, name, nestin
   `  ${printable(file, false)}:${line} ${printable(name, false)} — cognitive ${cognitive}, cyclomatic ${cyclomatic}, ` +
   `nesting ${nesting}, ${lines} lines`
 
-const complexityBlock = (functions: ReadonlyArray<FunctionComplexity>): string =>
+const complexityBlock = (functions: ReadonlyArray<FunctionComplexity>, affected: boolean): string =>
   functions.length === 0
-    ? "No functions to measure."
+    ? affected ? "No functions in the changed files." : "No functions to measure."
     : [
       `Most complex functions (advice, not a gate; --format json lists all ${functions.length}):`,
       ...functions.slice(0, MOST_COMPLEX).map(complexityLine)
@@ -287,16 +292,18 @@ const humanBlocks = (findings: ReadonlyArray<Finding>, options: RenderOptions): 
 /**
  * Human output is one block per error, then the warnings as one line per rule (or one block each, with warnings),
  * then a count, then a note per pair of baseline slack, then the most complex functions when complexity is given; json
- * is `{ "findings": [...], "slack": [...] }`, every finding in full, with every function under "complexity" when given.
+ * is `{ "findings": [...], "slack": [...] }`, every finding in full, with every function under "complexity" when given,
+ * or the reason there is no list under "complexityUnavailable".
  */
 export const render = (findings: ReadonlyArray<Finding>, format: "human" | "json", options: RenderOptions = {}): string => {
   const slack = options.slack ?? []
-  const { complexity } = options
+  const { complexity, complexityUnavailable } = options
   if (format === "json") {
-    const output = complexity === undefined ? { findings, slack } : { findings, slack, complexity }
-    return `${JSON.stringify(encodeOutput(output), null, 2)}\n`
+    const list = complexity === undefined ? {} : { complexity }
+    const unavailable = complexityUnavailable === undefined ? {} : { complexityUnavailable }
+    return `${JSON.stringify(encodeOutput({ findings, slack, ...list, ...unavailable }), null, 2)}\n`
   }
   const notes = slack.length === 0 ? [] : [slack.map(slackLine).join("\n")]
-  const advice = complexity === undefined ? [] : [complexityBlock(complexity)]
+  const advice = complexity === undefined ? [] : [complexityBlock(complexity, options.affected === true)]
   return [...humanBlocks(findings, options), ...notes, ...advice].join("\n\n") + "\n"
 }

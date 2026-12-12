@@ -249,6 +249,20 @@ describe("render: complexity", () => {
     expect(render([], "human", { complexity: [] })).toBe("0 errors, 0 warnings\n\nNo functions to measure.\n")
   })
 
+  it("human: under --affected, an empty list says it's the changed files that have none", () => {
+    expect(render([], "human", { complexity: [], affected: true })).toBe(
+      "0 errors, 0 warnings\n\nNo functions in the changed files.\n"
+    )
+  })
+
+  it("a list that couldn't be read: json gives the reason in its place, human output nothing", () => {
+    const options = { complexityUnavailable: "fallow health exited 2: no config" }
+    expect(render([], "json", options)).toBe(
+      "{\n  \"findings\": [],\n  \"slack\": [],\n  \"complexityUnavailable\": \"fallow health exited 2: no config\"\n}\n"
+    )
+    expect(render([], "human", options)).toBe("0 errors, 0 warnings\n")
+  })
+
   it(String.raw`human: control characters in a file or function name print as \xNN`, () => {
     const out = render([], "human", { complexity: [row({ file: "src/a\u001b[2J.ts", name: "f\u0007\n" })] })
     expect(out).toContain(String.raw`  src/a\x1b[2J.ts:1 f\x07\x0a — cognitive 0`)
