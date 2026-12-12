@@ -6,6 +6,7 @@ import {
   apply,
   BASELINE_FILE,
   baselinable,
+  BaseWorkspaceUnreadable,
   decode,
   empty,
   encode,
@@ -334,6 +335,14 @@ describe("standardVersionAt: overrides (R18)", () => {
       const exact = { name: "app", devDependencies: { "@standard/rules": "0.1.0" } }
       const inRange = { ...exact, pnpm: { overrides: { "@standard/rules@^0.1.0": "0.2.0", "@standard/rules@0.0.9": "0.0.9" } } }
       expect(yield* atWith(JSON.stringify(inRange), undefined)).toEqual(Option.some("0.2.0"))
+    }))
+
+  it.effect("a pnpm-workspace.yaml check can't read there fails at its line, and never gives the declared version", () =>
+    Effect.gen(function*() {
+      const yaml = `# the apps\npackages: apps/*\noverrides:\n  "@standard/rules": "${TAG("0.2.0")}"\n`
+      const error = yield* Effect.flip(atWith(consumer(TAG("0.1.0")), yaml))
+      expect(error).toBeInstanceOf(BaseWorkspaceUnreadable)
+      expect(error).toMatchObject({ line: 2, reason: "packages: isn't a list of globs" })
     }))
 })
 

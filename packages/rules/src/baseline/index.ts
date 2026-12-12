@@ -5,6 +5,7 @@ import type { Finding, Slack } from "../findings/index.ts"
 import { Files, Git } from "../platform/index.ts"
 import type { FileError, GitFailed } from "../platform/index.ts"
 import { effectiveOverrides, installedSpec, parse as parseSpec, workspace } from "../spec/index.ts"
+import type { Workspace } from "../spec/index.ts"
 
 /** Where a consumer's baseline lives, relative to its root. */
 export const BASELINE_FILE = ".standard/baseline.json"
@@ -49,6 +50,15 @@ export class AdrRequired extends Schema.TaggedError<AdrRequired>()("AdrRequired"
 export class AdrMissing extends Schema.TaggedError<AdrMissing>()("AdrMissing", {
   adr: Schema.String,
   message: Schema.String
+}) {}
+
+/**
+ * The base ref's pnpm-workspace.yaml, or its packages:, can't be read, at this line of it. Its overrides may set the
+ * standard's version there, so that version isn't known.
+ */
+export class BaseWorkspaceUnreadable extends Schema.TaggedError<BaseWorkspaceUnreadable>()("BaseWorkspaceUnreadable", {
+  line: Schema.Int,
+  reason: Schema.String
 }) {}
 
 /**
@@ -278,6 +288,20 @@ export const growth = (
     })
   )
 
+/**
+ * The standard:baseline-growth warning of a run that skips the growth check, because the base's pnpm-workspace.yaml
+ * can't be read: which rules are new since the base depends on the standard's version there.
+ */
+export const growthUnchecked = ({ line, reason }: BaseWorkspaceUnreadable): Finding => ({
+  engine: "standard",
+  rule: "baseline-growth",
+  file: BASELINE_FILE,
+  severity: "warning",
+  message: "baseline growth not checked: the base's pnpm-workspace.yaml can't be read",
+  fix: `Compare ${BASELINE_FILE} with the base's by hand: no count may be higher, except for a rule this change's upgrade ` +
+    `of the standard adds. check does it again once the base's pnpm-workspace.yaml can be read (line ${line}: ${reason}).`
+})
+
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/
 
 const compareVersions = (a: string, b: string): number => {
@@ -323,18 +347,31 @@ const PackageJson = Schema.fromJsonString(Schema.Struct({
 }))
 
 /**
+ * The overrides in the base ref's pnpm-workspace.yaml, given its text; none without the file. Fails when the file or its
+ * packages: can't be read; an override that can't be is left out.
+ */
+const overridesAt = (text: Option.Option<string>): Effect.Effect<Workspace["overrides"], BaseWorkspaceUnreadable> => {
+  const { overrides, unreadable } = workspace(Option.getOrElse(text, () => ""))
+  const problem = unreadable.find((entry) => entry.scope !== "entry")
+  return problem === undefined
+    ? Effect.succeed(overrides)
+    : Effect.fail(new BaseWorkspaceUnreadable({ line: problem.line, reason: problem.reason ?? problem.text }))
+}
+
+/**
  * The standard version the consumer root used at ref, from its package.json there: a spec that names a version (an
  * exact "X.Y.Z", an npm alias at one, or a git `vX.Y.Z` tag anywhere in its fragment) gives that version, read by
  * the parser the pin check uses; @standard/rules itself (the repo checking its own package) gives its version at
  * ref; any other spec, such as workspace:*, gives installed, so no rule counts as new; no dependency, or no
  * package.json, gives none. When an override that pnpm applies replaces the spec (package.json's pnpm.overrides or
- * resolutions, else pnpm-workspace.yaml's overrides), the version is read from the override instead (R18).
+ * resolutions, else pnpm-workspace.yaml's overrides), the version is read from the override instead (R18); a
+ * pnpm-workspace.yaml that can't be read there fails, since the version isn't known.
  */
 export const standardVersionAt = Effect.fnUntraced(function*(
   root: string,
   ref: string,
   installed: string
-): Effect.fn.Return<Option.Option<string>, GitFailed | BaselineInvalid, Git> {
+): Effect.fn.Return<Option.Option<string>, GitFailed | BaselineInvalid | BaseWorkspaceUnreadable, Git> {
   const git = yield* Git
   const text = yield* git.show(root, ref, "package.json")
   if (Option.isNone(text)) {
@@ -350,8 +387,7 @@ export const standardVersionAt = Effect.fnUntraced(function*(
   if (declared === undefined) {
     return Option.none()
   }
-  const workspaceText = yield* git.show(root, ref, "pnpm-workspace.yaml")
-  const fromWorkspace = Option.match(workspaceText, { onNone: () => [], onSome: (text) => workspace(text).overrides })
+  const fromWorkspace = yield* overridesAt(yield* git.show(root, ref, "pnpm-workspace.yaml"))
   const spec = installedSpec(effectiveOverrides(manifest, fromWorkspace), PACKAGE, declared)
   if (spec === undefined) {
     return Option.none()

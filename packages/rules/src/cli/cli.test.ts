@@ -1,9 +1,9 @@
 import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Option, Ref } from "effect"
-import { BaselineInvalid } from "../baseline/index.ts"
+import { BASELINE_FILE, BaselineInvalid, encode } from "../baseline/index.ts"
 import { MissingCatalogEntry } from "../catalog/index.ts"
-import { EngineFailed, TsconfigInvalid, TsconfigMissing, Unsupported } from "../findings/index.ts"
+import { EngineFailed, exitCode, TsconfigInvalid, TsconfigMissing, Unsupported } from "../findings/index.ts"
 import type { EngineContext, Finding } from "../findings/index.ts"
 import { MapInvalid, MapMissing } from "../map/index.ts"
 import { NotAGitRepo } from "../affected/index.ts"
@@ -205,6 +205,66 @@ describe("pipeline: what stops it before any engine runs", () => {
         expect(error._tag).toBe("AffectedBaseMissing")
         expect(yield* Ref.get(calls)).toEqual([])
       })).pipe(Effect.provide(platform({ noMergeBase: true }))))
+})
+
+const DECLARED = `{ "devDependencies": { "@standard/rules": "0.1.0" } }\n`
+const OVERRIDDEN = `overrides:\n  "@standard/rules": 0.3.7\n`
+
+/**
+ * What the growth check finds when the baseline holds a count the base's doesn't, for a rule new in 0.2.0, given the
+ * base's pnpm-workspace.yaml and package.json.
+ */
+const growthOver = (yaml: string, packageJson = DECLARED) =>
+  withEngine([finding("warning", "src/a.ts", 1)], (d) =>
+    pipeline(options({ failOnBaselineGrowth: true }), d)).pipe(Effect.map(({ findings }) => findings), Effect.provide(platform({
+      files: {
+        [`${DOCS}/rules/fake/warning.md`]: doc("fake:warning").replace("since: 0.1.0", "since: 0.2.0"),
+        [`${ROOT}/${ADR}`]: "# why\n",
+        [`${ROOT}/${BASELINE_FILE}`]: encode({
+          version: 1,
+          counts: { "fake:warning": { "src/a.ts": 1 } },
+          adrs: { "fake:warning": ADR }
+        })
+      },
+      atBase: { "package.json": packageJson, "pnpm-workspace.yaml": yaml }
+    })))
+
+const GROWTH = expect.objectContaining({ rule: "baseline-growth", severity: "error" })
+
+/** The one finding when growth isn't checked: the fix ends with the base's line and why it can't be read. */
+const unchecked = (why: string) => [{
+  engine: "standard",
+  rule: "baseline-growth",
+  file: BASELINE_FILE,
+  severity: "warning",
+  message: "baseline growth not checked: the base's pnpm-workspace.yaml can't be read",
+  fix: "Compare .standard/baseline.json with the base's by hand: no count may be higher, except for a rule this change's " +
+    `upgrade of the standard adds. check does it again once the base's pnpm-workspace.yaml can be read (${why}).`,
+  doc: "node_modules/@standard/rules/docs/rules/standard/baseline-growth.md",
+  adr: "node_modules/@standard/rules/docs/adr/testing.md"
+}]
+
+describe("pipeline: baseline growth when the base's pnpm-workspace.yaml can't be read", () => {
+  it.effect("one warning says growth isn't checked, rather than count the rule as new; a base it reads is checked", () =>
+    Effect.gen(function*() {
+      expect(yield* growthOver(`packages: [apps/*] # note\n${OVERRIDDEN}`)).toEqual([GROWTH])
+      const unread = yield* growthOver(`packages: [apps/*]# note\n${OVERRIDDEN}`)
+      expect(unread).toEqual(unchecked("line 1: Comments must be separated from other tokens by white space characters"))
+      expect(exitCode(unread)).toBe(0)
+      // The same when only its packages: can't be read.
+      expect(yield* growthOver(`# the apps\npackages: apps/*\n${OVERRIDDEN}`)).toEqual(
+        unchecked("line 2: packages: isn't a list of globs")
+      )
+    }))
+
+  it.effect("growth is checked when the base's version is known all the same", () =>
+    Effect.gen(function*() {
+      // One override can't be read, but the standard's can.
+      expect(yield* growthOver(`${OVERRIDDEN}  left-pad: 1\n`)).toEqual([GROWTH])
+      // The standard's own package gives its own version; a base with no standard has none of its rules yet.
+      expect(yield* growthOver("packages: apps/*\n", `{ "name": "@standard/rules", "version": "0.3.7" }\n`)).toEqual([GROWTH])
+      expect(yield* growthOver("packages: apps/*\n", `{ "name": "app" }\n`)).toEqual([])
+    }))
 })
 
 describe("pipeline: catalog", () => {

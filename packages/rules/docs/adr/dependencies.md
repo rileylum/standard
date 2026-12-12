@@ -23,7 +23,8 @@ in the project's own `node_modules` rather than in the standard's install.
 - pnpm overrides replace a dependency's spec for the whole install, so they are held to the same rules: the root
   `package.json`'s `pnpm.overrides` and `resolutions`, and the root `pnpm-workspace.yaml`'s `overrides` (npm's own
   `overrides` field, which pnpm doesn't read, isn't). An override of `@standard/rules` must name a release like a
-  declared spec, and the growth check reads the standard's version from the override pnpm applies. `check` reads the
+  declared spec, and the growth check reads the standard's version from the override pnpm applies; when it can't read
+  the base's `pnpm-workspace.yaml`, it skips that run with a warning rather than guess the version. `check` reads the
   file with the `yaml` package, as pnpm reads it (flow style, comments, anchors, aliases and merge keys included), and
   reports what it can't read: an override whose value isn't a string as `standard:unpinned-dependency`, and the file
   itself (invalid YAML, not one mapping, a `packages:` that isn't a list of globs) as

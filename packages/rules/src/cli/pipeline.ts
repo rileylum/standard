@@ -13,6 +13,7 @@ import {
   unexplained,
   write as writeBaseline,
   growth as growthAgainst,
+  growthUnchecked,
   isNewSince
 } from "../baseline/index.ts"
 import { SaveRefused } from "../baseline/index.ts"
@@ -433,7 +434,10 @@ interface GrowthInput {
   readonly knownBaseRef: Option.Option<string>
 }
 
-/** standard:baseline-growth against the base ref: the merge-base of HEAD and options.base. */
+/**
+ * standard:baseline-growth against the base ref: the merge-base of HEAD and options.base. Skipped, with one warning that
+ * says so, when the base's pnpm-workspace.yaml can't be read.
+ */
 const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
   Effect.gen(function*() {
     const baseRef = Option.isSome(input.knownBaseRef)
@@ -444,7 +448,7 @@ const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
     const atBase = yield* readAt(options.root, baseRef)
     const baseVersion = yield* standardVersionAt(options.root, baseRef, deps.version)
     return growthAgainst(input.baseline, atBase, isNewSince(input.catalog.entries, baseVersion))
-  })
+  }).pipe(Effect.catchTag("BaseWorkspaceUnreadable", (error) => Effect.succeed([growthUnchecked(error)])))
 
 /**
  * check, in §5's order: map, affected, the engines with edges, pins and suppressions, then the catalog, the baseline
