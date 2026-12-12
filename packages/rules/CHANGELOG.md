@@ -24,7 +24,7 @@ The release script (`pnpm release`) refuses an engine bump with neither.
 
 ## 0.4.0 — 2026-12-12
 
-Since 0.3.8. One CLI flag is new: `--complexity`. No rule is new or stricter and no engine moved, so there is nothing
+Since 0.3.9. One CLI flag is new: `--complexity`. No rule is new or stricter and no engine moved, so there is nothing
 to baseline. The version is a minor: in 0.x a change to the CLI is one, as 0.3.0's was. Projects get the new line in
 `AGENTS.md` with `copier update`, then `pnpm install` (commit the updated `pnpm-lock.yaml`) and `pnpm check`.
 
