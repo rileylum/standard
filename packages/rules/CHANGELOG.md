@@ -26,20 +26,25 @@ The release script (`pnpm release`) refuses an engine bump with neither.
 
 Since 0.3.7. One rule is new: `standard:unreadable-workspace`. Its error fires on files pnpm refuses, past 10 000
 alias resolutions, and on a few shapes check refuses though pnpm reads them: a list or mapping as a top-level key
-(0.3.7 refused these too), and, which YAML doesn't allow, a flow list indented with tabs or not at all and a `#`
-comment with no space before it (0.3.7 passed some of these). The warning fails nothing. So the version is a patch,
-as 0.3.1 was with `standard:worktree-import`. No other rule is stricter and no engine moved. One dependency is new:
-`yaml` (2.9.1, no dependencies of its own).
+(0.3.7 refused these too), an alias to an ordered map's item (`!!omap`), and, which YAML doesn't allow, a flow list
+indented with tabs or not at all and a `#` comment with no space before it (0.3.7 passed some of these). The warning
+fails nothing. `standard:baseline-growth` is stricter in two cases: no rule counts as new when the base's
+`pnpm-workspace.yaml` can't be read, and an override of the standard there that 0.3.7 missed (a flow-style one, say)
+now gives the base's version. So the version is a patch, as 0.3.1 was with `standard:worktree-import`. No other rule
+is stricter and no engine moved. One dependency is new: `yaml` (2.9.1, no dependencies of its own).
 
 - Check: `check` reads the root `pnpm-workspace.yaml` with the `yaml` package instead of two line readers. A
   `packages:` flow list over several lines, a comment inside a flow list, flow-style `overrides`, anchors, aliases and
   merge keys are read as pnpm reads them. Before, they gave a false `standard:unpinned-dependency` on the file, a
   false `standard:unmapped-file` on each workspace package's `*.config.*`, or both. A `packages:` with no value,
-  `null` or `""` is read as absent, as pnpm reads it, and so is an `overrides:` with one of those, `false` or `0`.
+  `null` or `""` is read as absent, as pnpm reads it, and so is an `overrides:` with one of those, `false`, `0` or
+  `.nan`.
 - Check: the growth check takes the standard's version at the base ref from an override in the base's
-  `pnpm-workspace.yaml`, if there is one. When that file or its `packages:` can't be read, it now skips the check for
-  that run, and one `standard:baseline-growth` warning says so. Before, it left out an override it couldn't read and
-  went by the version `package.json` declares, so a rule could count as new that wasn't, or the other way round.
+  `pnpm-workspace.yaml`, if there is one. When that file can't be read, it now goes by the installed version, so no
+  rule counts as new and every count that rose is an error, and one `standard:baseline-growth` warning says so. If that
+  reports the counts of a rule an upgrade adds, repair the base's file in its own PR first. Before, it left out an
+  override it couldn't read and went by the version `package.json` declares, so a rule could count as new that wasn't,
+  or the other way round.
 - New `standard:unreadable-workspace` (error, can't be baselined): a `pnpm-workspace.yaml` that isn't valid YAML,
   isn't one mapping, writes a key twice, or whose `packages:` isn't a list of globs. Before, a `packages:` check
   couldn't read exempted no package root, with nothing naming the file. Fix steps: after upgrading, run `pnpm check`;
