@@ -1,8 +1,8 @@
 /**
  * npm semver ranges, as far as pnpm's override selectors need them: whether an exact version lies in a range. pnpm
  * applies `name@<range>` to a dependency whose declared spec intersects the range; for an exact declared version that
- * is whether the version lies in it. Prereleases compare by their order alone: an intersection has no rule that
- * leaves them out, as satisfies does.
+ * is whether the version lies in it. Prereleases compare by their order alone, which isn't node-semver's rule for them,
+ * so only a release (isRelease) is matched against a range.
  */
 
 /** A prerelease identifier as written: digits compare as numbers, anything else as text. */
@@ -191,5 +191,23 @@ export const satisfies = (exact: string, range: string): boolean => {
   return sets.some((set) => (set ?? []).every((comparator) => holds(comparator, candidate)))
 }
 
-/** Whether a declared spec is one exact version, which is all a selector can be matched against here. */
-export const isExactVersion = (spec: string): boolean => parseVersion(spec) !== undefined
+/** Whether a spec is one exact version without a prerelease, which is all a selector can be matched against here. */
+export const isRelease = (spec: string): boolean => parseVersion(spec)?.pre.length === 0
+
+const PART = String.raw`(?:0|[1-9]\d{0,14}|[xX*])`
+const IDENTIFIER = String.raw`(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)`
+const SUFFIX = String.raw`(?:-${IDENTIFIER}(?:\.${IDENTIFIER})*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?`
+/** A full or partial version node-semver reads too: no leading zero, no empty part, a suffix only after three parts. */
+const PLAIN = new RegExp(String.raw`^v?${PART}(?:\.${PART}(?:\.${PART}${SUFFIX})?)?$`, "u")
+
+/**
+ * Whether the spec is a semver range that check reads as pnpm does. Stricter than node-semver at the edges (^=1.2.3 is
+ * a range there and not here), never looser: a selector that only check could read would be a silent wrong guess.
+ */
+export const isRange = (spec: string): boolean =>
+  spec.split("||").every((alternative) =>
+    parseSet(alternative.trim()) !== undefined &&
+    // parseSet reads "> =1" as ">=1"; node-semver refuses it.
+    !/[<>=^~]\s+[<>=^~]/u.test(alternative) &&
+    alternative.split(/[\s<>=^~]+/u).every((part) => part === "" || part === "-" || PLAIN.test(part))
+  )

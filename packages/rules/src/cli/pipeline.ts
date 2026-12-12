@@ -467,8 +467,8 @@ interface GrowthInput {
 
 /**
  * standard:baseline-growth against the base ref: the merge-base of HEAD and options.base. When the base's
- * pnpm-workspace.yaml can't be read, the standard's version there isn't known, so the installed one stands in: no rule
- * counts as new, and a warning says so.
+ * pnpm-workspace.yaml can't be read, or its overrides don't say which standard pnpm installs, the version there isn't
+ * known, so the installed one stands in: no rule counts as new, and a warning says so.
  */
 const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
   Effect.gen(function*() {
@@ -482,7 +482,7 @@ const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
       growthAgainst(input.baseline, atBase, isNewSince(input.catalog.entries, baseVersion))
     return yield* standardVersionAt(options.root, baseRef, deps.version).pipe(
       Effect.map(growthSince),
-      Effect.catchTag("BaseWorkspaceUnreadable", (error) =>
+      Effect.catchTag(["BaseWorkspaceUnreadable", "BaseVersionUnknown"], (error) =>
         Effect.succeed([...growthSince(Option.some(deps.version)), noneNew(error)]))
     )
   })

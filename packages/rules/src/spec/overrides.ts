@@ -1,4 +1,5 @@
-import { isExactVersion, satisfies } from "./range.ts"
+import { Data } from "effect"
+import { isRange, isRelease, satisfies } from "./range.ts"
 
 /**
  * pnpm overrides, which replace a dependency's spec for the whole install: what they say, and which of them pnpm
@@ -66,33 +67,156 @@ export const effectiveOverrides = (
   return fromManifest.length > 0 ? fromManifest : workspace
 }
 
-/**
- * Whether pnpm applies an override with this @<range> selector to a dependency declared as `declared`: when the
- * selector is the declared spec as written, or the declared spec is one exact version that lies in the range. A git
- * url, workspace: or npm: spec is no semver range, so no other selector applies to it.
- */
-const selectorApplies = (selector: string, declared: string): boolean =>
-  selector === declared || (isExactVersion(declared) && satisfies(declared, selector))
+/** Where a JSON key's `"key":` starts in text, at or after from; -1 when it isn't there. */
+const keyAt = (text: string, key: string, from: number): number => {
+  const quoted = JSON.stringify(key)
+  for (let at = text.indexOf(quoted, from); at !== -1; at = text.indexOf(quoted, at + 1)) {
+    if (/^\s*:/u.test(text.slice(at + quoted.length))) {
+      return at
+    }
+  }
+  return -1
+}
+
+/** The 1-based line of the last key of path, each key looked for after the one before; undefined when one isn't found. */
+const lineOf = (text: string, path: ReadonlyArray<string>): number | undefined => {
+  let at = 0
+  for (const key of path) {
+    at = keyAt(text, key, at)
+    if (at === -1) {
+      return undefined
+    }
+  }
+  return text.slice(0, at).split("\n").length
+}
 
 /**
- * The spec name is installed from, given its declared spec and the overrides pnpm applies: an override of name
- * everywhere (no parent>) replaces it. One with an @<range> selector applies only when the declared spec matches the
- * selector, and then wins over the plain key, as pnpm picks the most specific; `$name` keeps the declared spec; `-`
- * removes the dependency, so there is none.
+ * One of effectiveOverrides' list with where it is written, given package.json's text:
+ * `package.json:14 pnpm.overrides "<key>": "<value>"`, or `pnpm-workspace.yaml:2 "<key>": "<value>"`.
  */
-export const installedSpec = (
-  overrides: ReadonlyArray<Override>,
-  name: string,
-  declared: string
-): string | undefined => {
-  const everywhere = overrides.filter((override) => override.name === name && parentEnd(override.key) === -1)
-  const selected = everywhere.find((candidate) => {
-    const selector = selectorOf(candidate.key)
-    return selector !== undefined && selectorApplies(selector, declared)
-  })
-  const override = selected ?? everywhere.find((candidate) => selectorOf(candidate.key) === undefined)
-  if (override === undefined || override.spec.startsWith("$")) {
-    return declared
+export const describeOverride = (text: string, manifest: ManifestOverrides) => ({ key, line, spec }: Override): string => {
+  const entry = `${JSON.stringify(key)}: ${JSON.stringify(spec)}`
+  // pnpm.overrides wins a key both name, and neither map has any when the workspace's overrides are the ones read.
+  const field = Object.hasOwn(manifest.pnpm?.overrides ?? {}, key)
+    ? ["pnpm", "overrides"]
+    : Object.hasOwn(manifest.resolutions ?? {}, key)
+    ? ["resolutions"]
+    : undefined
+  const at = field === undefined ? line : lineOf(text, [...field, key])
+  const where = `${field === undefined ? "pnpm-workspace.yaml" : "package.json"}${at === undefined ? "" : `:${at}`}`
+  return field === undefined ? `${where} ${entry}` : `${where} ${field.join(".")} ${entry}`
+}
+
+/**
+ * What pnpm installs for a package, from the overrides that apply to it at the root (R18).
+ * - Declared: the declared spec: no override applies, or all that do say it (or $<name>).
+ * - Overridden: every override that applies gives this one spec.
+ * - Unknown: check can't tell whether an override applies (selector), what it stands for (reference), which of several
+ *   values pnpm picks (several), or, where they remove the package (removed), which version still runs. applying holds
+ *   the overrides the reason is about, in input order.
+ */
+export type Installed<O extends Override> = Data.TaggedEnum<{
+  Declared: Record<never, never>
+  Overridden: { readonly spec: string }
+  Unknown: {
+    readonly reason: "several" | "selector" | "reference" | "removed"
+    readonly applying: ReadonlyArray<O>
   }
-  return override.spec === "-" ? undefined : override.spec
+}>
+interface InstalledDef extends Data.TaggedEnum.WithGenerics<1> {
+  readonly taggedEnum: Installed<this["A"] & Override>
+}
+export const Installed = Data.taggedEnum<InstalledDef>()
+
+/** The root package, as a parent> part names it. */
+interface Root {
+  readonly name?: string
+  readonly version?: string
+}
+
+/** Whether pnpm applies an override; unsure when check can't tell. */
+type Match = "yes" | "no" | "unsure"
+
+/**
+ * Whether an @<range> selector takes a dependency declared as `declared`. pnpm 10.32.1 asks whether the two ranges
+ * intersect: for a release that is whether it lies in the selector, and a git url, workspace: or npm: spec is no range,
+ * so only the same text matches it. A declared range or prerelease, or a selector check can't read, is unsure.
+ */
+const selectorMatch = (selector: string | undefined, declared: string): Match => {
+  if (selector === undefined || selector === "" || selector === declared) {
+    return "yes"
+  }
+  if (!isRange(declared)) {
+    return "no"
+  }
+  if (!isRange(selector) || !isRelease(declared)) {
+    return "unsure"
+  }
+  return satisfies(declared, selector) ? "yes" : "no"
+}
+
+/** Whether a key's parent> part, if it has one, is the root package: its name, at a version in any range given. */
+const parentMatch = (key: string, root: Root): Match => {
+  const end = parentEnd(key)
+  if (end === -1) {
+    return "yes"
+  }
+  const parent = key.slice(0, end)
+  if (overriddenName(parent) !== root.name) {
+    return "no"
+  }
+  const range = selectorOf(parent)
+  if (range === undefined || range === "") {
+    return "yes"
+  }
+  // A root with no version is in no range, as pnpm reads it.
+  if (root.version === undefined) {
+    return "no"
+  }
+  if (!isRange(range) || !isRange(root.version) || !isRelease(root.version)) {
+    return "unsure"
+  }
+  return satisfies(root.version, range) ? "yes" : "no"
+}
+
+const matchOf = (override: Override, declared: string, root: Root): Match => {
+  const parent = parentMatch(override.key, root)
+  const selector = selectorMatch(selectorOf(override.key), declared)
+  if (parent === "no" || selector === "no") {
+    return "no"
+  }
+  return parent === "unsure" || selector === "unsure" ? "unsure" : "yes"
+}
+
+/**
+ * What pnpm installs for name at the root, given its declared spec there and the overrides pnpm reads. When several
+ * apply with different values, pnpm 10.32.1 picks one by the order an inconsistent sort leaves them in, which check
+ * doesn't guess.
+ */
+export const installed = <O extends Override>(
+  overrides: ReadonlyArray<O>,
+  name: string,
+  declared: string,
+  root: Root
+): Installed<O> => {
+  const own = `$${name}`
+  const matching = (match: Match) =>
+    overrides.filter((override) => override.name === name && matchOf(override, declared, root) === match)
+  const unsure = matching("unsure")
+  if (unsure.length > 0) {
+    return Installed.Unknown({ reason: "selector", applying: unsure })
+  }
+  const applying = matching("yes")
+  const references = applying.filter(({ spec }) => spec.startsWith("$") && spec !== own)
+  if (references.length > 0) {
+    return Installed.Unknown({ reason: "reference", applying: references })
+  }
+  const [spec = declared, ...others] = new Set(applying.map((override) => (override.spec === own ? declared : override.spec)))
+  if (others.length > 0) {
+    return Installed.Unknown({ reason: "several", applying })
+  }
+  if (spec === "-") {
+    return Installed.Unknown({ reason: "removed", applying })
+  }
+  return spec === declared ? Installed.Declared() : Installed.Overridden({ spec })
 }

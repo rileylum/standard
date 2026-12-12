@@ -1,25 +1,9 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Option } from "effect"
+import { Effect, Option, Schema } from "effect"
 import type { Finding } from "../findings/index.ts"
 import { filesLayer, gitLayer } from "../platform/testing/index.ts"
-import {
-  apply,
-  BASELINE_FILE,
-  baselinable,
-  BaseWorkspaceUnreadable,
-  decode,
-  empty,
-  encode,
-  growth,
-  isNewSince,
-  read,
-  readAt,
-  save,
-  slack,
-  standardVersionAt,
-  unexplained,
-  write
-} from "./index.ts"
+import { apply, BASELINE_FILE, baselinable, BaseVersionUnknown, BaseWorkspaceUnreadable, decode, empty } from "./index.ts"
+import { encode, growth, isNewSince, noneNew, read, readAt, save, slack, standardVersionAt, unexplained, write } from "./index.ts"
 import type { Baseline } from "./index.ts"
 
 const maxLines = (file: string, line: number): Finding => ({
@@ -109,10 +93,7 @@ describe("save", () => {
 
   it.effect("with rule, replaces only that rule's counts, and records its ADR", () =>
     Effect.gen(function*() {
-      const previous = baseline({
-        [MAX_LINES]: { "a.ts": 2 },
-        "fallow:unused-export": { "c.ts": 1 }
-      })
+      const previous = baseline({ [MAX_LINES]: { "a.ts": 2 }, "fallow:unused-export": { "c.ts": 1 } })
       const findings = [maxLines("b.ts", 1), { ...maxLines("d.ts", 1), engine: "fallow", rule: "unused-export" }]
       expect(yield* save(findings, { rule: MAX_LINES, adr: LEGACY_ADR, root: ROOT, previous })).toEqual({
         ...baseline({ "fallow:unused-export": { "c.ts": 1 }, [MAX_LINES]: { "b.ts": 1 } }),
@@ -188,10 +169,7 @@ describe("unexplained", () => {
   })
 
   it("a recorded ADR that exists explains its rule; one that doesn't exist doesn't", () => {
-    const explained: Baseline = {
-      ...baseline({ [MAX_LINES]: { "a.ts": 2, "b.ts": 1 } }),
-      adrs: { [MAX_LINES]: LEGACY_ADR }
-    }
+    const explained: Baseline = { ...baseline({ [MAX_LINES]: { "a.ts": 2, "b.ts": 1 } }), adrs: { [MAX_LINES]: LEGACY_ADR } }
     expect(unexplained(explained, (adr) => adr === LEGACY_ADR)).toEqual([])
     const missing = unexplained(explained, () => false)
     expect(missing.map((finding) => finding.message)).toEqual([
@@ -261,42 +239,30 @@ describe("growth", () => {
   })
 })
 
-const at = (packageJson: string | undefined) =>
-  standardVersionAt("/repo", "base", "0.3.0").pipe(
+/** standardVersionAt over a package.json and a pnpm-workspace.yaml at ref, each none when undefined. */
+const atWith = (packageJson: string | undefined, workspace: string | undefined) => {
+  const files = new Map([["package.json", packageJson], ["pnpm-workspace.yaml", workspace]])
+  return standardVersionAt("/repo", "base", "0.3.0").pipe(
     Effect.provide(gitLayer({
       show: (root, ref, path) =>
-        Effect.succeed(
-          root === "/repo" && ref === "base" && path === "package.json" ? Option.fromNullishOr(packageJson) : Option.none()
-        )
+        Effect.succeed(root === "/repo" && ref === "base" ? Option.fromNullishOr(files.get(path)) : Option.none())
     }))
   )
+}
+
+const at = (packageJson: string | undefined) => atWith(packageJson, undefined)
 
 const consumer = (spec: string, field = "devDependencies") =>
   JSON.stringify({ name: "app", [field]: { "@standard/rules": spec } })
 
-/** standardVersionAt over a package.json and a pnpm-workspace.yaml at ref. */
-const atWith = (packageJson: string, workspace: string | undefined) =>
-  standardVersionAt("/repo", "base", "0.3.0").pipe(
-    Effect.provide(gitLayer({
-      show: (_root, ref, path) =>
-        Effect.succeed(
-          ref !== "base"
-            ? Option.none()
-            : path === "package.json"
-            ? Option.some(packageJson)
-            : path === "pnpm-workspace.yaml"
-            ? Option.fromNullishOr(workspace)
-            : Option.none()
-        )
-    }))
-  )
-
-const TAG = (version: string) => `git+ssh://git@example.invalid/standard.git#v${version}&path:packages/rules`
+const REPO = "git+ssh://git@example.invalid/standard.git"
+const TAG = (version: string) => `${REPO}#v${version}&path:packages/rules`
 
 describe("standardVersionAt: overrides (R18)", () => {
+  const declared = { name: "app", devDependencies: { "@standard/rules": TAG("0.1.0") } }
+
   it.effect("an override pnpm applies gives the version it names, not the declared spec's", () =>
     Effect.gen(function*() {
-      const declared = { name: "app", devDependencies: { "@standard/rules": TAG("0.1.0") } }
       const yaml = `overrides:\n  "@standard/rules": "${TAG("0.2.0")}"\n`
       expect(yield* atWith(JSON.stringify(declared), yaml)).toEqual(Option.some("0.2.0"))
       const pnpm = { ...declared, pnpm: { overrides: { "@standard/rules": "npm:@standard/rules@0.4.0" } } }
@@ -307,27 +273,23 @@ describe("standardVersionAt: overrides (R18)", () => {
 
   it.effect("an override written in flow style is read as the version, as pnpm reads it", () =>
     Effect.gen(function*() {
-      const declared = { name: "app", devDependencies: { "@standard/rules": TAG("0.1.0") } }
       const flow = `overrides: { "@standard/rules": "${TAG("0.2.0")}" }\n`
       expect(yield* atWith(JSON.stringify(declared), flow)).toEqual(Option.some("0.2.0"))
     }))
 
   it.effect("an override pnpm doesn't apply, or under a parent, leaves the declared spec; a branch gives installed", () =>
     Effect.gen(function*() {
-      const declared = { name: "app", devDependencies: { "@standard/rules": TAG("0.1.0") } }
       const shadowed = { ...declared, pnpm: { overrides: { effect: "4.1.7" } } }
       const yaml = `overrides:\n  "@standard/rules": "${TAG("0.2.0")}"\n  "a>@standard/rules": "${TAG("0.9.0")}"\n`
       expect(yield* atWith(JSON.stringify(shadowed), yaml)).toEqual(Option.some("0.1.0"))
-      expect(yield* atWith(JSON.stringify(declared), `overrides:\n  "a>@standard/rules": "${TAG("0.9.0")}"\n`)).toEqual(
-        Option.some("0.1.0")
-      )
+      const under = `overrides:\n  "a>@standard/rules": "${TAG("0.9.0")}"\n`
+      expect(yield* atWith(JSON.stringify(declared), under)).toEqual(Option.some("0.1.0"))
       const branch = `overrides:\n  "@standard/rules": "git+ssh://git@example.invalid/standard.git#main"\n`
       expect(yield* atWith(JSON.stringify(declared), branch)).toEqual(Option.some("0.3.0"))
     }))
 
   it.effect("a version-qualified override applies only when pnpm would: never beside a git spec, and to an exact one in range", () =>
     Effect.gen(function*() {
-      const declared = { name: "app", devDependencies: { "@standard/rules": TAG("0.1.0") } }
       const decoy = { ...declared, pnpm: { overrides: { "@standard/rules@0.0.9": "0.0.9" } } }
       expect(yield* atWith(JSON.stringify(decoy), undefined)).toEqual(Option.some("0.1.0"))
       expect(isNewSince(new Map([["oxlint:x", { since: "0.1.0" }]]), yield* atWith(JSON.stringify(decoy), undefined))("oxlint:x"))
@@ -347,32 +309,80 @@ describe("standardVersionAt: overrides (R18)", () => {
     }))
 })
 
+const RULES = "@standard/rules"
+
+/** A package.json that declares the standard at 0.1.0, with these fields, written over several lines. */
+const pretty = (fields: object) => JSON.stringify({ name: "app", devDependencies: { [RULES]: "0.1.0" }, ...fields }, null, 2)
+const pinned = (overrides: object) => pretty({ pnpm: { overrides } })
+
+/** Why standardVersionAt doesn't know the version, and what it names. */
+const unknownAt = (packageJson: string, workspace?: string) =>
+  Effect.flip(atWith(packageJson, workspace)).pipe(Effect.filterOrFail(Schema.is(BaseVersionUnknown)))
+
+describe("standardVersionAt: overrides and declarations, as pnpm 10.32.1 reads them", () => {
+  it.effect("overrides that apply with different values are several, each named at its file and line", () =>
+    Effect.gen(function*() {
+      const several = yield* unknownAt(pinned({ effect: "4.1.7", [`${RULES}@^0.1`]: "-", [RULES]: "0.4.0" }))
+      expect([several.reason, ...several.applying]).toEqual([
+        "several",
+        `package.json:9 pnpm.overrides "@standard/rules@^0.1": "-"`,
+        `package.json:10 pnpm.overrides "@standard/rules": "0.4.0"`
+      ])
+      const yaml = `overrides:\n  "${RULES}@0.1.0": 0.2.0\n  effect: 4.1.7\n  "${RULES}": 0.4.0\n`
+      const { applying, reason } = yield* unknownAt(pretty({}), yaml)
+      expect([reason, ...applying]).toEqual([
+        "several",
+        `pnpm-workspace.yaml:2 "@standard/rules@0.1.0": "0.2.0"`,
+        `pnpm-workspace.yaml:4 "@standard/rules": "0.4.0"`
+      ])
+    }))
+
+  it.effect("so is the version unknown when they remove it, can't be matched, or the fields declare different specs", () =>
+    Effect.gen(function*() {
+      expect((yield* unknownAt(pinned({ [RULES]: "-" }))).reason).toBe("removed")
+      const ranged = { devDependencies: { [RULES]: "^0.1.0" }, pnpm: { overrides: { [`${RULES}@0.1.2`]: "0.2.0" } } }
+      expect((yield* unknownAt(pretty(ranged))).reason).toBe("selector")
+      const { applying, reason } = yield* unknownAt(pretty({ optionalDependencies: { [RULES]: "0.2.0" } }))
+      expect([reason, ...applying]).toEqual(["declarations", `devDependencies "0.1.0"`, `optionalDependencies "0.2.0"`])
+      expect(yield* at(pretty({ optionalDependencies: { [RULES]: "0.1.0" } }))).toEqual(Option.some("0.1.0"))
+    }))
+
+  it.effect("pnpm.overrides beats resolutions on a key both name, and an override under the root itself counts", () =>
+    Effect.gen(function*() {
+      const both = { resolutions: { [RULES]: "0.5.0" }, pnpm: { overrides: { [RULES]: "0.4.0" } } }
+      expect(yield* at(pretty(both))).toEqual(Option.some("0.4.0"))
+      expect(yield* at(pinned({ [`app>${RULES}`]: "0.4.0" }))).toEqual(Option.some("0.4.0"))
+    }))
+})
+
+describe("noneNew", () => {
+  it.each([
+    ["several", "with different values: <a>; <b>. pnpm picks one by an order check doesn't guess. Give them one value"],
+    ["selector", `apply to its declared spec "^0.4.0": <a>; <b>. Drop the selector from the key, or declare the standard as`],
+    ["reference", "takes another package's spec: <a>; <b>. Write the version itself, in its own PR"],
+    ["removed", "from the root: <a>; <b>. Another package or install may still run the standard there"],
+    ["declarations", "in more than one field with different specs: <a>; <b>. pnpm applies overrides to each; declare the"]
+  ] as const)("for %s names what it found at the base and how to settle it", (reason, says) =>
+    expect(noneNew(new BaseVersionUnknown({ reason, declared: "^0.4.0", applying: ["<a>", "<b>"] })).fix).toContain(says))
+})
+
 describe("standardVersionAt", () => {
   it.effect("a #vX.Y.Z git spec gives that version, with or without &path:", () =>
     Effect.gen(function*() {
-      expect(yield* at(consumer("git+ssh://git@example.invalid/standard.git#v0.1.0&path:packages/rules"))).toEqual(
-        Option.some("0.1.0")
-      )
-      expect(yield* at(consumer("git+ssh://git@example.invalid/standard.git#v0.2.0", "dependencies"))).toEqual(
-        Option.some("0.2.0")
-      )
+      expect(yield* at(consumer(TAG("0.1.0")))).toEqual(Option.some("0.1.0"))
+      expect(yield* at(consumer(`${REPO}#v0.2.0`, "dependencies"))).toEqual(Option.some("0.2.0"))
     }))
 
   it.effect("a v<semver> tag anywhere in the fragment gives that version, as the pin check reads it (F5)", () =>
     Effect.gen(function*() {
-      expect(yield* at(consumer("git+ssh://git@example.invalid/standard.git#path:packages/rules&v0.1.0"))).toEqual(
-        Option.some("0.1.0")
-      )
-      expect(yield* at(consumer("git+ssh://git@example.invalid/standard.git#v0.2.0-rc.1&path:packages/rules"))).toEqual(
-        Option.some("0.2.0")
-      )
+      expect(yield* at(consumer(`${REPO}#path:packages/rules&v0.1.0`))).toEqual(Option.some("0.1.0"))
+      expect(yield* at(consumer(TAG("0.2.0-rc.1")))).toEqual(Option.some("0.2.0"))
     }))
 
   it.effect("a plain https url to the .git repository at a v<semver> tag gives that version", () =>
     Effect.gen(function*() {
-      expect(yield* at(consumer("https://example.invalid/org/standard.git#v0.2.0&path:packages/rules"))).toEqual(
-        Option.some("0.2.0")
-      )
+      const https = "https://example.invalid/org/standard.git#v0.2.0&path:packages/rules"
+      expect(yield* at(consumer(https))).toEqual(Option.some("0.2.0"))
     }))
 
   it.effect("an exact version, or an npm alias at one, gives that version (R9)", () =>
