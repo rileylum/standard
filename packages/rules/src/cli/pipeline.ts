@@ -1,4 +1,5 @@
 import { Effect, Option, Schema } from "effect"
+import type { Result } from "effect"
 import { asNotAGitRepo, changedFiles, mergeBaseOf } from "../affected/index.ts"
 import type { NotAGitRepo } from "../affected/index.ts"
 import {
@@ -21,12 +22,13 @@ import type { AdrMissing, AdrRequired, Baseline, BaselineInvalid } from "../base
 import { load } from "../catalog/index.ts"
 import type { Catalog, CatalogInvalid, MissingCatalogEntry } from "../catalog/index.ts"
 import { check as checkEdges } from "../edges/index.ts"
-import { ruleId, Unsupported } from "../findings/index.ts"
+import { ruleId, Unsupported, worstFirst } from "../findings/index.ts"
 import type {
   Engine,
   EngineContext,
   EngineFailed,
   Finding,
+  FunctionComplexity,
   Slack,
   TsconfigInvalid,
   TsconfigMissing,
@@ -64,6 +66,8 @@ export interface Options {
   /** With rule: the ADR that explains it, relative to the root. */
   readonly adr: Option.Option<string>
   readonly failOnBaselineGrowth: boolean
+  /** Also read every function's complexity, as advice: it never changes the findings, the baseline or the exit code. */
+  readonly complexity: boolean
 }
 
 /** What the composition root hands the pipeline: the engines and the facts about this package. */
@@ -78,6 +82,16 @@ export interface Deps {
   readonly tsconfig: (
     root: string
   ) => Effect.Effect<TsconfigReport, EngineFailed | Unsupported | TsconfigMissing | TsconfigInvalid, Process | Files>
+  /**
+   * Every function's complexity, in any order; run only with the complexity option, and only after the engines, since
+   * it writes the config file fallow's engine writes.
+   */
+  readonly complexity: (
+    map: StandardMap,
+    root: string,
+    packageRoots: ReadonlyArray<string>,
+    worktrees: ReadonlyArray<string>
+  ) => Effect.Effect<ReadonlyArray<FunctionComplexity>, EngineFailed, Process | Files>
   /** This package's docs folder, which the catalog reads. */
   readonly docsDir: string
   /** How doc and ADR paths are shown to the consumer. */
@@ -90,13 +104,18 @@ export interface Deps {
   readonly effectSeverities: Effect.Effect<ReadonlyMap<string, string>, FileError, Files>
 }
 
-interface Outcome {
+export interface Outcome {
   /** What is left to report after the baseline, growth included, in a stable order. */
   readonly findings: ReadonlyArray<Finding>
   /** Set when --save-baseline wrote a baseline. */
   readonly saved: Option.Option<Baseline>
   /** The pairs the applied baseline allows more of than this run found (R21); none under --affected. */
   readonly slack: ReadonlyArray<Slack>
+  /**
+   * With the complexity option: the functions, worst first (under --affected, only those in the changed files), or why
+   * they couldn't be read, which is no failure of the run.
+   */
+  readonly complexity: Option.Option<Result.Result<ReadonlyArray<FunctionComplexity>, EngineFailed>>
 }
 
 /** The growth check has no merge-base to compare with: usually a shallow checkout or a base branch it doesn't have. */
@@ -302,7 +321,7 @@ const trackedWorktrees = (held: ReadonlyArray<TrackedWorktree>): Unsupported =>
     ).join("\n")
   })
 
-/** Every finding of every stage, before the catalog and the baseline. */
+/** Every finding of every stage, before the catalog and the baseline, with the map and the context the engines ran on. */
 const collect = (options: Options, deps: Deps) =>
   Effect.gen(function*() {
     const { map, source } = yield* readMap(options.root)
@@ -354,8 +373,31 @@ const collect = (options: Options, deps: Deps) =>
       scan(options.root),
       ignoredFiles(options.root)
     ], { concurrency: "unbounded" })
-    return { findings: stages.flat(), baseRef: Option.map(scope, (affected) => affected.baseRef) }
+    return { findings: stages.flat(), baseRef: Option.map(scope, (affected) => affected.baseRef), map, ctx }
   })
+
+/**
+ * The functions the complexity option lists, worst first, or none without it. The list is advice, so a reading that
+ * fails is part of the outcome and never stops the run. No changed files have no functions, so nothing is read.
+ */
+const complexityOf = (
+  options: Options,
+  deps: Deps,
+  map: StandardMap,
+  ctx: EngineContext
+): Effect.Effect<Outcome["complexity"], never, Process | Files> => {
+  if (!options.complexity) {
+    return Effect.succeed(Option.none())
+  }
+  const reading = ctx.files?.length === 0
+    ? Effect.succeed([])
+    : deps.complexity(map, ctx.root, ctx.packageRoots ?? [], ctx.worktrees ?? [])
+  return reading.pipe(
+    Effect.map((functions) => worstFirst(functions, ctx.files)),
+    Effect.result,
+    Effect.map(Option.some)
+  )
+}
 
 /**
  * The baseline the run applies: the one --save-baseline would write, else the file in the tree. Nothing is written
@@ -447,8 +489,9 @@ const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
 
 /**
  * check, in §5's order: map, affected, the engines with edges, pins and suppressions, then the catalog, the baseline
- * and the growth check. Under --save-baseline the new baseline is applied and checked for growth, and written only
- * when every stage has run. Any stage that can't run fails the whole run, and writes no baseline.
+ * and the growth check. With the complexity option, its reading runs right after the engines. Under --save-baseline the
+ * new baseline is applied and checked for growth, and written only when every stage has run. Any stage that can't run
+ * fails the whole run, and writes no baseline; the complexity reading isn't one of them.
  */
 export const pipeline = (
   options: Options,
@@ -465,7 +508,8 @@ export const pipeline = (
       // The ADR too: a missing --adr, or one that names no file, stops the run before any engine does.
       yield* save([], { ...saveOptions(options), previous: empty })
     }
-    const { baseRef, findings } = yield* collect(options, deps)
+    const { baseRef, ctx, findings, map } = yield* collect(options, deps)
+    const complexity = yield* complexityOf(options, deps, map, ctx)
     const enriched = yield* catalog.enrich(findings)
     const { baseline, saved } = yield* currentBaseline(options, enriched)
     const left = apply(enriched, baseline)
@@ -479,5 +523,5 @@ export const pipeline = (
     }
     // A scoped run finds nothing in the files it skips, so only a whole run can tell slack from skipped files.
     const slack = options.affected ? [] : slackOf(enriched, baseline)
-    return { findings: sorted([...left, ...explained, ...growth]), saved, slack }
+    return { findings: sorted([...left, ...explained, ...growth]), saved, slack, complexity }
   })

@@ -1,6 +1,6 @@
 import { readdirSync } from "node:fs"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem } from "effect"
+import { Effect, FileSystem, Schema } from "effect"
 import {
   append,
   check,
@@ -153,6 +153,71 @@ describe("human output: warnings (R14)", () => {
       expect(listed.stdout).toMatch(
         /^src\/billing\/index\.ts:14:10 {2}warning {2}fallow:duplicate-export-alias\n {2}One module exports .+\n {2}Fix: .+\n {2}See: node_modules\/@standard\/rules\/docs\/rules\/fallow\/duplicate-export-alias\.md .+\n\n0 errors, 1 warning\n$/u
       )
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
+/** The list as check --complexity --format json prints it, with the fields the test reads. */
+const decodeComplexity = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
+  complexity: Schema.Array(Schema.Struct({ file: Schema.String, name: Schema.String, cognitive: Schema.Int }))
+})))
+
+/**
+ * Writes a launcher for the check binary that sets one environment variable first, for check's bin option. It sits in
+ * node_modules, which git ignores, so check doesn't see it.
+ */
+const launcher = (root: string, name: string, value: string) =>
+  write(root, "node_modules/launch.mjs", [
+    `process.env[${JSON.stringify(name)}] = ${JSON.stringify(value)}`,
+    "await import(\"./@standard/rules/dist/main.js\")",
+    ""
+  ].join("\n")).pipe(Effect.as({ bin: "node_modules/launch.mjs" }))
+
+describe("--complexity", () => {
+  it.effect("json adds every function, worst first; the findings and the exit code are a plain run's", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("violations/fallow-high-cognitive-complexity")
+      const plain = yield* check(root, ["--format", "json"])
+      expect(plain.code).toBe(1)
+      expect(plain.stdout).not.toContain("\"complexity\":")
+
+      const run = yield* check(root, ["--complexity", "--format", "json"])
+      expect(run.stderr).toBe("")
+      expect(run.code).toBe(plain.code)
+      expect(findingsOf(run)).toEqual(findingsOf(plain))
+      expect(decodeComplexity(run.stdout).complexity[0]).toEqual({ file: "src/billing/score.ts", name: "score", cognitive: 16 })
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("fallow health alone fails → the findings and exit code 1 of a plain run, and the reason in stderr and json", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("violations/fallow-high-cognitive-complexity")
+      const plain = yield* check(root, ["--format", "json"])
+      // Every node process check starts loads this; only the one running fallow health stops, as fallow does on a bad setup.
+      yield* write(root, "node_modules/no-health.mjs", "if (process.argv[2] === \"health\") {\n  console.error(\"health is down\")\n  process.exit(2)\n}\n")
+      const broken = yield* launcher(root, "NODE_OPTIONS", `--import=${root}/node_modules/no-health.mjs`)
+
+      const run = yield* check(root, ["--complexity", "--format", "json"], broken)
+      expect(run.stderr).toBe("complexity list unavailable: fallow health exited 2: health is down\n")
+      expect(run.code).toBe(1)
+      expect(findingsOf(run)).toEqual(findingsOf(plain))
+      expect(run.stdout).toContain("\"complexityUnavailable\": \"fallow health exited 2: health is down\"")
+      expect(run.stdout).not.toContain("\"complexity\":")
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("--affected with nothing changed → fallow isn't run, so a setup it refuses changes nothing", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("violations/fallow-high-cognitive-complexity")
+      const broken = yield* launcher(root, "FALLOW_COVERAGE", "/nonexistent/cov.json")
+      const run = yield* check(root, ["--complexity", "--affected", "--base", "HEAD"], broken)
+      expect(run).toEqual({ code: 0, stdout: "0 errors, 0 warnings\n\nNo functions in the changed files.\n", stderr: "" })
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("human output names the most complex functions after the summary", () =>
+    Effect.gen(function*() {
+      const run = yield* check(yield* copyFixture("violations/fallow-high-cognitive-complexity"), ["--complexity"])
+      expect(run.stdout).toMatch(
+        /\n1 error, 0 warnings\n\nMost complex functions \(advice, not a gate; --format json lists all \d+; see node_modules\/@standard\/rules\/docs\/complexity\.md\):\n {2}src\/billing\/score\.ts:2 score — cognitive 16, /u
+      )
+      expect(run.code).toBe(1)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 

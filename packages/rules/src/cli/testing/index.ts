@@ -48,6 +48,7 @@ export const fakeEngine = (calls: Ref.Ref<ReadonlyArray<EngineContext>>, finding
 export const options = (overrides: Partial<Options> = {}): Options => ({
   root: ROOT,
   affected: false,
+  complexity: false,
   base: "main",
   saveBaseline: false,
   rule: Option.none(),
@@ -67,6 +68,7 @@ export const tsconfigReport: TsconfigReport = {
 export const deps = (engine: Engine, tsconfig: TsconfigReport = tsconfigReport): RunDeps => ({
   engines: () => Effect.succeed([engine]),
   tsconfig: () => Effect.succeed(tsconfig),
+  complexity: () => Effect.succeed([]),
   docsDir: DOCS,
   displayDir: "node_modules/@standard/rules/docs",
   version: "0.1.0",
