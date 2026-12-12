@@ -235,7 +235,7 @@ const coverageFinding = (violation: typeof CoverageViolation.Type): Finding => (
   severity: severityOf(violation.effective_severity),
   message: `${folderOf(violation.path)} is in no module.`,
   fix:
-    "Move it into an existing module; if it is a tool config (*.config.*), to the project root or a workspace package's root, where it is exempt; or declare a new module for it in standard.json, which is a reviewed change to the map. If it is already at a package's root, pnpm-workspace.yaml has no packages: glob for that package, or a packages: glob check can't match; see --warnings."
+    "Move it into an existing module; if it is a tool config (*.config.*), to the project root or a workspace package's root, where it is exempt; or declare a new module for it in standard.json, which is a reviewed change to the map. If it is a tool config already at a package's root, pnpm-workspace.yaml has no packages: glob for that package, or a packages: glob check can't match; see --warnings."
 })
 
 // Every other check.* kind becomes fallow:<issue id>.

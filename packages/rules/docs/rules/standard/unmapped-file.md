@@ -1,6 +1,6 @@
 ---
 id: standard:unmapped-file
-fix: Move it into an existing module; if it is a tool config (*.config.*), to the project root or a workspace package's root, where it is exempt; or declare a new module for it in standard.json, which is a reviewed change to the map. If it is already at a package's root, pnpm-workspace.yaml has no packages: glob for that package, or a packages: glob check can't match; see --warnings.
+fix: Move it into an existing module; if it is a tool config (*.config.*), to the project root or a workspace package's root, where it is exempt; or declare a new module for it in standard.json, which is a reviewed change to the map. If it is a tool config already at a package's root, pnpm-workspace.yaml has no packages: glob for that package, or a packages: glob check can't match; see --warnings.
 adr: context-map
 since: 0.1.0
 ---
