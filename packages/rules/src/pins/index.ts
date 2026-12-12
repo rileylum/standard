@@ -2,8 +2,8 @@ import { Effect, Schema } from "effect"
 import type { Finding } from "../findings/index.ts"
 import { Files, seenFiles } from "../platform/index.ts"
 import type { FileError, Git, GitFailed } from "../platform/index.ts"
-import { fromRecord, isCommitSha, isVersionTag, parse as parseSpec, workspaceOverrides } from "../spec/index.ts"
-import type { Override } from "../spec/index.ts"
+import { fromRecord, isCommitSha, isVersionTag, parse as parseSpec, workspace as readWorkspaceText } from "../spec/index.ts"
+import type { Override, UnreadableKind, Workspace as WorkspaceRead } from "../spec/index.ts"
 
 const ENGINE = "standard"
 const SECTIONS = ["dependencies", "devDependencies", "optionalDependencies"] as const
@@ -284,22 +284,61 @@ const perOverride = (pkg: PackageJson, dep: Dependency, typescript: string): Rea
   ]
 }
 
-const unreadableOverride = (pkg: PackageJson, { line, text, scope }: ReturnType<typeof workspaceOverrides>["unreadable"][number]): Finding => ({
+type Unreadable = WorkspaceRead["unreadable"][number]
+
+const unreadableOverride = (pkg: PackageJson, { line, text }: Unreadable): Finding => ({
   engine: ENGINE,
   rule: "unpinned-dependency",
   file: pkg.file,
   line,
   severity: "error",
-  message: scope === "entry"
-    ? `check can't read this entry of ${pkg.file}'s overrides, so it can't tell what it installs: ${text}`
-    : `check can't tell whether ${pkg.file} overrides any dependency: it reads only a top level of unindented keys, ` +
-      `one per line, that it can name, with overrides at most once, and this line isn't one: ${text}`,
-  fix: `Write overrides: unindented on its own line, in block style, once, and each override on its own line under it, as name: "1.2.3" (no flow style {…}, nested mapping, anchor, merge key or multi-line value), pinned like any dependency.`
+  message: `check can't read this entry of ${pkg.file}'s overrides, so it can't tell what it installs: ${text}`,
+  fix: `Write overrides: as a mapping of package names to version strings, as name: "1.2.3", pinned like any dependency.`
 })
+
+/** How to fix each kind of unreadable pnpm-workspace.yaml, for the file named file (mirrored in the rule's doc). */
+const WORKSPACE_FIXES: Record<UnreadableKind, (file: string) => string> = {
+  "parse": (file) => `Fix the YAML in ${file} at this line; it isn't valid, even if pnpm reads it.`,
+  "not-mapping": (file) =>
+    `Make ${file} one YAML mapping, with keys such as packages: and overrides:; pnpm refuses the file as it is too.`,
+  "second-document": (file) =>
+    `Keep ${file} to one YAML document: remove this --- and move what follows into the first; pnpm refuses the ` +
+    `file as it is too.`,
+  "duplicate-key": (file) =>
+    `Write each key once in ${file} (1 and "1" are the same key); pnpm refuses the file as it is too.`,
+  "alias-limit": (file) =>
+    `Use fewer aliases and merge keys in ${file}, writing repeated values out (check follows at most 10 000, and ` +
+    `nested ones multiply), and never merge a mapping into itself.`,
+  "unnamed-key": (file) =>
+    `Write each key of ${file} as a plain name, such as overrides:, not a list or mapping; pnpm turns such a key ` +
+    `into text, but check can't tell which key it is.`,
+  "not-globs": () => `Write packages: as a list of glob strings, as packages: [apps/*] or one - apps/* per line.`,
+  "not-a-glob": () => `Write this entry as a glob string, such as apps/*, or remove it; pnpm refuses the file as it is too.`
+}
+
+/**
+ * standard:unreadable-workspace (an error): a pnpm-workspace.yaml check can't read, so it can't tell which folders are
+ * packages or what the file overrides; or only its packages:, and then its overrides are read and checked all the same.
+ * The fix depends on why.
+ */
+const unreadableWorkspace = (pkg: PackageJson, { line, scope, reason, kind }: Unreadable): Finding => ({
+  engine: ENGINE,
+  rule: "unreadable-workspace",
+  file: pkg.file,
+  line,
+  severity: "error",
+  message: `check can't read ${pkg.file} here, so it can't tell which folders are packages` +
+    `${scope === "packages" ? "" : " or what the file overrides"}: ${reason ?? ""}`,
+  fix: WORKSPACE_FIXES[kind ?? "parse"](pkg.file)
+})
+
+const unreadableFinding = (pkg: PackageJson, entry: Unreadable): Finding =>
+  entry.scope === "entry" ? unreadableOverride(pkg, entry) : unreadableWorkspace(pkg, entry)
 
 /**
  * Every override pnpm reads from the root (R18): package.json's pnpm.overrides and resolutions, and the root
- * pnpm-workspace.yaml's overrides, whichever pnpm applies; entries the YAML reader can't read fail closed.
+ * pnpm-workspace.yaml's overrides, whichever pnpm applies; entries the YAML reader can't read fail closed, and so
+ * does a file it can't read (standard:unreadable-workspace).
  */
 const overrideFindings = (root: PackageJson | undefined, options: PinOptions): ReadonlyArray<Finding> => {
   const fromJson = root === undefined ? [] : [
@@ -310,11 +349,11 @@ const overrideFindings = (root: PackageJson | undefined, options: PinOptions): R
     return fromJson
   }
   const yaml: PackageJson = { file: options.workspace.file, text: options.workspace.text, json: {} }
-  const { overrides, unreadable } = workspaceOverrides(options.workspace.text)
+  const { overrides, unreadable } = readWorkspaceText(options.workspace.text)
   return [
     ...fromJson,
     ...asDependencies("overrides", overrides).flatMap((dep) => perOverride(yaml, dep, options.typescript)),
-    ...unreadable.map((entry) => unreadableOverride(yaml, entry))
+    ...unreadable.map((entry) => unreadableFinding(yaml, entry))
   ]
 }
 
@@ -322,7 +361,8 @@ const overrideFindings = (root: PackageJson | undefined, options: PinOptions): R
  * standard:unpinned-dependency for every dependency, devDependency and optionalDependency that isn't pinned,
  * standard:effect-version wherever effect isn't an exact 4.x version, and standard:typescript-version when the root
  * package.json (file "package.json") doesn't declare typescript at exactly options.typescript. The root's overrides
- * are held to the same rules.
+ * are held to the same rules. A root pnpm-workspace.yaml check can't read, or whose packages: isn't a list of globs
+ * (or has an entry that isn't one), is standard:unreadable-workspace.
  */
 export const check = (packageJsons: ReadonlyArray<PackageJson>, options: PinOptions): ReadonlyArray<Finding> => {
   const root = packageJsons.find((pkg) => pkg.file === "package.json")

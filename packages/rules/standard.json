@@ -15,7 +15,7 @@
     "catalog": { "path": "src/catalog", "mayUse": ["findings", "platform"] },
     "cli": {
       "path": "src/cli",
-      "mayUse": ["affected", "baseline", "catalog", "edges", "findings", "map", "pins", "platform", "suppressions"]
+      "mayUse": ["affected", "baseline", "catalog", "edges", "findings", "map", "pins", "platform", "spec", "suppressions"]
     },
     "edges": { "path": "src/edges", "mayUse": ["acl/fallow", "findings", "map", "platform"] },
     "findings": { "path": "src/findings", "mayUse": [] },

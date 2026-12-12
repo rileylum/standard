@@ -77,7 +77,7 @@ describe("the shipped catalog: every doc", () => {
   it.effect("the since check catches a doc ahead of the version", () =>
     Effect.gen(function*() {
       expect((yield* docsSinceAfter("0.0.9")).length).toBeGreaterThan(0)
-      expect(yield* docsSinceAfter("0.3.1")).toEqual([])
+      expect(yield* docsSinceAfter("0.3.8")).toEqual([])
       expect(yield* docsSinceAfter("1.0.0")).toEqual([])
     }).pipe(Effect.provide(platformLayer)))
 })

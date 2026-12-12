@@ -6,6 +6,7 @@ import {
   apply,
   BASELINE_FILE,
   baselinable,
+  BaseWorkspaceUnreadable,
   decode,
   empty,
   encode,
@@ -304,6 +305,13 @@ describe("standardVersionAt: overrides (R18)", () => {
       expect(yield* atWith(JSON.stringify(resolutions), undefined)).toEqual(Option.some("0.5.0"))
     }))
 
+  it.effect("an override written in flow style is read as the version, as pnpm reads it", () =>
+    Effect.gen(function*() {
+      const declared = { name: "app", devDependencies: { "@standard/rules": TAG("0.1.0") } }
+      const flow = `overrides: { "@standard/rules": "${TAG("0.2.0")}" }\n`
+      expect(yield* atWith(JSON.stringify(declared), flow)).toEqual(Option.some("0.2.0"))
+    }))
+
   it.effect("an override pnpm doesn't apply, or under a parent, leaves the declared spec; a branch gives installed", () =>
     Effect.gen(function*() {
       const declared = { name: "app", devDependencies: { "@standard/rules": TAG("0.1.0") } }
@@ -327,6 +335,15 @@ describe("standardVersionAt: overrides (R18)", () => {
       const exact = { name: "app", devDependencies: { "@standard/rules": "0.1.0" } }
       const inRange = { ...exact, pnpm: { overrides: { "@standard/rules@^0.1.0": "0.2.0", "@standard/rules@0.0.9": "0.0.9" } } }
       expect(yield* atWith(JSON.stringify(inRange), undefined)).toEqual(Option.some("0.2.0"))
+    }))
+
+  it.effect("a pnpm-workspace.yaml check can't read there fails at its line; one with a bad packages: alone gives the override's", () =>
+    Effect.gen(function*() {
+      const override = `overrides:\n  "@standard/rules": "${TAG("0.2.0")}"\n`
+      const error = yield* Effect.flip(atWith(consumer(TAG("0.1.0")), `# the apps\npackages: [apps/*]# note\n${override}`))
+      expect(error).toBeInstanceOf(BaseWorkspaceUnreadable)
+      expect(error).toMatchObject({ line: 2, reason: "Comments must be separated from other tokens by white space characters" })
+      expect(yield* atWith(consumer(TAG("0.1.0")), `packages: apps/*\n${override}`)).toEqual(Option.some("0.2.0"))
     }))
 })
 

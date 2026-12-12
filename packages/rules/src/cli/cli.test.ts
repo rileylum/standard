@@ -1,9 +1,9 @@
 import { NodeServices } from "@effect/platform-node"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Option, Ref } from "effect"
-import { BaselineInvalid } from "../baseline/index.ts"
+import { BASELINE_FILE, BaselineInvalid, encode } from "../baseline/index.ts"
 import { MissingCatalogEntry } from "../catalog/index.ts"
-import { EngineFailed, TsconfigInvalid, TsconfigMissing, Unsupported } from "../findings/index.ts"
+import { EngineFailed, exitCode, TsconfigInvalid, TsconfigMissing, Unsupported } from "../findings/index.ts"
 import type { EngineContext, Finding } from "../findings/index.ts"
 import { MapInvalid, MapMissing } from "../map/index.ts"
 import { NotAGitRepo } from "../affected/index.ts"
@@ -73,6 +73,27 @@ describe("pipeline: stages", () => {
         }))
       ))
 
+})
+
+/** The package roots the engines get for a pnpm-workspace.yaml, with apps/a holding a package.json. */
+const rootsFor = (yaml: string) =>
+  withEngine([], (d, calls) =>
+    Effect.gen(function*() {
+      const outcome = yield* pipeline(options(), d)
+      expect(outcome.findings).toEqual([])
+      return (yield* Ref.get(calls)).map((ctx) => ctx.packageRoots)
+    })).pipe(Effect.provide(platform({
+      untracked: ["apps/a/package.json"],
+      files: { [`${ROOT}/apps/a/package.json`]: "{}\n", [`${ROOT}/pnpm-workspace.yaml`]: yaml }
+    })))
+
+describe("pipeline: package roots", () => {
+  it.effect("packages: as a flow list over several lines gives the same package roots as the block list", () =>
+    Effect.gen(function*() {
+      const block = yield* rootsFor("packages:\n  - apps/*\n")
+      expect(block).toEqual([["apps/a"]])
+      expect(yield* rootsFor("packages: [\n  apps/*\n]\n")).toEqual(block)
+    }))
 })
 
 const SUPPRESSION = "oxlint-" + "disable"
@@ -205,6 +226,82 @@ describe("pipeline: what stops it before any engine runs", () => {
         expect(error._tag).toBe("AffectedBaseMissing")
         expect(yield* Ref.get(calls)).toEqual([])
       })).pipe(Effect.provide(platform({ noMergeBase: true }))))
+})
+
+const DECLARED = `{ "devDependencies": { "@standard/rules": "0.1.0" } }\n`
+const OVERRIDDEN = `overrides:\n  "@standard/rules": 0.3.7\n`
+
+const BASELINE = encode({
+  version: 1,
+  counts: { "fake:warning": { "src/a.ts": 1 } },
+  adrs: { "fake:warning": ADR }
+})
+
+/**
+ * What the growth check finds when the baseline holds a count for a rule new in 0.2.0, with 0.3.8 installed, given the
+ * base's pnpm-workspace.yaml, package.json and baseline (by default none, so the count is growth unless the rule is new).
+ */
+const growthOver = (yaml: string, packageJson = DECLARED, atBase: Record<string, string> = {}) =>
+  withEngine([finding("warning", "src/a.ts", 1)], (d) =>
+    pipeline(options({ failOnBaselineGrowth: true }), { ...d, version: "0.3.8" })).pipe(
+      Effect.map(({ findings }) => findings),
+      Effect.provide(platform({
+        files: {
+          [`${DOCS}/rules/fake/warning.md`]: doc("fake:warning").replace("since: 0.1.0", "since: 0.2.0"),
+          [`${ROOT}/${ADR}`]: "# why\n",
+          [`${ROOT}/${BASELINE_FILE}`]: BASELINE
+        },
+        atBase: { "package.json": packageJson, "pnpm-workspace.yaml": yaml, ...atBase }
+      }))
+    )
+
+const GROWTH = expect.objectContaining({ rule: "baseline-growth", severity: "error" })
+
+/** A base file pnpm reads and check doesn't: the comment has no space before its #. */
+const UNREADABLE = `packages: [apps/*]# note\n${OVERRIDDEN}`
+
+/** The warning when it can't be read: no rule counts as new, and the fix gives the base's line and the reason. */
+const NONE_NEW = {
+  engine: "standard",
+  rule: "baseline-growth",
+  file: BASELINE_FILE,
+  severity: "warning",
+  message: "baseline growth checked with no rule counted as new: the base's pnpm-workspace.yaml can't be read",
+  fix: "If this change upgrades the standard and a rule the upgrade adds is reported as growth, first repair the base's " +
+    "pnpm-workspace.yaml in its own PR (line 1: Comments must be separated from other tokens by white space characters), " +
+    "then bring this change up to date with it.",
+  doc: "node_modules/@standard/rules/docs/rules/standard/baseline-growth.md",
+  adr: "node_modules/@standard/rules/docs/adr/testing.md"
+}
+
+describe("pipeline: baseline growth when the base's pnpm-workspace.yaml can't be read", () => {
+  it.effect("growth is an error, even for a rule newer than the version the base declares, and a warning says why", () =>
+    Effect.gen(function*() {
+      const found = yield* growthOver(UNREADABLE)
+      expect(found).toEqual([GROWTH, NONE_NEW])
+      expect(exitCode(found)).toBe(1)
+      // Read, the same base without its override is on 0.1.0, so the rule is new.
+      expect(yield* growthOver("packages: [apps/*] # note\n")).toEqual([])
+    }))
+
+  it.effect("with no growth, only the warning, which fails nothing", () =>
+    Effect.gen(function*() {
+      const found = yield* growthOver(UNREADABLE, DECLARED, { [BASELINE_FILE]: BASELINE })
+      expect(found).toEqual([NONE_NEW])
+      expect(exitCode(found)).toBe(0)
+    }))
+
+  it.effect("growth is checked as usual, with no warning, when the base's version is known all the same", () =>
+    Effect.gen(function*() {
+      expect(yield* growthOver(`packages: [apps/*] # note\n${OVERRIDDEN}`)).toEqual([GROWTH])
+      // Its packages: can't be read, or one of its overrides, but the standard's can.
+      expect(yield* growthOver(`# the apps\npackages: apps/*\n${OVERRIDDEN}`)).toEqual([GROWTH])
+      expect(yield* growthOver("packages: apps/*\n")).toEqual([])
+      expect(yield* growthOver(`${OVERRIDDEN}  left-pad: 1\n`)).toEqual([GROWTH])
+      // The standard's own package gives its own version; a base with no standard has none of its rules yet.
+      expect(yield* growthOver(UNREADABLE, `{ "name": "@standard/rules", "version": "0.3.7" }\n`)).toEqual([GROWTH])
+      expect(yield* growthOver(UNREADABLE, `{ "name": "app" }\n`)).toEqual([])
+    }))
 })
 
 describe("pipeline: catalog", () => {

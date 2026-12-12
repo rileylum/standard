@@ -13,7 +13,8 @@ import {
   unexplained,
   write as writeBaseline,
   growth as growthAgainst,
-  isNewSince
+  isNewSince,
+  noneNew
 } from "../baseline/index.ts"
 import { SaveRefused } from "../baseline/index.ts"
 import type { AdrMissing, AdrRequired, Baseline, BaselineInvalid } from "../baseline/index.ts"
@@ -44,6 +45,8 @@ import {
 import type { StandardMap } from "../map/index.ts"
 import { check as checkPins, read as readPins, readWorkspace } from "../pins/index.ts"
 import type { PackageJsonInvalid, PackageJsonMissing } from "../pins/index.ts"
+import { workspace } from "../spec/index.ts"
+import type { Workspace } from "../spec/index.ts"
 import { Files, inFolders, seenFiles, worktreeLayout } from "../platform/index.ts"
 import type { FileError, Git, GitFailed, Process, TrackedWorktree } from "../platform/index.ts"
 import { ignoredFiles, scan, unsupportedFiles } from "../suppressions/index.ts"
@@ -151,61 +154,6 @@ const readMap = (root: string) =>
     return { map: yield* decodeMap(source), source }
   })
 
-/** A YAML scalar as written in a packages: list: quotes and a trailing comment taken off. */
-const scalar = (text: string): string => text.replace(/(?:^|\s)#.*$/u, "").trim().replace(/^(["'])(.*)\1$/u, "$2")
-
-/** A flow list's items: split at each comma outside quotes and outside a {a,b} group. */
-const flowItems = (text: string): ReadonlyArray<string> => {
-  const items: Array<string> = []
-  let quote: string | undefined
-  let depth = 0
-  let start = 0
-  for (let at = 0; at < text.length; at++) {
-    const char = text[at]
-    if (quote !== undefined) {
-      quote = char === quote ? undefined : quote
-    } else if (char === "\"" || char === "'") {
-      quote = char
-    } else if (char === "{" || char === "}") {
-      depth += char === "{" ? 1 : -1
-    } else if (char === "," && depth === 0) {
-      items.push(text.slice(start, at))
-      start = at + 1
-    }
-  }
-  return [...items, text.slice(start)]
-}
-
-/**
- * The globs under pnpm-workspace.yaml's top-level packages: key, in flow style ([apps/*, protocol]) or as a block
- * sequence (one `- glob` per line). Any other shape gives none, so check exempts no package root: the rule stays as
- * strict as without a workspace.
- */
-const workspaceGlobs = (text: string): ReadonlyArray<string> => {
-  const lines = text.replace(/^\uFEFF/u, "").split(/\r?\n/u)
-  const at = lines.findIndex((line) => /^packages\s*:/u.test(line))
-  if (at === -1) {
-    return []
-  }
-  const rest = scalar(lines[at]?.replace(/^packages\s*:/u, "") ?? "")
-  if (rest !== "") {
-    const flow = /^\[(.*)\]$/u.exec(rest)
-    return flow === null ? [] : flowItems(flow[1] ?? "").map(scalar).filter((glob) => glob !== "")
-  }
-  const block: Array<string> = []
-  for (const line of lines.slice(at + 1)) {
-    if (/^\s*(?:#.*)?$/u.test(line)) {
-      continue
-    }
-    const item = /^\s*-\s+(.*)$/u.exec(line)
-    if (item === null) {
-      break
-    }
-    block.push(scalar(item[1] ?? ""))
-  }
-  return block.filter((glob) => glob !== "")
-}
-
 /**
  * A glob with its {a,b} groups expanded, innermost first (apps/{web,mobile} → apps/web, apps/mobile), or undefined when
  * a brace is unbalanced or a group has no comma: syntax the matcher doesn't support.
@@ -254,32 +202,73 @@ const globSegments = (glob: string): ReadonlyArray<string> =>
 /** Whether a folder matches the glob, given as globSegments. */
 const matches = (folder: string) => (glob: ReadonlyArray<string>): boolean => matchesGlob(glob, folder.split("/"))
 
+type Glob = Workspace["packages"][number]
+
+/** The root pnpm-workspace.yaml as pins' readWorkspace gives it. */
+interface WorkspaceFile {
+  readonly file: string
+  readonly text: string
+}
+
+/** A packages: glob as the matcher reads it, or undefined for syntax it doesn't support. */
+interface Parsed {
+  readonly negated: boolean
+  readonly expanded: ReadonlyArray<string>
+}
+
+const parseGlob = ({ glob }: Glob): Parsed | undefined => {
+  const negated = glob.startsWith("!")
+  const expanded = expandBraces(negated ? glob.slice(1) : glob)
+  return expanded?.every((each) => SUPPORTED_GLOB.test(each)) === true ? { negated, expanded } : undefined
+}
+
+/**
+ * standard:unreadable-workspace as a warning, at a packages: glob the matcher doesn't support: pnpm reads the file, so
+ * check doesn't fail on it, but no package root is exempt.
+ */
+const unsupportedGlob = (file: string, { glob, line }: Glob): Finding => ({
+  engine: "standard",
+  rule: "unreadable-workspace",
+  file,
+  line,
+  severity: "warning",
+  message: `check can't match this packages: glob (it reads *, ?, **, {a,b} and a leading !), so it exempts no package ` +
+    `root's *.config.* files: ${glob}`,
+  fix: "Write the glob with *, ?, **, {a,b} and a leading ! only, or leave the configs reported as unmapped."
+})
+
+/** The package roots and the findings for the globs check can't match. */
+interface PackageRoots {
+  readonly roots: ReadonlyArray<string>
+  readonly findings: ReadonlyArray<Finding>
+}
+
 /**
  * The workspace packages' folders, relative to the root: each folder in git's file list that holds a package.json and
- * matches one of pnpm-workspace.yaml's packages: globs and none of its ! exclusions, {a,b} groups expanded. The root
- * itself is left out (its tool configs are exempt anyway), and so is anything under node_modules. A glob with syntax
- * the matcher doesn't read gives no roots at all: guessing could exempt a folder pnpm doesn't treat as a package.
+ * matches one of pnpm-workspace.yaml's packages: globs (as spec's reader reads them) and none of its ! exclusions,
+ * {a,b} groups expanded. The root itself is left out (its tool configs are exempt anyway), and so is anything under
+ * node_modules. A glob with syntax the matcher doesn't read gives no roots at all, since guessing could exempt a folder
+ * pnpm doesn't treat as a package, and is named as a warning at its line. A packages: value check can't read is
+ * reported by pins, and gives no globs here.
  */
-const packageRootsOf = (workspace: string | undefined, seen: ReadonlyArray<string>): ReadonlyArray<string> => {
-  const globs = (workspace === undefined ? [] : workspaceGlobs(workspace)).map((glob) => {
-    const negated = glob.startsWith("!")
-    const expanded = expandBraces(negated ? glob.slice(1) : glob)
-    return expanded?.every((each) => SUPPORTED_GLOB.test(each)) === true ? { negated, expanded } : undefined
-  })
-  if (globs.some((glob) => glob === undefined)) {
-    return []
+const packageRootsOf = (file: WorkspaceFile | undefined, seen: ReadonlyArray<string>): PackageRoots => {
+  const globs = file === undefined ? [] : workspace(file.text).packages
+  const unsupported = globs.filter((glob) => parseGlob(glob) === undefined)
+  if (file === undefined || unsupported.length > 0) {
+    return { roots: [], findings: file === undefined ? [] : unsupported.map((glob) => unsupportedGlob(file.file, glob)) }
   }
-  const parsed = globs.flatMap((glob) => glob === undefined ? [] : [glob])
+  const parsed = globs.flatMap((glob) => parseGlob(glob) ?? [])
   const include = parsed.filter((glob) => !glob.negated).flatMap((glob) => glob.expanded.map(globSegments))
   const exclude = parsed.filter((glob) => glob.negated).flatMap((glob) => glob.expanded.map(globSegments))
-  const folders = seen.flatMap((file) =>
-    file.endsWith("/package.json") && !file.split("/").includes("node_modules")
-      ? [file.slice(0, -"/package.json".length)]
+  const folders = seen.flatMap((path) =>
+    path.endsWith("/package.json") && !path.split("/").includes("node_modules")
+      ? [path.slice(0, -"/package.json".length)]
       : []
   )
-  return [...new Set(folders)]
+  const roots = [...new Set(folders)]
     .filter((folder) => include.some(matches(folder)) && !exclude.some(matches(folder)))
     .sort()
+  return { roots, findings: [] }
 }
 
 /**
@@ -333,7 +322,7 @@ const collect = (options: Options, deps: Deps) =>
     const tsconfig = yield* deps.tsconfig(options.root)
     const scope = options.affected ? Option.some(yield* affectedScope(options, worktrees)) : Option.none()
     // Left out when there are none, as with every other optional field of the context.
-    const roots = packageRootsOf(workspace?.text, seen)
+    const { findings: globFindings, roots } = packageRootsOf(workspace, seen)
     const packageRoots = roots.length === 0 ? {} : { packageRoots: roots }
     const others = worktrees.length === 0 ? {} : { worktrees }
     const ctx: EngineContext = Option.match(scope, {
@@ -356,7 +345,8 @@ const collect = (options: Options, deps: Deps) =>
         ...unsupportedFiles(seen),
         ...moduleCycles(map),
         ...tsconfig.findings,
-        ...untyped
+        ...untyped,
+        ...globFindings
       ]),
       Effect.forEach(engines, (engine) => engine.run(ctx), { concurrency: "unbounded" }).pipe(Effect.map((all) => all.flat())),
       checkEdges(map, source, options.root, worktrees),
@@ -433,7 +423,11 @@ interface GrowthInput {
   readonly knownBaseRef: Option.Option<string>
 }
 
-/** standard:baseline-growth against the base ref: the merge-base of HEAD and options.base. */
+/**
+ * standard:baseline-growth against the base ref: the merge-base of HEAD and options.base. When the base's
+ * pnpm-workspace.yaml can't be read, the standard's version there isn't known, so the installed one stands in: no rule
+ * counts as new, and a warning says so.
+ */
 const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
   Effect.gen(function*() {
     const baseRef = Option.isSome(input.knownBaseRef)
@@ -442,8 +436,13 @@ const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
         Effect.mapError((error) => new GrowthBaseMissing({ base: options.base, message: error.message }))
       )
     const atBase = yield* readAt(options.root, baseRef)
-    const baseVersion = yield* standardVersionAt(options.root, baseRef, deps.version)
-    return growthAgainst(input.baseline, atBase, isNewSince(input.catalog.entries, baseVersion))
+    const growthSince = (baseVersion: Option.Option<string>) =>
+      growthAgainst(input.baseline, atBase, isNewSince(input.catalog.entries, baseVersion))
+    return yield* standardVersionAt(options.root, baseRef, deps.version).pipe(
+      Effect.map(growthSince),
+      Effect.catchTag("BaseWorkspaceUnreadable", (error) =>
+        Effect.succeed([...growthSince(Option.some(deps.version)), noneNew(error)]))
+    )
   })
 
 /**
