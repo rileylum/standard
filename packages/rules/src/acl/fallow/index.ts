@@ -1,24 +1,19 @@
-import { Effect, Option, Record, Schema } from "effect"
+import { Effect, Record, Schema } from "effect"
 import type { Engine, EngineContext, EngineFailed, Finding, Severity } from "../../findings/index.ts"
 import { MAP_FILE, renderConfig, toEdgesConfig, toFallowConfig, zoneOwner } from "../../map/index.ts"
 import type { StandardMap } from "../../map/index.ts"
 import { Files, Process } from "../../platform/index.ts"
-import type { PackageBin, ProcessResult } from "../../platform/index.ts"
-import { failure } from "../engine/index.ts"
+import type { ProcessResult } from "../../platform/index.ts"
 import type { ToolCommand } from "../engine/index.ts"
+import { BIN, COMMON, CONFIG_FILE, ENGINE, failed, join, toolError } from "./complexity.ts"
 import { CHECK_KINDS, HAND_WRITTEN_DOCS } from "./kinds.ts"
 import type { CheckKey } from "./kinds.ts"
 
 export { CHECK_KINDS, HAND_WRITTEN_DOCS, RULE_IDS } from "./kinds.ts"
+export { complexityCommand, CONFIG_FILE, decodeComplexity, functionComplexity } from "./complexity.ts"
 
-const ENGINE = "fallow"
-
-/** Where check writes the generated configs, relative to the consumer root. Both are git-ignored and never edited. */
-export const CONFIG_FILE = ".standard/fallow.json"
+/** The edges pass's generated config; like CONFIG_FILE, it is git-ignored and never edited. */
 export const EDGES_CONFIG_FILE = ".standard/fallow-edges.json"
-
-const BIN: PackageBin = { pkg: "fallow", bin: "fallow" }
-const COMMON = ["--format", "json", "--quiet", "--no-cache"] as const
 
 /** Bare fallow (unused code, duplication, complexity, boundaries) on the generated config; baseRef narrows it. */
 export const command = (baseRef?: string): ToolCommand => ({
@@ -124,23 +119,10 @@ const ArchitectureOutput = Schema.Struct({
 })
 type ArchitectureOutput = typeof ArchitectureOutput.Type
 
-/** fallow's answer when its config can't be loaded. */
-const ConfigError = Schema.Struct({ error: Schema.Literal(true), message: Schema.String })
-
 const decodeOutput = Schema.decodeUnknownEffect(Schema.fromJsonString(Output))
 const decodeArchitecture = Schema.decodeUnknownEffect(Schema.fromJsonString(ArchitectureOutput))
-const decodeConfigError = Schema.decodeUnknownOption(Schema.fromJsonString(ConfigError))
-
-const failed = failure(ENGINE)
 
 const severityOf = (value: "error" | "warn" | null | undefined): Severity => value === "warn" ? "warning" : "error"
-
-const toolError = (result: ProcessResult): string => {
-  return Option.match(decodeConfigError(result.stdout), {
-    onSome: (reported) => reported.message,
-    onNone: () => result.stderr.trim() || result.stdout.trim()
-  })
-}
 
 // Boundary findings: standard:forbidden-dependency and standard:unmapped-file, with fixes specific to the import.
 
@@ -419,8 +401,6 @@ export const decodeEdges = (result: ProcessResult): Effect.Effect<ReadonlyArray<
     Effect.map(edgesOf)
   )
 }
-
-const join = (root: string, path: string) => `${root.replace(/\/+$/, "")}/${path}`
 
 /** The root pnpm workspace file: its packages: globs decide which package roots' tool configs are exempt. */
 const WORKSPACE_FILE = "pnpm-workspace.yaml"

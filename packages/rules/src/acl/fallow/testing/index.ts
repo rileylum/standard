@@ -1,6 +1,9 @@
 import { fileURLToPath } from "node:url"
 import edgesClean from "./recordings/edges__clean.json" with { type: "json" }
 import edgesMapForbiddenImport from "./recordings/edges__violations__map-forbidden-import.json" with { type: "json" }
+import complexityHighCognitive from "./recordings/complexity__violations__fallow-high-cognitive-complexity.json" with {
+  type: "json"
+}
 import clean from "./recordings/clean.json" with { type: "json" }
 import fallowDuplicateExportAlias from "./recordings/violations__fallow-duplicate-export-alias.json" with { type: "json" }
 import fallowCodeDuplication from "./recordings/violations__fallow-code-duplication.json" with { type: "json" }
@@ -36,6 +39,13 @@ export const edgesRecordings = {
   "violations/map-forbidden-import": edgesMapForbiddenImport
 } as const
 
+/** Real runs of the complexity reading (fallow health, every function listed) on fixture copies. */
+export const complexityRecordings = {
+  "violations/fallow-high-cognitive-complexity": complexityHighCognitive
+} as const
+
+const PREFIX = { fallow: "", edges: "edges__", complexity: "complexity__" } as const
+
 /** The file a fixture's recording lives in, for test:real to rewrite under RECORD=1. */
-export const recordingFile = (fixture: string, pass: "fallow" | "edges" = "fallow"): string =>
-  fileURLToPath(new URL(`./recordings/${pass === "edges" ? "edges__" : ""}${fixture.replace("/", "__")}.json`, import.meta.url))
+export const recordingFile = (fixture: string, pass: keyof typeof PREFIX = "fallow"): string =>
+  fileURLToPath(new URL(`./recordings/${PREFIX[pass]}${fixture.replace("/", "__")}.json`, import.meta.url))
