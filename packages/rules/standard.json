@@ -54,6 +54,7 @@
     "skeleton-server": { "path": "test/skeleton/server.real.test.ts", "mayUse": ["test-support"] },
     "skeleton-worktrees": { "path": "test/skeleton/worktrees.real.test.ts", "mayUse": ["platform", "test-support", "vitest"] },
     "skeleton-ui": { "path": "test/skeleton/ui.real.test.ts", "mayUse": ["test-support"] },
+    "skeleton-protocol": { "path": "test/skeleton/protocol.real.test.ts", "mayUse": ["test-support"] },
     "skeleton-agents": { "path": "test/skeleton/agents.test.ts", "mayUse": ["test-support"] },
     "ci-tests": { "path": "test/ci", "mayUse": [] },
     "release": { "path": "scripts", "mayUse": ["platform"], "entries": ["scripts/release.ts"] },

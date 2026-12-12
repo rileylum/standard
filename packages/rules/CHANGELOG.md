@@ -22,6 +22,17 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.3.9 — 2026-12-12
+
+Since 0.3.8. No rule is new or stricter and no engine moved. The version is a patch: template tests only. Projects
+get it with `copier update`, then `pnpm install` (commit the updated `pnpm-lock.yaml`) and `pnpm check`.
+
+- Template: a new test, `protocol/src/wire.test.ts`, round-trips generated values of every Schema
+  `protocol/src/index.ts` exports, and of the payload, success and error of every RPC it exports, through the JSON
+  wire the apps use. It finds them at run time, so a new one is covered with no list to edit. A Schema effect can't
+  generate values for (a `Schema.declare` with no `toCodecArbitrary` annotation, say) fails its own test, by name,
+  until it has one. `protocol/src/hello.test.ts` is unchanged.
+
 ## 0.3.8 — 2026-12-11
 
 Since 0.3.7. One rule is new: `standard:unreadable-workspace`. Its error fires on files pnpm refuses, past 10 000

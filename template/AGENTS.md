@@ -115,6 +115,8 @@ What happens:
 `hello` is one feature end to end. Copy its shape for a new feature:
 
 - `protocol/src/index.ts` declares the `Hello` RPC (Schema only), and `protocol/src/hello.test.ts` round-trips it.
+- `protocol/src/wire.test.ts` round-trips every Schema `protocol/src/index.ts` exports, RPC payloads, successes and
+  errors included, through the JSON wire. A new Schema needs nothing added to it.
 - `apps/server/src/hello/` handles it (`HelloLive`), tested through its `index.ts`.
 - `apps/ui/src/hello/` calls it through `HelloClient` in `apps/ui/src/platform/` and renders the greeting with
   the kit in `apps/ui/src/shared/ui/`. Its test uses `HelloClientTest` from `apps/ui/src/platform/testing/`.
