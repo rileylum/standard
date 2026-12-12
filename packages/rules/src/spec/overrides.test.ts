@@ -160,26 +160,47 @@ describe("spec.installed: unknown", () => {
     expect(read([["x@^0.4", "0.4.0"]], long)).toEqual(unknown("selector", [["x@^0.4", "0.4.0"]]))
   })
 
+  it("and one beside an exact declared version check can't read, such as one with a 16-digit part, which pnpm 10.32.1 reads", () => {
+    const declared = "0.0.1000000000000000"
+    const long = `${declared}-${"a".repeat(200)}+${"b".repeat(200)}`
+    for (const spec of [declared, `=${declared}`, `${declared}+b`, long]) {
+      expect(read([["x@>=0", "0.3.0"]], spec)).toEqual(unknown("selector", [["x@>=0", "0.3.0"]]))
+    }
+    expect(read([["x", "0.3.0"]], declared)).toEqual(overridden("0.3.0"))
+    expect(read([[`x@${declared}`, "0.3.0"]], declared)).toEqual(overridden("0.3.0"))
+  })
+
   it("a selector it can't tell about comes first, then a reference, and each names only its own overrides", () => {
     expect(read([["x", "$y"], ["x@latest", "b"], ["x@^1", "c"]])).toEqual(unknown("selector", [["x@latest", "b"]]))
     expect(read([["x", "$y"], ["x@^1", "c"]])).toEqual(unknown("reference", [["x", "$y"]]))
   })
 })
 
-/** Whether an override of x with this selector applies to x declared at that spec. */
-const applies = (declared: string, selector: string) => Installed.$is("Overridden")(read([[`x@${selector}`, "9.9.9"]], declared))
+/** Whether an override of x with this selector applies to x declared at that spec; "refused" when check can't tell. */
+const applies = (declared: string, selector: string): boolean | "refused" =>
+  Installed.$match(read([[`x@${selector}`, "9.9.9"]], declared), {
+    Declared: () => false,
+    Overridden: () => true,
+    Unknown: () => "refused" as const
+  })
 
 describe("spec.installed: semver selectors", () => {
   it("a selector applies to an exact declared version that lies in its range", () => {
     const matching = ["1.2.3", "=1.2.3", "v1.2.3", "^1.0.0", "^1.2", "~1.2.0", "~1.2", "1.x", "1.2.x", "1", "*", "x", ">=1.2.3"]
     const more = [">1.2.2", "<1.3", "<=1.2", "1.0.0 - 1.2.3", "1 - 2", ">=1 <2", "^2 || ^1", ">= 1.2.0 < 1.3.0"]
-    expect([...matching, ...more].filter((selector) => !applies("1.2.3", selector))).toEqual([])
+    expect([...matching, ...more].filter((selector) => applies("1.2.3", selector) !== true)).toEqual([])
   })
 
-  it("and not to one outside it, nor when the selector isn't a valid range", () => {
+  it("and not to one outside it, and one that isn't a valid range is refused", () => {
     const outside = ["1.2.4", "^1.2.4", "~1.1", "2.x", ">1.2.3", "<1.2.3", "<1.2", "<=1.1", "1.3.0 - 2", "^0.1.0", ">*"]
     const invalid = ["not-a-range", ">=", "1.2.3.4"]
-    expect([...outside, ...invalid].filter((selector) => applies("1.2.3", selector))).toEqual([])
+    expect(outside.filter((selector) => applies("1.2.3", selector) !== false)).toEqual([])
+    expect(invalid.filter((selector) => applies("1.2.3", selector) !== "refused")).toEqual([])
+  })
+
+  it("one check can read that doesn't hold the version doesn't apply, rather than being refused", () => {
+    expect([applies("1.2.3", ">=2.0.0-rc.1"), applies("1.2.3", "^1.2.4 || <1"), applies("0.0.100000000000000", "^1")])
+      .toEqual([false, false, false])
   })
 
   it("carets below 1.0.0 move only the leftmost non-zero part", () => {

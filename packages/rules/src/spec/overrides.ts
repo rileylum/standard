@@ -1,5 +1,5 @@
 import { Data } from "effect"
-import { isKeyRange, isRange, isRelease, satisfies } from "./range.ts"
+import { isExact, isKeyRange, isRange, isRelease, satisfies } from "./range.ts"
 
 /**
  * pnpm overrides, which replace a dependency's spec for the whole install: what they say, and which of them pnpm
@@ -140,14 +140,16 @@ type Match = "yes" | "no" | "unsure"
 /**
  * Whether an @<range> selector takes a dependency declared as `declared`. pnpm 10.32.1 asks whether the two ranges
  * intersect: for a release that is whether it lies in the selector, and a git url, workspace: or npm: spec is no range,
- * so only the same text matches it. A declared range or prerelease, or a selector check can't read, is unsure.
+ * so only the same text matches it. A declared range or prerelease, or an exact version or a selector check can't read,
+ * is unsure.
  */
 const selectorMatch = (selector: string | undefined, declared: string): Match => {
   if (selector === undefined || selector === "" || selector === declared) {
     return "yes"
   }
   if (!isRange(declared)) {
-    return "no"
+    // The growth check reads a version from an exact spec, so "no" would hide an override pnpm may apply to it.
+    return isExact(declared) ? "unsure" : "no"
   }
   if (!isKeyRange(selector) || !isRelease(declared)) {
     return "unsure"

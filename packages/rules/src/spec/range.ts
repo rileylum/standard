@@ -197,6 +197,12 @@ export const satisfies = (exact: string, range: string): boolean => {
 /** Whether a spec is one exact version without a prerelease, which is all a selector can be matched against here. */
 export const isRelease = (spec: string): boolean => parseVersion(spec)?.pre.length === 0
 
+/**
+ * Whether a spec is written as one exact version, of any length, whether or not check reads it (isRange): node-semver
+ * takes a 16-digit part, which isRange refuses.
+ */
+export const isExact = (spec: string): boolean => FULL.test(spec.trim())
+
 const PART = String.raw`(?:0|[1-9]\d{0,14}|[xX*])`
 const IDENTIFIER = String.raw`(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)`
 const SUFFIX = String.raw`(?:-${IDENTIFIER}(?:\.${IDENTIFIER})*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?`
@@ -206,8 +212,8 @@ const PLAIN = new RegExp(String.raw`^v?${PART}(?:\.${PART}(?:\.${PART}${SUFFIX})
 /**
  * Whether the spec is a semver range that check reads as pnpm does. Stricter than node-semver at the edges (^=1.2.3 is
  * a range there and not here), and looser only in taking a version of any length. A range of any length is one, as in
- * node-semver: a declared spec that isn't a range takes no selector, so refusing a long one would ignore an override
- * pnpm applies.
+ * node-semver: a declared spec that is neither a range nor an exact version (isExact) takes no selector, so refusing a
+ * long one would ignore an override pnpm applies.
  */
 export const isRange = (spec: string): boolean =>
   spec.split("||").every((alternative) =>
