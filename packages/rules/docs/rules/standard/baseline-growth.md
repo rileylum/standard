@@ -8,7 +8,8 @@ since: 0.1.0
 # standard:baseline-growth
 
 Reported by `check --fail-on-baseline-growth` (on by default when `CI` is set), on `.standard/baseline.json`. It is an
-error. A warning comes with it, or on its own, when the base ref's `pnpm-workspace.yaml` can't be read.
+error. A warning comes with it, or on its own, when `check` can't tell which version of the standard the base ref
+installs.
 
 **What it catches:** a baseline that lets more findings through than the base ref's baseline did. One finding per
 (rule, file) whose count rose, naming the rule, the file and both counts. A count rises when:
@@ -18,18 +19,44 @@ error. A warning comes with it, or on its own, when the base ref's `pnpm-workspa
 
 Neither is growth for a rule whose `since` is newer than the standard version installed at the base ref: that change
 is the upgrade that brings the rule in, and its existing violations are what the baseline is for. A base ref with no
-baseline file counts as an empty baseline. The installed version is read from the base ref's `package.json` and its
-pnpm overrides, as pnpm applies them: an override keyed `@standard/rules@<range>` counts only when the declared spec
-is an exact version inside that range, never beside a git spec.
+baseline file counts as an empty baseline.
 
-**When the base's version isn't known:** if the base ref's `pnpm-workspace.yaml` can't be read (for a reason listed in
-[`standard:unreadable-workspace`](unreadable-workspace.md)), an override in it may set a version `check` can't see.
-`check` then goes by the version installed now, so no rule counts as new and every count that rose is an error. One
-warning says so: `baseline growth checked with no rule counted as new: the base's pnpm-workspace.yaml can't be read`.
-Its fix gives the line in the base's file and the reason. If this change upgrades the standard and the counts of a rule
-the upgrade adds are reported, repair the base's `pnpm-workspace.yaml` in its own PR first, then bring this change up to
-date with it. When only the file's `packages:` can't be read, its overrides still are: growth is checked as usual, with
-no warning.
+**How the base's version is read:** from the base ref's `package.json` and its pnpm overrides, as pnpm 10.32.1 applies
+them at the root:
+
+- If `package.json` has any override, in `pnpm.overrides` or `resolutions`, pnpm ignores every override in
+  `pnpm-workspace.yaml`. A key in both `pnpm.overrides` and `resolutions` takes its `pnpm.overrides` value. Both were
+  seen in real pnpm 10.32.1 installs.
+- An override applies to the standard when its key is `@standard/rules`, or `@standard/rules@<selector>` and the selector
+  matches the declared spec: it is the same text, or a range that holds the exact version declared. Beside a git spec or
+  `workspace:*`, only the same text matches. A key with a parent (`<parent>>@standard/rules`) applies only when the
+  parent is the root package, at a version in any range the key gives it.
+- When every override that applies gives the same value, that is the version. When several apply with different values,
+  pnpm 10.32.1 picks one by an order `check` doesn't guess.
+
+**When the base's version isn't known:** `check` goes by the version installed now, so no rule counts as new and every
+count that rose is an error. One warning says so: `baseline growth checked with no rule counted as new: the base's …`,
+and its fix says what to change. Make that change in its own PR, then bring this change up to date with it. If this
+change upgrades the standard and the counts of a rule the upgrade adds are reported, that PR has to come first. The
+warning ends in one of two ways.
+
+`pnpm-workspace.yaml can't be read`: the base's file can't be read, for a reason listed in
+[`standard:unreadable-workspace`](unreadable-workspace.md), so an override in it may set a version `check` can't see. The
+fix gives the line in the base's file and the reason: repair the file. When only its `packages:` can't be read, its
+overrides still are: growth is checked as usual, with no warning.
+
+`overrides don't say which standard pnpm installs`: the fix names each override it is about, with its file, its line
+when `check` finds it, its key and its value. There are five reasons:
+
+| Reason | At the base | Fix |
+| --- | --- | --- |
+| several | Overrides of `@standard/rules` that all apply have different values. | Give them one value, or keep one. |
+| selector | `check` can't tell whether an override applies: the declared spec is a range or a prerelease, `check` can't read a range in the key, or the key gives the root package a range and the root's version is a prerelease. | Drop the selector from the key, or declare the standard as a git tag. |
+| reference | An override takes another package's spec (`$<other>`). | Write the version itself. |
+| removed | The overrides that apply remove the standard from the root (`-`). Another package or install may still run it there. | If the standard should be installed at the root, drop the `-` override. |
+| declarations | `package.json` declares the standard in more than one field, with different specs. | Declare it once. |
+
+A base whose `package.json` doesn't declare the standard at all is a first adoption: every rule is new, with no warning.
 
 **Fix:** fix the findings the baseline was hiding, then run `check --save-baseline` so the counts drop. Don't
 save a higher count to get past a failing build: that is the erosion this rule exists to stop. If a rule is wrong
