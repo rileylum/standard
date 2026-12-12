@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
-import { exitCode, render, ruleId } from "./index.ts"
-import type { Finding } from "./index.ts"
+import { exitCode, render, ruleId, worstFirst } from "./index.ts"
+import type { Finding, FunctionComplexity } from "./index.ts"
 
 // The worked example from design §3.
 const restricted: Finding = {
@@ -172,5 +172,130 @@ describe("render human: baseline slack (R21)", () => {
 
   it("prints nothing more when there is none", () => {
     expect(render([], "human", { slack: [] })).toBe("0 errors, 0 warnings\n")
+  })
+})
+
+const row = (fields: Partial<FunctionComplexity>): FunctionComplexity => ({
+  file: "src/a.ts",
+  name: "f",
+  line: 1,
+  col: 1,
+  cognitive: 0,
+  cyclomatic: 1,
+  nesting: 0,
+  lines: 1,
+  params: 0,
+  ...fields
+})
+
+const names = (functions: ReadonlyArray<FunctionComplexity>) => functions.map((one) => one.name)
+
+describe("worstFirst", () => {
+  const a = row({ name: "A", file: "b.ts", line: 1, cognitive: 3, cyclomatic: 2, lines: 5 })
+  const b = row({ name: "B", file: "a.ts", line: 9, cognitive: 3, cyclomatic: 2, lines: 5 })
+  const c = row({ name: "C", file: "a.ts", line: 1, cognitive: 3, cyclomatic: 4, lines: 2 })
+  const d = row({ name: "D", file: "a.ts", line: 4, cognitive: 7, cyclomatic: 1, lines: 1 })
+
+  it("sorts by cognitive, then cyclomatic, then position", () => {
+    expect(names(worstFirst([a, b, c, d]))).toEqual(["D", "C", "B", "A"])
+  })
+
+  it("more lines come before fewer; then line and col, ascending", () => {
+    const long = row({ name: "long", file: "z.ts", lines: 9 })
+    const at = (line: number, col: number) => row({ name: `${line}:${col}`, line, col })
+    expect(names(worstFirst([at(10, 1), at(2, 7), at(2, 3), long]))).toEqual(["long", "2:3", "2:7", "10:1"])
+  })
+
+  it("with files, keeps only the functions in them; no files keep nothing", () => {
+    expect(names(worstFirst([a, b, c, d], ["b.ts"]))).toEqual(["A"])
+    expect(worstFirst([a, b, c, d], [])).toEqual([])
+  })
+
+  it("leaves the list it was given as it was", () => {
+    const given = [a, d]
+    worstFirst(given)
+    expect(names(given)).toEqual(["A", "D"])
+  })
+})
+
+describe("render: complexity", () => {
+  const flow = row({ file: "src/flow.ts", name: "flow", line: 158, col: 18, cognitive: 15, cyclomatic: 11, nesting: 2, lines: 20, params: 1 })
+
+  it("human: the ten first functions in the order given, after the slack notes, and how many there are in all", () => {
+    const twelve = [flow, ...Array.from({ length: 11 }, (_, index) => row({ name: `f${index + 2}`, line: index + 2 }))]
+    expect(render([], "human", { slack: [slackPair], complexity: twelve })).toBe(
+      [
+        "0 errors, 0 warnings",
+        "",
+        "baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 — run check --save-baseline to tighten it",
+        "",
+        "Most complex functions (advice, not a gate; --format json lists all 12; see node_modules/@standard/rules/docs/complexity.md):",
+        "  src/flow.ts:158 flow — cognitive 15, cyclomatic 11, nesting 2, 20 lines",
+        "  src/a.ts:2 f2 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
+        "  src/a.ts:3 f3 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
+        "  src/a.ts:4 f4 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
+        "  src/a.ts:5 f5 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
+        "  src/a.ts:6 f6 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
+        "  src/a.ts:7 f7 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
+        "  src/a.ts:8 f8 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
+        "  src/a.ts:9 f9 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
+        "  src/a.ts:10 f10 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
+        ""
+      ].join("\n")
+    )
+  })
+
+  it("human: an empty list says so", () => {
+    expect(render([], "human", { complexity: [] })).toBe("0 errors, 0 warnings\n\nNo functions to measure.\n")
+  })
+
+  it("human: under --affected, an empty list says it's the changed files that have none", () => {
+    expect(render([], "human", { complexity: [], affected: true })).toBe(
+      "0 errors, 0 warnings\n\nNo functions in the changed files.\n"
+    )
+  })
+
+  it("a list that couldn't be read: json gives the reason in its place, human output nothing", () => {
+    const options = { complexityUnavailable: "fallow health exited 2: no config" }
+    expect(render([], "json", options)).toBe(
+      "{\n  \"findings\": [],\n  \"slack\": [],\n  \"complexityUnavailable\": \"fallow health exited 2: no config\"\n}\n"
+    )
+    expect(render([], "human", options)).toBe("0 errors, 0 warnings\n")
+  })
+
+  it(String.raw`human: control characters in a file or function name print as \xNN`, () => {
+    const out = render([], "human", { complexity: [row({ file: "src/a\u001b[2J.ts", name: "f\u0007\n" })] })
+    expect(out).toContain(String.raw`  src/a\x1b[2J.ts:1 f\x07\x0a — cognitive 0`)
+    expect(controlsIn(out)).toEqual([])
+  })
+
+  it("json: every function, in the order given, under complexity after slack", () => {
+    expect(render([], "json", { complexity: [flow] })).toBe(
+      `{
+  "findings": [],
+  "slack": [],
+  "complexity": [
+    {
+      "file": "src/flow.ts",
+      "name": "flow",
+      "line": 158,
+      "col": 18,
+      "cognitive": 15,
+      "cyclomatic": 11,
+      "nesting": 2,
+      "lines": 20,
+      "params": 1
+    }
+  ]
+}
+`
+    )
+    const twelve = Array.from({ length: 12 }, (_, index) => row({ line: 12 - index }))
+    expect(JSON.parse(render([], "json", { complexity: twelve })).complexity).toEqual(twelve)
+    expect(JSON.parse(render([], "json", { complexity: [] }))).toEqual({ findings: [], slack: [], complexity: [] })
+  })
+
+  it("json: no complexity key unless it's given", () => {
+    expect(render([], "json")).toBe("{\n  \"findings\": [],\n  \"slack\": []\n}\n")
   })
 })

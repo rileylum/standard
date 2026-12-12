@@ -182,14 +182,16 @@ make it a change of its own, so it gets reviewed as one.
 ```sh
 pnpm exec check                    # the whole project
 pnpm exec check --affected         # lint and analyse only what this branch changed (types stay whole-project)
+pnpm exec check --complexity       # also list every function's complexity, worst first, as advice
 ```
 
 | Flag | Meaning |
 | --- | --- |
 | `--root <dir>` | the project to check (default `.`) |
-| `--format human\|json` | `human`: one block per error, then the warnings as one line per rule with its count and fix; `json`: `{ "findings": [...], "slack": [...] }` with every finding and the baseline's slack (default `human`) |
+| `--format human\|json` | `human`: one block per error, then the warnings as one line per rule with its count and fix; `json`: `{ "findings": [...], "slack": [...] }` with every finding and the baseline's slack, and with `--complexity` also `"complexity": [...]`, or `"complexityUnavailable": "<reason>"` when the list can't be read (default `human`) |
 | `--warnings` | with human output: list each warning in full, as errors are |
 | `--affected` | oxlint gets only the files changed since the merge-base with `--base`, plus untracked files, and fallow gets `--changed-since` (the whole project when `standard.json` or a `package.json` changed, or a file was deleted). tsc, effect-tsgo, unused edges, pins and suppressions always cover the whole project. |
+| `--complexity` | also list every function's complexity, worst first: the 10 worst in human output, all of them under `complexity` in JSON; with `--affected`, only those in the changed files. Advice: never a finding, never baselined, and it never changes the exit code: if the list can't be read, stderr says why and the findings decide as usual (`docs/complexity.md` in the package explains the fields). |
 | `--base <ref>` | the branch `--affected` and the growth check measure from (default `main`) |
 | `--save-baseline` | write `.standard/baseline.json` from this run's baselinable findings, and say on stderr what it allows. Refused with `--affected`. Nothing is written when the run stops (exit 2). |
 | `--rule <id>` | with `--save-baseline`: replace only this rule's counts. Refused (exit 2) for an id no rule has, or a rule that can't be baselined, and without `--adr`. |

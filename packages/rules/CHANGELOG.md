@@ -22,6 +22,21 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.4.0 — 2026-12-12
+
+Since 0.3.8. One CLI flag is new: `--complexity`. No rule is new or stricter and no engine moved, so there is nothing
+to baseline. The version is a minor: in 0.x a change to the CLI is one, as 0.3.0's was. Projects get the new line in
+`AGENTS.md` with `copier update`, then `pnpm install` (commit the updated `pnpm-lock.yaml`) and `pnpm check`.
+
+- Check: `check --complexity` also lists every function's complexity, worst first: cognitive and cyclomatic
+  complexity, nesting, lines and parameters, as fallow measures them. Human output shows the 10 worst after the
+  summary, and `--format json` has every function under `complexity`. With `--affected`, the list holds only the
+  functions in the changed files. It is advice: never a finding, never baselined, and it never changes the exit code.
+  If the list can't be read, stderr says why and the JSON has `complexityUnavailable` in place of `complexity`. Without
+  the flag, `check` prints what it did before. `docs/complexity.md` explains the fields and how to compare two runs.
+- Template: `AGENTS.md` tells agents to run `check --complexity --affected` on their change, as advice on where to
+  simplify.
+
 ## 0.3.9 — 2026-12-12
 
 Since 0.3.8. No rule is new or stricter and no engine moved. The version is a patch: template tests only. Projects

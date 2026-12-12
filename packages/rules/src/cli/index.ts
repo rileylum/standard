@@ -1,12 +1,13 @@
 import { resolve } from "node:path"
-import { Console, Effect, Match, Option, Ref, Schema } from "effect"
+import { Console, Effect, Match, Option, Ref, Result, Schema } from "effect"
 import { Command, Flag } from "effect/cli"
 import { BASELINE_FILE } from "../baseline/index.ts"
 import type { Baseline } from "../baseline/index.ts"
 import { exitCode, render } from "../findings/index.ts"
+import type { EngineFailed, FunctionComplexity } from "../findings/index.ts"
 import type { Files, Git, Process } from "../platform/index.ts"
 import { pipeline } from "./pipeline.ts"
-import type { Deps, Options, PipelineFailure } from "./pipeline.ts"
+import type { Deps, Options, Outcome, PipelineFailure } from "./pipeline.ts"
 
 export type { Options } from "./pipeline.ts"
 export { AffectedBaseMissing, GrowthBaseMissing, pipeline } from "./pipeline.ts"
@@ -135,7 +136,7 @@ const flags = {
   ),
   format: Flag.Literals("format", ["human", "json"]).pipe(
     Flag.withDefault("human"),
-    Flag.withDescription("human: one block per error, warnings one line per rule; json: { \"findings\": [...], \"slack\": [...] }, every finding.")
+    Flag.withDescription("human: one block per error, warnings one line per rule; json: { \"findings\": [...], \"slack\": [...] }, every finding; with --complexity also \"complexity\": [...], or \"complexityUnavailable\": \"<reason>\" when it can't be read.")
   ),
   warnings: Flag.Boolean("warnings").pipe(
     Flag.withDefault(false),
@@ -144,6 +145,10 @@ const flags = {
   affected: Flag.Boolean("affected").pipe(
     Flag.withDefault(false),
     Flag.withDescription("Lint and analyse only files changed since the merge-base with --base. Types stay whole-project.")
+  ),
+  complexity: Flag.Boolean("complexity").pipe(
+    Flag.withDefault(false),
+    Flag.withDescription("Also list every function's complexity, worst first (advice: never a finding, never baselined, never changes the exit code, even when it can't be read).")
   ),
   base: Flag.String("base").pipe(
     Flag.withDefault("main"),
@@ -173,6 +178,7 @@ interface Parsed {
   readonly format: "human" | "json"
   readonly warnings: boolean
   readonly affected: boolean
+  readonly complexity: boolean
   readonly base: string
   readonly saveBaseline: boolean
   readonly rule: Option.Option<string>
@@ -192,6 +198,7 @@ const toOptions = (parsed: Parsed, ci: boolean): Effect.Effect<Options, UsageErr
   return Effect.succeed({
     root: resolve(parsed.root),
     affected: parsed.affected,
+    complexity: parsed.complexity,
     base: parsed.base,
     saveBaseline: parsed.saveBaseline,
     rule: parsed.rule,
@@ -200,12 +207,41 @@ const toOptions = (parsed: Parsed, ci: boolean): Effect.Effect<Options, UsageErr
   })
 }
 
+/** The reason there is no complexity list, on one line: a tool's message can span several. */
+const unavailable = (error: EngineFailed): string => error.message.trim().replaceAll(/\s*\n\s*/gu, " ")
+
+/** The list as render takes it: neither field without the complexity option, else the one that applies. */
+interface Advice {
+  readonly complexity?: ReadonlyArray<FunctionComplexity>
+  readonly complexityUnavailable?: string
+}
+
+const adviceOf = (complexity: Outcome["complexity"]): Advice =>
+  Option.match(complexity, {
+    onNone: () => ({}),
+    onSome: Result.match({
+      onFailure: (error): Advice => ({ complexityUnavailable: unavailable(error) }),
+      onSuccess: (functions): Advice => ({ complexity: functions })
+    })
+  })
+
 /** Runs one check: prints the findings (stdout) or the failure (stderr) and gives the exit code. */
 const checkOnce = (parsed: Parsed, deps: RunDeps): Effect.Effect<ExitCode, never, Process | Files | Git> =>
   toOptions(parsed, deps.ci).pipe(
     Effect.flatMap((options) => pipeline(options, deps)),
-    Effect.flatMap(({ findings, saved, slack }) =>
-      Console.log(render(findings, parsed.format, { warnings: parsed.warnings, slack }).trimEnd()).pipe(
+    Effect.map((outcome) => ({ ...outcome, advice: adviceOf(outcome.complexity) })),
+    Effect.flatMap(({ advice, findings, saved, slack }) =>
+      Console.log(render(findings, parsed.format, {
+        warnings: parsed.warnings,
+        affected: parsed.affected,
+        slack,
+        ...advice
+      }).trimEnd()).pipe(
+        Effect.andThen(
+          advice.complexityUnavailable === undefined
+            ? Effect.void
+            : Console.error(`complexity list unavailable: ${advice.complexityUnavailable}`)
+        ),
         Effect.andThen(Option.match(saved, {
           onNone: () => Effect.void,
           onSome: (baseline) => Console.error(describeSave(baseline, parsed.rule))

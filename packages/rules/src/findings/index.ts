@@ -206,18 +206,80 @@ const Slack = Schema.Struct({
 })
 export type Slack = typeof Slack.Type
 
-const encodeOutput = Schema.encodeSync(Schema.Struct({ findings: Schema.Array(Finding), slack: Schema.Array(Slack) }))
+/**
+ * One function's complexity, as `--complexity` lists it: advice, never a finding. file is relative to the consumer
+ * root, and line and col (both 1-based) are where the function starts. nesting is its deepest decision point's depth.
+ */
+const FunctionComplexity = Schema.Struct({
+  file: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+  line: Schema.Int,
+  col: Schema.Int,
+  cognitive: Schema.Int,
+  cyclomatic: Schema.Int,
+  nesting: Schema.Int,
+  lines: Schema.Int,
+  params: Schema.Int
+})
+export type FunctionComplexity = typeof FunctionComplexity.Type
+
+const byWorst = (a: FunctionComplexity, b: FunctionComplexity): number =>
+  b.cognitive - a.cognitive || b.cyclomatic - a.cyclomatic || b.lines - a.lines ||
+  a.file.localeCompare(b.file) || a.line - b.line || a.col - b.col
+
+/**
+ * The functions by cognitive complexity, then cyclomatic, then lines, all descending; ties by position, so two runs
+ * give the same order. With files, only the functions in them.
+ */
+export const worstFirst = (
+  functions: ReadonlyArray<FunctionComplexity>,
+  files?: ReadonlyArray<string>
+): ReadonlyArray<FunctionComplexity> => {
+  const wanted = files === undefined ? undefined : new Set(files)
+  return functions.filter((row) => wanted === undefined || wanted.has(row.file)).sort(byWorst)
+}
+
+const encodeOutput = Schema.encodeSync(Schema.Struct({
+  findings: Schema.Array(Finding),
+  slack: Schema.Array(Slack),
+  complexity: Schema.optionalKey(Schema.Array(FunctionComplexity)),
+  complexityUnavailable: Schema.optionalKey(Schema.String)
+}))
 
 interface RenderOptions {
   /** Human output: list each warning in full, as errors are. Without it, warnings are one line per rule (R14). */
   readonly warnings?: boolean
   /** The baseline's slack, printed after the summary as one note per pair. */
   readonly slack?: ReadonlyArray<Slack>
+  /** The functions --complexity lists, worst first; left out when it wasn't asked for, which prints nothing. */
+  readonly complexity?: ReadonlyArray<FunctionComplexity>
+  /** Why --complexity has no list to give: json says it in the list's place; human output leaves it to stderr. */
+  readonly complexityUnavailable?: string
+  /** The run covers only the changed files (--affected), so an empty complexity list says that of them alone. */
+  readonly affected?: boolean
 }
 
 const slackLine = ({ allowed, file, found, rule }: Slack): string =>
   `baseline allows ${allowed} ${printable(rule, false)} in ${printable(file, false)}, found ${found} — run check ` +
   "--save-baseline to tighten it"
+
+/** How many functions human output lists; json has them all. */
+const MOST_COMPLEX = 10
+
+/** The doc that explains the list's numbers, as a consumer's install has it. */
+const COMPLEXITY_DOC = "node_modules/@standard/rules/docs/complexity.md"
+
+const complexityLine = ({ cognitive, cyclomatic, file, line, lines, name, nesting }: FunctionComplexity): string =>
+  `  ${printable(file, false)}:${line} ${printable(name, false)} — cognitive ${cognitive}, cyclomatic ${cyclomatic}, ` +
+  `nesting ${nesting}, ${lines} lines`
+
+const complexityBlock = (functions: ReadonlyArray<FunctionComplexity>, affected: boolean): string =>
+  functions.length === 0
+    ? affected ? "No functions in the changed files." : "No functions to measure."
+    : [
+      `Most complex functions (advice, not a gate; --format json lists all ${functions.length}; see ${COMPLEXITY_DOC}):`,
+      ...functions.slice(0, MOST_COMPLEX).map(complexityLine)
+    ].join("\n")
 
 const humanBlocks = (findings: ReadonlyArray<Finding>, options: RenderOptions): ReadonlyArray<string> => {
   const errors = findings.filter((finding) => finding.severity === "error")
@@ -232,14 +294,19 @@ const humanBlocks = (findings: ReadonlyArray<Finding>, options: RenderOptions): 
 
 /**
  * Human output is one block per error, then the warnings as one line per rule (or one block each, with warnings),
- * then a count, then a note per pair of baseline slack; json is `{ "findings": [...], "slack": [...] }`, every
- * finding in full.
+ * then a count, then a note per pair of baseline slack, then the most complex functions when complexity is given; json
+ * is `{ "findings": [...], "slack": [...] }`, every finding in full, with every function under "complexity" when given,
+ * or the reason there is no list under "complexityUnavailable".
  */
 export const render = (findings: ReadonlyArray<Finding>, format: "human" | "json", options: RenderOptions = {}): string => {
   const slack = options.slack ?? []
+  const { complexity, complexityUnavailable } = options
   if (format === "json") {
-    return `${JSON.stringify(encodeOutput({ findings, slack }), null, 2)}\n`
+    const list = complexity === undefined ? {} : { complexity }
+    const unavailable = complexityUnavailable === undefined ? {} : { complexityUnavailable }
+    return `${JSON.stringify(encodeOutput({ findings, slack, ...list, ...unavailable }), null, 2)}\n`
   }
   const notes = slack.length === 0 ? [] : [slack.map(slackLine).join("\n")]
-  return [...humanBlocks(findings, options), ...notes].join("\n\n") + "\n"
+  const advice = complexity === undefined ? [] : [complexityBlock(complexity, options.affected === true)]
+  return [...humanBlocks(findings, options), ...notes, ...advice].join("\n\n") + "\n"
 }

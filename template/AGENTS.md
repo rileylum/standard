@@ -26,6 +26,9 @@ explains the rule. Then run `pnpm test`. Don't add inline suppressions (`oxlint-
 `docs/adr/effect-unstable-apis.md` is expected: this project uses those unstable APIs on purpose. Leave it. A warning
 that names any other unstable module is a decision: either add the module to that ADR, or use a stable API instead.
 
+Run `pnpm check --complexity --affected` to see how complex the functions you changed are, as advice on where to
+simplify, not as numbers to chase (`node_modules/@standard/rules/docs/complexity.md`).
+
 ## Guards
 
 `.claude/settings.json` and `.codex/hooks.json` run `@standard/rules`' guard, so a session can't make the build green
