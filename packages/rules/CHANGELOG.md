@@ -28,10 +28,11 @@ Since 0.3.7. One rule is new: `standard:unreadable-workspace`. Its error fires o
 alias resolutions, and on a few shapes check refuses though pnpm reads them: a list or mapping as a top-level key
 (0.3.7 refused these too), an alias to an ordered map's item (`!!omap`), and, which YAML doesn't allow, a flow list
 indented with tabs or not at all and a `#` comment with no space before it (0.3.7 passed some of these). The warning
-fails nothing. `standard:baseline-growth` is stricter in two cases: no rule counts as new when the base's
-`pnpm-workspace.yaml` can't be read, and an override of the standard there that 0.3.7 missed (a flow-style one, say)
-now gives the base's version. So the version is a patch, as 0.3.1 was with `standard:worktree-import`. No other rule
-is stricter and no engine moved. One dependency is new: `yaml` (2.9.1, no dependencies of its own).
+fails nothing. `standard:baseline-growth` changes in two cases. When the base's `pnpm-workspace.yaml` can't be read, no
+rule counts as new, which is stricter. An override of the standard there that 0.3.7 missed (a flow-style one, say) now
+gives the base's version: fewer rules count as new if it is later than the one `package.json` declares, which is
+stricter, and more if it is older. So the version is a patch, as 0.3.1 was with `standard:worktree-import`. No other
+rule is stricter and no engine moved. One dependency is new: `yaml` (2.9.1, no dependencies of its own).
 
 - Check: `check` reads the root `pnpm-workspace.yaml` with the `yaml` package instead of two line readers. A
   `packages:` flow list over several lines, a comment inside a flow list, flow-style `overrides`, anchors, aliases and

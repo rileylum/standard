@@ -347,9 +347,10 @@ const emptyLists = (inside: number, aliases: number) => [
 ]
 
 /**
- * Reads these lines, which has to take well under a second, however their aliases nest or merge. It counts this thread's
- * CPU time (process.threadCpuUsage, which needs Node 23.9 or later), so a busy machine, where a test waits for a core,
- * doesn't fail it.
+ * Reads these lines, which has to take well under a second. The rows cover aliases to an empty mapping, aliases to a
+ * list of those, and a mapping that many merge keys bring in; an anchor used again inside its own node, hundreds deep,
+ * can take seconds. It counts this thread's CPU time (process.threadCpuUsage, which needs Node 23.9 or later), so a
+ * busy machine, where a test waits for a core, doesn't fail it.
  */
 const readAtOnce = (...lines: ReadonlyArray<string>) => {
   const start = process.threadCpuUsage()
