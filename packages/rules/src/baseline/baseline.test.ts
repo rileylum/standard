@@ -337,12 +337,13 @@ describe("standardVersionAt: overrides (R18)", () => {
       expect(yield* atWith(JSON.stringify(inRange), undefined)).toEqual(Option.some("0.2.0"))
     }))
 
-  it.effect("a pnpm-workspace.yaml check can't read there fails at its line, and never gives the declared version", () =>
+  it.effect("a pnpm-workspace.yaml check can't read there fails at its line; one with a bad packages: alone gives the override's", () =>
     Effect.gen(function*() {
-      const yaml = `# the apps\npackages: apps/*\noverrides:\n  "@standard/rules": "${TAG("0.2.0")}"\n`
-      const error = yield* Effect.flip(atWith(consumer(TAG("0.1.0")), yaml))
+      const override = `overrides:\n  "@standard/rules": "${TAG("0.2.0")}"\n`
+      const error = yield* Effect.flip(atWith(consumer(TAG("0.1.0")), `# the apps\npackages: [apps/*]# note\n${override}`))
       expect(error).toBeInstanceOf(BaseWorkspaceUnreadable)
-      expect(error).toMatchObject({ line: 2, reason: "packages: isn't a list of globs" })
+      expect(error).toMatchObject({ line: 2, reason: "Comments must be separated from other tokens by white space characters" })
+      expect(yield* atWith(consumer(TAG("0.1.0")), `packages: apps/*\n${override}`)).toEqual(Option.some("0.2.0"))
     }))
 })
 

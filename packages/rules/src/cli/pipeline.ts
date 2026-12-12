@@ -13,8 +13,8 @@ import {
   unexplained,
   write as writeBaseline,
   growth as growthAgainst,
-  growthUnchecked,
-  isNewSince
+  isNewSince,
+  noneNew
 } from "../baseline/index.ts"
 import { SaveRefused } from "../baseline/index.ts"
 import type { AdrMissing, AdrRequired, Baseline, BaselineInvalid } from "../baseline/index.ts"
@@ -435,8 +435,9 @@ interface GrowthInput {
 }
 
 /**
- * standard:baseline-growth against the base ref: the merge-base of HEAD and options.base. Skipped, with one warning that
- * says so, when the base's pnpm-workspace.yaml can't be read.
+ * standard:baseline-growth against the base ref: the merge-base of HEAD and options.base. When the base's
+ * pnpm-workspace.yaml can't be read, the standard's version there isn't known, so the installed one stands in: no rule
+ * counts as new, and a warning says so.
  */
 const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
   Effect.gen(function*() {
@@ -446,9 +447,14 @@ const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
         Effect.mapError((error) => new GrowthBaseMissing({ base: options.base, message: error.message }))
       )
     const atBase = yield* readAt(options.root, baseRef)
-    const baseVersion = yield* standardVersionAt(options.root, baseRef, deps.version)
-    return growthAgainst(input.baseline, atBase, isNewSince(input.catalog.entries, baseVersion))
-  }).pipe(Effect.catchTag("BaseWorkspaceUnreadable", (error) => Effect.succeed([growthUnchecked(error)])))
+    const growthSince = (baseVersion: Option.Option<string>) =>
+      growthAgainst(input.baseline, atBase, isNewSince(input.catalog.entries, baseVersion))
+    return yield* standardVersionAt(options.root, baseRef, deps.version).pipe(
+      Effect.map(growthSince),
+      Effect.catchTag("BaseWorkspaceUnreadable", (error) =>
+        Effect.succeed([...growthSince(Option.some(deps.version)), noneNew(error)]))
+    )
+  })
 
 /**
  * check, in §5's order: map, affected, the engines with edges, pins and suppressions, then the catalog, the baseline

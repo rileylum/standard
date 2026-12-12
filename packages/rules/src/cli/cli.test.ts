@@ -210,60 +210,76 @@ describe("pipeline: what stops it before any engine runs", () => {
 const DECLARED = `{ "devDependencies": { "@standard/rules": "0.1.0" } }\n`
 const OVERRIDDEN = `overrides:\n  "@standard/rules": 0.3.7\n`
 
+const BASELINE = encode({
+  version: 1,
+  counts: { "fake:warning": { "src/a.ts": 1 } },
+  adrs: { "fake:warning": ADR }
+})
+
 /**
- * What the growth check finds when the baseline holds a count the base's doesn't, for a rule new in 0.2.0, given the
- * base's pnpm-workspace.yaml and package.json.
+ * What the growth check finds when the baseline holds a count for a rule new in 0.2.0, with 0.3.8 installed, given the
+ * base's pnpm-workspace.yaml, package.json and baseline (by default none, so the count is growth unless the rule is new).
  */
-const growthOver = (yaml: string, packageJson = DECLARED) =>
+const growthOver = (yaml: string, packageJson = DECLARED, atBase: Record<string, string> = {}) =>
   withEngine([finding("warning", "src/a.ts", 1)], (d) =>
-    pipeline(options({ failOnBaselineGrowth: true }), d)).pipe(Effect.map(({ findings }) => findings), Effect.provide(platform({
-      files: {
-        [`${DOCS}/rules/fake/warning.md`]: doc("fake:warning").replace("since: 0.1.0", "since: 0.2.0"),
-        [`${ROOT}/${ADR}`]: "# why\n",
-        [`${ROOT}/${BASELINE_FILE}`]: encode({
-          version: 1,
-          counts: { "fake:warning": { "src/a.ts": 1 } },
-          adrs: { "fake:warning": ADR }
-        })
-      },
-      atBase: { "package.json": packageJson, "pnpm-workspace.yaml": yaml }
-    })))
+    pipeline(options({ failOnBaselineGrowth: true }), { ...d, version: "0.3.8" })).pipe(
+      Effect.map(({ findings }) => findings),
+      Effect.provide(platform({
+        files: {
+          [`${DOCS}/rules/fake/warning.md`]: doc("fake:warning").replace("since: 0.1.0", "since: 0.2.0"),
+          [`${ROOT}/${ADR}`]: "# why\n",
+          [`${ROOT}/${BASELINE_FILE}`]: BASELINE
+        },
+        atBase: { "package.json": packageJson, "pnpm-workspace.yaml": yaml, ...atBase }
+      }))
+    )
 
 const GROWTH = expect.objectContaining({ rule: "baseline-growth", severity: "error" })
 
-/** The one finding when growth isn't checked: the fix ends with the base's line and why it can't be read. */
-const unchecked = (why: string) => [{
+/** A base file pnpm reads and check doesn't: the comment has no space before its #. */
+const UNREADABLE = `packages: [apps/*]# note\n${OVERRIDDEN}`
+
+/** The warning when it can't be read: no rule counts as new, and the fix gives the base's line and the reason. */
+const NONE_NEW = {
   engine: "standard",
   rule: "baseline-growth",
   file: BASELINE_FILE,
   severity: "warning",
-  message: "baseline growth not checked: the base's pnpm-workspace.yaml can't be read",
-  fix: "Compare .standard/baseline.json with the base's by hand: no count may be higher, except for a rule this change's " +
-    `upgrade of the standard adds. check does it again once the base's pnpm-workspace.yaml can be read (${why}).`,
+  message: "baseline growth checked with no rule counted as new: the base's pnpm-workspace.yaml can't be read",
+  fix: "If this change upgrades the standard and a rule the upgrade adds is reported as growth, first repair the base's " +
+    "pnpm-workspace.yaml in its own PR (line 1: Comments must be separated from other tokens by white space characters), " +
+    "then bring this change up to date with it.",
   doc: "node_modules/@standard/rules/docs/rules/standard/baseline-growth.md",
   adr: "node_modules/@standard/rules/docs/adr/testing.md"
-}]
+}
 
 describe("pipeline: baseline growth when the base's pnpm-workspace.yaml can't be read", () => {
-  it.effect("one warning says growth isn't checked, rather than count the rule as new; a base it reads is checked", () =>
+  it.effect("growth is an error, even for a rule newer than the version the base declares, and a warning says why", () =>
     Effect.gen(function*() {
-      expect(yield* growthOver(`packages: [apps/*] # note\n${OVERRIDDEN}`)).toEqual([GROWTH])
-      const unread = yield* growthOver(`packages: [apps/*]# note\n${OVERRIDDEN}`)
-      expect(unread).toEqual(unchecked("line 1: Comments must be separated from other tokens by white space characters"))
-      expect(exitCode(unread)).toBe(0)
-      // The same when only its packages: can't be read.
-      expect(yield* growthOver(`# the apps\npackages: apps/*\n${OVERRIDDEN}`)).toEqual(
-        unchecked("line 2: packages: isn't a list of globs")
-      )
+      const found = yield* growthOver(UNREADABLE)
+      expect(found).toEqual([GROWTH, NONE_NEW])
+      expect(exitCode(found)).toBe(1)
+      // Read, the same base without its override is on 0.1.0, so the rule is new.
+      expect(yield* growthOver("packages: [apps/*] # note\n")).toEqual([])
     }))
 
-  it.effect("growth is checked when the base's version is known all the same", () =>
+  it.effect("with no growth, only the warning, which fails nothing", () =>
     Effect.gen(function*() {
-      // One override can't be read, but the standard's can.
+      const found = yield* growthOver(UNREADABLE, DECLARED, { [BASELINE_FILE]: BASELINE })
+      expect(found).toEqual([NONE_NEW])
+      expect(exitCode(found)).toBe(0)
+    }))
+
+  it.effect("growth is checked as usual, with no warning, when the base's version is known all the same", () =>
+    Effect.gen(function*() {
+      expect(yield* growthOver(`packages: [apps/*] # note\n${OVERRIDDEN}`)).toEqual([GROWTH])
+      // Its packages: can't be read, or one of its overrides, but the standard's can.
+      expect(yield* growthOver(`# the apps\npackages: apps/*\n${OVERRIDDEN}`)).toEqual([GROWTH])
+      expect(yield* growthOver("packages: apps/*\n")).toEqual([])
       expect(yield* growthOver(`${OVERRIDDEN}  left-pad: 1\n`)).toEqual([GROWTH])
       // The standard's own package gives its own version; a base with no standard has none of its rules yet.
-      expect(yield* growthOver("packages: apps/*\n", `{ "name": "@standard/rules", "version": "0.3.7" }\n`)).toEqual([GROWTH])
-      expect(yield* growthOver("packages: apps/*\n", `{ "name": "app" }\n`)).toEqual([])
+      expect(yield* growthOver(UNREADABLE, `{ "name": "@standard/rules", "version": "0.3.7" }\n`)).toEqual([GROWTH])
+      expect(yield* growthOver(UNREADABLE, `{ "name": "app" }\n`)).toEqual([])
     }))
 })
 

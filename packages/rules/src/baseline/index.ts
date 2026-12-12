@@ -53,8 +53,8 @@ export class AdrMissing extends Schema.TaggedError<AdrMissing>()("AdrMissing", {
 }) {}
 
 /**
- * The base ref's pnpm-workspace.yaml, or its packages:, can't be read, at this line of it. Its overrides may set the
- * standard's version there, so that version isn't known.
+ * The base ref's pnpm-workspace.yaml can't be read, at this line of it. Its overrides may set the standard's version
+ * there, so that version isn't known.
  */
 export class BaseWorkspaceUnreadable extends Schema.TaggedError<BaseWorkspaceUnreadable>()("BaseWorkspaceUnreadable", {
   line: Schema.Int,
@@ -289,17 +289,17 @@ export const growth = (
   )
 
 /**
- * The standard:baseline-growth warning of a run that skips the growth check, because the base's pnpm-workspace.yaml
- * can't be read: which rules are new since the base depends on the standard's version there.
+ * The standard:baseline-growth warning of a run that counts no rule as new, because the base's pnpm-workspace.yaml can't
+ * be read: which rules are new since the base depends on the standard's version there.
  */
-export const growthUnchecked = ({ line, reason }: BaseWorkspaceUnreadable): Finding => ({
+export const noneNew = ({ line, reason }: BaseWorkspaceUnreadable): Finding => ({
   engine: "standard",
   rule: "baseline-growth",
   file: BASELINE_FILE,
   severity: "warning",
-  message: "baseline growth not checked: the base's pnpm-workspace.yaml can't be read",
-  fix: `Compare ${BASELINE_FILE} with the base's by hand: no count may be higher, except for a rule this change's upgrade ` +
-    `of the standard adds. check does it again once the base's pnpm-workspace.yaml can be read (line ${line}: ${reason}).`
+  message: "baseline growth checked with no rule counted as new: the base's pnpm-workspace.yaml can't be read",
+  fix: "If this change upgrades the standard and a rule the upgrade adds is reported as growth, first repair the base's " +
+    `pnpm-workspace.yaml in its own PR (line ${line}: ${reason}), then bring this change up to date with it.`
 })
 
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/
@@ -347,12 +347,12 @@ const PackageJson = Schema.fromJsonString(Schema.Struct({
 }))
 
 /**
- * The overrides in the base ref's pnpm-workspace.yaml, given its text; none without the file. Fails when the file or its
- * packages: can't be read; an override that can't be is left out.
+ * The overrides in the base ref's pnpm-workspace.yaml, given its text; none without the file. Fails when the file can't be
+ * read; an override that can't be is left out, and a packages: that can't be changes nothing.
  */
 const overridesAt = (text: Option.Option<string>): Effect.Effect<Workspace["overrides"], BaseWorkspaceUnreadable> => {
   const { overrides, unreadable } = workspace(Option.getOrElse(text, () => ""))
-  const problem = unreadable.find((entry) => entry.scope !== "entry")
+  const problem = unreadable.find((entry) => entry.scope === "document")
   return problem === undefined
     ? Effect.succeed(overrides)
     : Effect.fail(new BaseWorkspaceUnreadable({ line: problem.line, reason: problem.reason ?? problem.text }))
