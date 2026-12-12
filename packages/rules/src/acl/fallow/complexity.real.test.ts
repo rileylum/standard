@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest"
+import { afterEach, describe, expect, it, vi } from "@effect/vitest"
 import { Effect, FileSystem, Schema } from "effect"
 import { decode as decodeMap, renderConfig, toFallowConfig } from "../../map/index.ts"
 import { Files, Process } from "../../platform/index.ts"
@@ -12,6 +12,10 @@ const Recording = Schema.fromJsonString(Schema.Struct({
   stdout: Schema.String,
   stderr: Schema.String
 }))
+
+afterEach(() => {
+  vi.unstubAllEnvs()
+})
 
 describe("real fallow health on fixture copies", () => {
   for (const fixture of Object.keys(complexityRecordings)) {
@@ -32,4 +36,15 @@ describe("real fallow health on fixture copies", () => {
         expect(yield* functionComplexity(map, root)).toEqual(yield* decodeComplexity(recorded))
       }).pipe(Effect.provide(realLayer)))
   }
+
+  it.effect("test functions are listed even when the environment turns fallow's production mode on", () =>
+    Effect.gen(function*() {
+      const files = yield* Files
+      const root = yield* copyFixture("violations/fallow-high-cognitive-complexity")
+      const map = yield* decodeMap(yield* files.read(`${root}/standard.json`))
+      yield* files.write(`${root}/src/billing/score.test.ts`, "export const inTest = (n: number): number => (n > 1 ? n : 1)\n")
+      vi.stubEnv("FALLOW_PRODUCTION_HEALTH", "true")
+      const functions = yield* functionComplexity(map, root)
+      expect(functions.map(({ file, name }) => `${file} ${name}`)).toContain("src/billing/score.test.ts inTest")
+    }).pipe(Effect.provide(realLayer)))
 })

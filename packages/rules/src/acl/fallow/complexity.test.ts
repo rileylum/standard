@@ -116,6 +116,7 @@ describe("functionComplexity", () => {
           "--max-cyclomatic",
           "0",
           "--report-only",
+          "--no-production",
           "--format",
           "json",
           "--quiet",

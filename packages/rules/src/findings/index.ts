@@ -266,6 +266,9 @@ const slackLine = ({ allowed, file, found, rule }: Slack): string =>
 /** How many functions human output lists; json has them all. */
 const MOST_COMPLEX = 10
 
+/** The doc that explains the list's numbers, as a consumer's install has it. */
+const COMPLEXITY_DOC = "node_modules/@standard/rules/docs/complexity.md"
+
 const complexityLine = ({ cognitive, cyclomatic, file, line, lines, name, nesting }: FunctionComplexity): string =>
   `  ${printable(file, false)}:${line} ${printable(name, false)} — cognitive ${cognitive}, cyclomatic ${cyclomatic}, ` +
   `nesting ${nesting}, ${lines} lines`
@@ -274,7 +277,7 @@ const complexityBlock = (functions: ReadonlyArray<FunctionComplexity>, affected:
   functions.length === 0
     ? affected ? "No functions in the changed files." : "No functions to measure."
     : [
-      `Most complex functions (advice, not a gate; --format json lists all ${functions.length}):`,
+      `Most complex functions (advice, not a gate; --format json lists all ${functions.length}; see ${COMPLEXITY_DOC}):`,
       ...functions.slice(0, MOST_COMPLEX).map(complexityLine)
     ].join("\n")
 

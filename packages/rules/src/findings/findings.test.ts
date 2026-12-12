@@ -229,7 +229,7 @@ describe("render: complexity", () => {
         "",
         "baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 — run check --save-baseline to tighten it",
         "",
-        "Most complex functions (advice, not a gate; --format json lists all 12):",
+        "Most complex functions (advice, not a gate; --format json lists all 12; see node_modules/@standard/rules/docs/complexity.md):",
         "  src/flow.ts:158 flow — cognitive 15, cyclomatic 11, nesting 2, 20 lines",
         "  src/a.ts:2 f2 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
         "  src/a.ts:3 f3 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",

@@ -35,7 +35,8 @@ export const join = (root: string, path: string) => `${root.replace(/\/+$/, "")}
 
 /**
  * The complexity reading: fallow health lists only functions over its limits, so limits of 0 list every function, and
- * --report-only keeps that from failing the run. The breakdown gives each decision point's nesting.
+ * --report-only keeps that from failing the run. The breakdown gives each decision point's nesting. --no-production
+ * keeps test functions in the list when FALLOW_PRODUCTION or FALLOW_PRODUCTION_HEALTH is set, which would drop them.
  */
 export const complexityCommand: ToolCommand = {
   bin: BIN,
@@ -50,6 +51,7 @@ export const complexityCommand: ToolCommand = {
     "--max-cyclomatic",
     "0",
     "--report-only",
+    "--no-production",
     ...COMMON
   ]
 }
