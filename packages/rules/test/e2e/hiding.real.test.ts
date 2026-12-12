@@ -270,7 +270,7 @@ describe("the base's overrides can't hide growth (R18)", () => {
     Effect.gen(function*() {
       const root = yield* copyFixture("baseline")
       const manifest = JSON.parse(yield* read(`${root}/package.json`))
-      // Read as "removed", the "-" would make every rule new and hide the growth; pnpm 10.32.1 installs 0.4.0 here.
+      // Read as "removed", the "-" would make every rule new and hide the growth; pnpm 10.32.1 happened to install 0.4.0 here.
       const overrides = { "@standard/rules@^0.4": "-", "@standard/rules@0.4.0": "0.4.0" }
       const devDependencies = { ...manifest.devDependencies, "@standard/rules": "0.4.0" }
       yield* write(root, "package.json", `${JSON.stringify({ ...manifest, devDependencies, pnpm: { overrides } }, null, 2)}\n`)
@@ -287,7 +287,7 @@ describe("the base's overrides can't hide growth (R18)", () => {
       })
       expect(warning).toMatchObject({
         severity: "warning",
-        message: "baseline growth checked with no rule counted as new: the base's overrides don't say which standard pnpm installs"
+        message: "baseline growth checked with no rule counted as new: the base doesn't say which standard pnpm installs"
       })
       expect(warning?.fix).toMatch(/package\.json:\d+ pnpm\.overrides "@standard\/rules@\^0\.4": "-"/u)
       expect(warning?.fix).toMatch(/package\.json:\d+ pnpm\.overrides "@standard\/rules@0\.4\.0": "0\.4\.0"/u)

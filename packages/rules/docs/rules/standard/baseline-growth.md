@@ -31,29 +31,30 @@ them at the root:
   matches the declared spec: it is the same text, or a range that holds the exact version declared. Beside a git spec or
   `workspace:*`, only the same text matches. A key with a parent (`<parent>>@standard/rules`) applies only when the
   parent is the root package, at a version in any range the key gives it.
-- When every override that applies gives the same value, that is the version. When several apply with different values,
+- Overrides with the root package as parent come first: when one applies, pnpm doesn't read the ones without a parent.
+- When every override that is left gives the same value, that is the version. When they give different values,
   pnpm 10.32.1 picks one by an order `check` doesn't guess.
 
 **When the base's version isn't known:** `check` goes by the version installed now, so no rule counts as new and every
-count that rose is an error. One warning says so: `baseline growth checked with no rule counted as new: the base's …`,
-and its fix says what to change. Make that change in its own PR, then bring this change up to date with it. If this
+count that rose is an error. One warning says so: `baseline growth checked with no rule counted as new: …`, and its
+fix says what to change. Make that change in its own PR, then bring this change up to date with it. If this
 change upgrades the standard and the counts of a rule the upgrade adds are reported, that PR has to come first. The
 warning ends in one of two ways.
 
-`pnpm-workspace.yaml can't be read`: the base's file can't be read, for a reason listed in
+`the base's pnpm-workspace.yaml can't be read`: the file can't be read, for a reason listed in
 [`standard:unreadable-workspace`](unreadable-workspace.md), so an override in it may set a version `check` can't see. The
 fix gives the line in the base's file and the reason: repair the file. When only its `packages:` can't be read, its
 overrides still are: growth is checked as usual, with no warning.
 
-`overrides don't say which standard pnpm installs`: the fix names each override it is about, with its file, its line
-when `check` finds it, its key and its value. There are five reasons:
+`the base doesn't say which standard pnpm installs`: the fix names each override it is about, with its file, its line
+when `check` finds it, its key and its value, or each field that declares the standard. There are five reasons:
 
 | Reason | At the base | Fix |
 | --- | --- | --- |
 | several | Overrides of `@standard/rules` that all apply have different values. | Give them one value, or keep one. |
-| selector | `check` can't tell whether an override applies: the declared spec is a range or a prerelease, `check` can't read a range in the key, or the key gives the root package a range and the root's version is a prerelease. | Drop the selector from the key, or declare the standard as a git tag. |
+| selector | `check` can't tell whether an override applies: the declared spec is a range or a prerelease, `check` can't read a range in the key (one over 256 characters, say), or the key gives the root package a range and the root's version is a prerelease. | Drop the selector from the key, or declare the standard as a git tag. When it is the root package's range, drop that range from the key instead (`app@^1>@standard/rules` becomes `app>@standard/rules`): the fix then names the root's version. |
 | reference | An override takes another package's spec (`$<other>`). | Write the version itself. |
-| removed | The overrides that apply remove the standard from the root (`-`). Another package or install may still run it there. | If the standard should be installed at the root, drop the `-` override. |
+| removed | The overrides that apply remove the standard from the root (`-`). Another package or install may still run it there. | If the standard should be installed at the root, drop the `-` override. If the removal is on purpose, the warning stays while the base removes the standard, and growth is still checked with no rule counted as new. |
 | declarations | `package.json` declares the standard in more than one field, with different specs. | Declare it once. |
 
 A base whose `package.json` doesn't declare the standard at all is a first adoption: every rule is new, with no warning.

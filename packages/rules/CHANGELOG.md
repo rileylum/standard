@@ -33,13 +33,13 @@ older. It is no new finding in a project's code, so the version is a patch, as 0
 
 - Check: the growth check reads the standard's version at the base ref through the overrides pnpm 10.32.1 applies there,
   and only when they agree. Before, it took the first override whose selector matched, where pnpm can install another:
-  with `"@standard/rules@^0.4": "-"` before `"@standard/rules@0.4.0": "0.4.0"`, pnpm installs 0.4.0, but `check` read
-  no standard, counted every rule as new and reported no growth. Now, when the overrides that apply disagree, remove the
-  standard (`-`), take another package's spec (`$<other>`) or have a selector `check` can't match, or when
-  `package.json` declares the standard in two fields with different specs, `check` goes by the installed version. Every
-  count that rose is then an error, and one `standard:baseline-growth` warning names the overrides or declarations and
-  says how to settle them. If that reports the counts of a rule an upgrade adds, settle the base in its own PR first.
-  The rule's doc lists the five reasons.
+  with `"@standard/rules@^0.4": "-"` before `"@standard/rules@0.4.0": "0.4.0"`, pnpm 10.32.1 happened to install 0.4.0
+  (`check` doesn't rely on that order), but `check` read no standard, counted every rule as new and reported no growth.
+  Now, when the overrides that apply disagree, remove the standard (`-`), take another package's spec (`$<other>`) or
+  have a selector `check` can't match, or when `package.json` declares the standard in two fields with different specs,
+  `check` goes by the installed version. Every count that rose is then an error, and one `standard:baseline-growth`
+  warning names the overrides or declarations and says how to settle them. If that reports the counts of a rule an
+  upgrade adds, settle the base in its own PR first. The rule's doc lists the five reasons.
 
 ## 0.4.0 — 2026-12-12
 
