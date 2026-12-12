@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { isAlias, isMap, isNode, isScalar, isSeq, LineCounter, parseDocument, visit } from "yaml"
+import { isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument, visit } from "yaml"
 import type { Alias, Document, Node, Pair, YAMLMap, YAMLSeq } from "yaml"
 import { overriddenName } from "./overrides.ts"
 import type { Override } from "./overrides.ts"
@@ -59,18 +59,29 @@ export interface Workspace {
   readonly unreadable: ReadonlyArray<Unreadable>
 }
 
-/** The source, its line counter (which turns a node's offset into its line) and the nodes its aliases name. */
-interface Source {
+/** A document's aliases. */
+interface Aliases {
+  /** Each alias in document order, up to pastLimit, and the node it names; undefined for one that names no anchor before it. */
+  readonly targets: ReadonlyMap<Alias, Written>
+  /** The first alias past MAX_ALIAS_COUNT, if any. */
+  readonly pastLimit: Alias | undefined
+}
+
+/** The source, its line counter (which turns a node's offset into its line) and its aliases. */
+interface Source extends Aliases {
   readonly doc: Document.Parsed
   readonly lines: ReadonlyArray<string>
   readonly counter: LineCounter
-  /** Each alias in document order and the node it names; undefined for one that names no anchor before it. */
-  readonly targets: ReadonlyMap<Alias, Written>
+  /** The entries of each mapping read so far, so one that many merge keys bring in is worked out once. */
+  readonly entries: Map<YAMLMap, Entries>
 }
 
 /**
- * The alias and merge-key resolutions check follows, as the yaml package counts them (its maxAliasCount, where an alias
- * inside an aliased value multiplies): more than a project writes, few enough to stop an alias bomb.
+ * The alias resolutions check follows in one file. Each alias counts one, whatever it names, and the aliases inside an
+ * aliased value count again each time that value is named, so nested ones multiply; a merge key that names a list counts
+ * the list's entries too. It bounds the aliases the reader follows and the mappings they bring in, and so how deep they
+ * nest. Bringing a mapping in still costs its keys, as in pnpm's parser. More than a project writes, few enough to stop
+ * an alias bomb.
  */
 const MAX_ALIAS_COUNT = 10_000
 
@@ -121,24 +132,48 @@ const partOf = (pair: Pair, part: "key" | "value"): Written => {
 /** A sequence's items as nodes. */
 const itemsOf = (seq: YAMLSeq): ReadonlyArray<Written> => seq.items.map((item) => (isNode(item) ? item : undefined))
 
+/** What a node can sit in. */
+type Holder = Document | Node | Pair
+
+/** How many entries a merge key brings in through an alias to a list (<<: *list), given what the alias sits in; else 0. */
+const listedBy = (target: Written, holder: Holder | undefined): number =>
+  isSeq(target) && isPair(holder) && isMergeKey(partOf(holder, "key")) ? target.items.length : 0
+
 /**
- * The node each alias names: the last one before it with its anchor. One pass finds them all; the yaml package's own
- * resolve walks the document again for each alias, seconds for a file with thousands.
+ * The node each alias names (the last one before it with its anchor), and the first alias past the limit, where it
+ * stops. One pass finds both. The yaml package's own resolve and count aren't used: they walk the document again for
+ * each alias, and count an alias to an empty collection as none, so 6 KB of aliases took them a minute.
  */
-const targetsOf = (doc: Document.Parsed): ReadonlyMap<Alias, Written> => {
+const targetsOf = (doc: Document.Parsed): Aliases => {
   const anchored = new Map<string, Node>()
   const targets = new Map<Alias, Written>()
+  /** What following the aliases inside each anchored node takes, so far. */
+  const inside = new Map<Holder, number>()
+  let total = 0
+  let pastLimit: Alias | undefined
   visit(doc, {
-    Alias: (_key, alias) => {
-      targets.set(alias, anchored.get(alias.source))
+    Alias: (_key, alias, path) => {
+      const target = anchored.get(alias.source)
+      const taken = 1 + (target === undefined ? 0 : inside.get(target) ?? 0) + listedBy(target, path.at(-1))
+      targets.set(alias, target)
+      for (const holder of path) {
+        const held = inside.get(holder)
+        if (held !== undefined) {
+          inside.set(holder, held + taken)
+        }
+      }
+      total += taken
+      pastLimit = total > MAX_ALIAS_COUNT ? alias : undefined
+      return pastLimit === undefined ? undefined : visit.BREAK
     },
     Value: (_key, node) => {
       if (node.anchor !== undefined) {
         anchored.set(node.anchor, node)
+        inside.set(node, 0)
       }
     }
   })
-  return targets
+  return { targets, pastLimit }
 }
 
 /** A node with an alias followed to the node it names; undefined for none, or an alias that names no anchor. */
@@ -208,6 +243,10 @@ const place = (entries: Map<Id, Entry>, own: Set<Id>, entry: Entry): Pair | unde
  * a merged one replaces it in place. Keys that aren't names are each their own entry.
  */
 const entriesOf = (source: Source, map: YAMLMap): Entries => {
+  const known = source.entries.get(map)
+  if (known !== undefined) {
+    return known
+  }
   const entries = new Map<Id, Entry>()
   const own = new Set<Id>()
   for (const pair of map.items) {
@@ -218,7 +257,9 @@ const entriesOf = (source: Source, map: YAMLMap): Entries => {
       return { duplicate }
     }
   }
-  return { entries: [...entries.values()] }
+  const read = { entries: [...entries.values()] }
+  source.entries.set(map, read)
+  return read
 }
 
 const pairOffset = (pair: Pair): number | undefined => offsetOf(partOf(pair, "key")) ?? offsetOf(partOf(pair, "value"))
@@ -231,8 +272,11 @@ const keyOf = (source: Source, key: Written): string | undefined => {
   return isScalar(node) && isKeyText(node.value) ? String(node.value) : undefined
 }
 
-/** A falsy value pnpm's validator reads as no value: null, false, 0, "". */
-const isEmpty = (node: Written): boolean => node === undefined || (isScalar(node) && !node.value)
+/** A value pnpm reads as no packages: none, null or "". It refuses the other falsy ones, false and 0. */
+const isBlank = (node: Written): boolean => node === undefined || (isScalar(node) && (node.value === null || node.value === ""))
+
+/** A value pnpm reads as no overrides: none, or any falsy one (null, "", false, 0). */
+const isFalsy = (node: Written): boolean => node === undefined || (isScalar(node) && !node.value)
 
 const NOT_GLOBS = "packages: isn't a list of globs"
 const NOT_A_GLOB = "this packages: entry isn't a glob string"
@@ -251,7 +295,7 @@ const globOf = (source: Source, item: Written): Glob | Unreadable => {
  */
 const packagesOf = (source: Source, pair: Pair | undefined): Pick<Workspace, "packages" | "unreadable"> => {
   const value = pair === undefined ? undefined : resolved(source, partOf(pair, "value"))
-  if (pair === undefined || isEmpty(value)) {
+  if (pair === undefined || isBlank(value)) {
     return { packages: [], unreadable: [] }
   }
   if (!isSeq(value)) {
@@ -278,7 +322,7 @@ const overrideOf = (source: Source, { key, pair }: Entry): Override | Unreadable
  */
 const overridesOf = (source: Source, pair: Pair | undefined): Pick<Workspace, "overrides" | "unreadable"> | Problem => {
   const value = pair === undefined ? undefined : resolved(source, partOf(pair, "value"))
-  if (pair === undefined || isEmpty(value)) {
+  if (pair === undefined || isFalsy(value)) {
     return { overrides: [], unreadable: [] }
   }
   if (!isMap(value)) {
@@ -314,7 +358,7 @@ const PAST_LIMIT = "its aliases and merge keys take more than 10 000 resolutions
  * Why a merge key can't be followed, if it can't, given the nodes it sits in (path): it brings in one of them, which
  * never ends and so is past any limit, or something that isn't a mapping (invalid YAML, as pnpm reads it).
  */
-const mergeProblem = (source: Source, pair: Pair, path: ReadonlyArray<Document | Node | Pair>): Problem | undefined => {
+const mergeProblem = (source: Source, pair: Pair, path: ReadonlyArray<Holder>): Problem | undefined => {
   const brought = mergedNodes(source, pair)
   if (brought.some((node) => node !== undefined && path.includes(node))) {
     return { offset: pairOffset(pair), reason: PAST_LIMIT, kind: "alias-limit" }
@@ -334,24 +378,43 @@ const firstMergeProblem = (source: Source): Problem | undefined => {
   return found
 }
 
+/** The tag of an ordered map: a list of pairs, no key twice. */
+const ORDERED_MAP = "tag:yaml.org,2002:omap"
+const REPEATED_KEY = "Ordered maps must not include duplicate keys"
+
+/** The keys of an ordered map, each alias followed; [] for any other list. */
+const orderedKeys = (source: Source, seq: YAMLSeq): ReadonlyArray<unknown> =>
+  (seq.tag === ORDERED_MAP ? seq.items : []).map((item) => {
+    const key = isPair(item) ? resolved(source, partOf(item, "key")) : undefined
+    return isScalar(key) ? key.value : key
+  })
+
 /**
- * More alias and merge-key resolutions than the limit, if so. The yaml package throws a ReferenceError for that alone,
- * without saying which alias passed the limit, so it is at line 1; any other error is the file's, as a parser's is.
+ * An ordered map that holds a key twice once its aliases are followed, if any: invalid YAML, as pnpm reads it. The parser
+ * compares only the keys written out.
  */
-const limitProblem = (source: Source): Problem | undefined => {
-  try {
-    source.doc.toJS({ maxAliasCount: MAX_ALIAS_COUNT, mapAsMap: true })
-    return undefined
-  } catch (error) {
-    return error instanceof ReferenceError
-      ? { offset: undefined, reason: PAST_LIMIT, kind: "alias-limit" }
-      : { offset: undefined, reason: error instanceof Error ? error.message : String(error), kind: "parse" }
-  }
+const orderedMapProblem = (source: Source): Problem | undefined => {
+  let repeated = false
+  visit(source.doc, {
+    Seq: (_key, seq) => {
+      const keys = orderedKeys(source, seq)
+      repeated = new Set(keys).size < keys.length
+      return repeated ? visit.BREAK : undefined
+    }
+  })
+  return repeated ? { offset: undefined, reason: REPEATED_KEY, kind: "parse" } : undefined
 }
 
-/** Why aliases and merge keys can't be followed, if they can't. With none, each merge key brings in mappings, and ends. */
+/** More alias resolutions than the limit, if so, at the first alias past it. */
+const limitProblem = ({ pastLimit }: Source): Problem | undefined =>
+  pastLimit === undefined ? undefined : { offset: offsetOf(pastLimit), reason: PAST_LIMIT, kind: "alias-limit" }
+
+/**
+ * Why aliases and merge keys can't be followed, if they can't: the limit first, since no alias past it has a target.
+ * With none, each merge key brings in mappings, and ends.
+ */
 const aliasProblem = (source: Source): Problem | undefined =>
-  unresolvedProblem(source) ?? firstMergeProblem(source) ?? limitProblem(source)
+  unresolvedProblem(source) ?? limitProblem(source) ?? firstMergeProblem(source) ?? orderedMapProblem(source)
 
 /** The kind of a parser error, by its code; any other code is invalid YAML. */
 const ERROR_KINDS = new Map<string, UnreadableKind>([
@@ -392,14 +455,15 @@ const isProblem = (read: object): read is Problem => "kind" in read
  * written twice (at the top level or in overrides:) makes the whole document unreadable at its line; then nothing else
  * is read. A packages: that isn't a list, or an entry of it that isn't a non-empty string, is unreadable at its line,
  * and overrides are still read; overrides: that isn't a mapping, or an override whose key isn't a name or whose value
- * isn't a string, is an unreadable entry. An empty or falsy packages: or overrides: is absent, as pnpm reads it. A lone
- * CR ends a line, as pnpm reads it.
+ * isn't a string, is an unreadable entry. An empty packages: (null or "") or an empty or falsy overrides: is absent, as
+ * pnpm reads it. A lone CR ends a line, as pnpm reads it.
  */
 export const workspace = (written: string): Workspace => {
   const text = written.replaceAll(/\r(?!\n)/gu, "\n")
   const counter = new LineCounter()
   const doc = parseDocument(text, { merge: true, lineCounter: counter, prettyErrors: false })
-  const source: Source = { doc, lines: text.replace(/^﻿/u, "").split(/\r?\n/u), counter, targets: targetsOf(doc) }
+  const lines = text.replace(/^﻿/u, "").split(/\r?\n/u)
+  const source: Source = { doc, lines, counter, entries: new Map(), ...targetsOf(doc) }
   const problem = documentProblem(source)
   if (problem !== undefined) {
     return documentUnreadable(source, problem)

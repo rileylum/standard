@@ -39,10 +39,22 @@ describe("spec.workspace: packages:", () => {
     expect(read("base: &b", "  - apps/*", "packages: *b").packages).toEqual([{ glob: "apps/*", line: 2 }])
   })
 
-  it("an empty or falsy packages: is absent, as pnpm reads it", () => {
+  it("an empty packages: (no value, null or \"\") is absent, as pnpm reads it", () => {
     expect(read("packages:")).toEqual(NOTHING)
-    expect(read("packages: false")).toEqual(NOTHING)
+    expect(read("packages: null")).toEqual(NOTHING)
     expect(read(`packages: ""`)).toEqual(NOTHING)
+  })
+
+  it("packages: false or 0 isn't a list of globs, as pnpm refuses it: unreadable at the key, and overrides are still read", () => {
+    for (const value of ["false", "0"]) {
+      expect(read("# root", `packages: ${value}`, "overrides:", "  left-pad: ^1.0.0")).toEqual({
+        packages: [],
+        overrides: [{ key: "left-pad", name: "left-pad", spec: "^1.0.0", line: 4 }],
+        unreadable: [
+          { line: 2, text: `packages: ${value}`, scope: "packages", reason: "packages: isn't a list of globs", kind: "not-globs" }
+        ]
+      })
+    }
   })
 
   it("packages: that isn't a list is unreadable at the key's line; overrides are still read", () => {
@@ -255,7 +267,7 @@ describe("spec.workspace: a document it can't read", () => {
   })
 })
 
-/** Lists that each hold the one before ten times, so n of them take 10^n alias resolutions as the yaml package counts them. */
+/** Lists that each hold the one before ten times, so each takes over ten times the alias resolutions of the one before. */
 const nested = (lists: number) =>
   Array.from({ length: lists }, (_, n) => `l${n + 1}: &l${n + 1} [${Array.from({ length: 10 }, () => `*l${n}`).join(", ")}]`)
 
@@ -289,13 +301,14 @@ describe("spec.workspace: aliases and merge keys it can't follow", () => {
       unreadable: []
     })
     expect(read("l0: &l0 [x]", ...nested(3), "packages: *l0").unreadable).toEqual([])
+    // l1 to l4 take 10, 110, 1110 and 11 110, so one in l4 is the first past the limit.
     expect(read("l0: &l0 [x]", ...nested(5), "packages: *l0")).toEqual({
       packages: [],
       overrides: [],
       unreadable: [
         {
-          line: 1,
-          text: "l0: &l0 [x]",
+          line: 5,
+          text: "l4: &l4 [*l3, *l3, *l3, *l3, *l3, *l3, *l3, *l3, *l3, *l3]",
           scope: "document",
           reason: "its aliases and merge keys take more than 10 000 resolutions",
           kind: "alias-limit"
@@ -312,6 +325,79 @@ describe("spec.workspace: aliases and merge keys it can't follow", () => {
     ])
     expect(kindsAt("a: &x", "  <<: *x", "  b: 1.0.0")).toEqual([[2, "document", "alias-limit"]])
     expect(kindsAt("a: &x", "  b:", "    <<: [*x]")).toEqual([[3, "document", "alias-limit"]])
+  })
+})
+
+/** A block list of the item so many times, one per line. */
+const listOf = (count: number, item: string) => Array.from({ length: count }, () => `  - ${item}`)
+
+/** The inside of a flow list of the item so many times. */
+const times = (count: number, item: string) => Array.from({ length: count }, () => item).join(", ")
+
+/** So many aliases to an empty mapping, from line 4. */
+const emptyRefs = (aliases: number) => ["packages: [apps/*]", "x-empty: &e {}", "x-refs:", ...listOf(aliases, "*e")]
+
+/** So many aliases, from line 4, to a list that holds aliases to an empty mapping itself. */
+const emptyLists = (inside: number, aliases: number) => [
+  "x-empty: &e {}",
+  `x-list: &l [${times(inside, "*e")}]`,
+  "x-refs:",
+  ...listOf(aliases, "*l")
+]
+
+/** Reads these lines, which has to take well under a second, however their aliases nest or merge. */
+const readAtOnce = (...lines: ReadonlyArray<string>) => {
+  const start = performance.now()
+  const found = read(...lines)
+  expect(performance.now() - start).toBeLessThan(500)
+  return found
+}
+
+describe("spec.workspace: what counts towards the alias limit, and how fast it is said", () => {
+  it("10 001 aliases to an empty mapping are past the limit, at the last one, and said at once; 10 000 aren't", () => {
+    expect(readAtOnce(...emptyRefs(10_001)).unreadable).toEqual([
+      {
+        line: 10_004,
+        text: "- *e",
+        scope: "document",
+        reason: "its aliases and merge keys take more than 10 000 resolutions",
+        kind: "alias-limit"
+      }
+    ])
+    expect(readAtOnce(...emptyRefs(10_000))).toEqual({ packages: [{ glob: "apps/*", line: 1 }], overrides: [], unreadable: [] })
+  })
+
+  it("aliases to an empty mapping multiply like any other: a list of 98 is followed 100 times, not 101", () => {
+    // 98 in the list, and 99 each time it is named: 9 998, then 10 097.
+    expect(kindsAt(...emptyLists(98, 100))).toEqual([])
+    expect(kindsAt(...emptyLists(98, 101))).toEqual([[104, "document", "alias-limit"]])
+    // 800, then 801 each time, so the 12th. These 6 KB took the yaml package's count a minute.
+    expect(readAtOnce(...emptyLists(800, 800)).unreadable.map((entry) => [entry.line, entry.kind])).toEqual([[15, "alias-limit"]])
+  })
+
+  it("a merge key that names a list counts the list's entries: 4 999 are brought in twice, not three times", () => {
+    const list = `x-list: &l [${times(4999, "{}")}]`
+    expect(kindsAt(list, "x-maps:", ...listOf(2, "<<: *l"))).toEqual([])
+    // The third is past the limit, and the fourth isn't followed: the limit is the problem, not what the fourth brings in.
+    expect(kindsAt(list, "x-maps:", ...listOf(4, "<<: *l"))).toEqual([[5, "document", "alias-limit"]])
+    // Named anywhere else, the list is one alias like any other.
+    expect(kindsAt(list, `x-refs: [${times(3, "*l")}]`)).toEqual([])
+  })
+
+  it("mappings that each merge the one before are read, as pnpm reads them: 20 take 210 resolutions", () => {
+    const chain = Array.from({ length: 20 }, (_, n) => `m${n}: &m${n} { ${n === 0 ? "" : `<<: *m${n - 1}, `}k${n}: 1.0.${n} }`)
+    const { overrides, unreadable } = read(...chain, "overrides:", "  <<: *m19")
+    expect(unreadable).toEqual([])
+    expect(overrides.map((override) => [override.key, override.line])).toEqual(chain.map((_, n) => [`k${n}`, n + 1]))
+  })
+
+  it("a mapping that many merge keys bring in is worked out once, whatever it merges itself", () => {
+    const base = `x-base: &b { <<: [${times(6000, "{}")}], foo: 1.0.0 }`
+    expect(readAtOnce(base, `overrides: { <<: [${times(6000, "*b")}] }`)).toEqual({
+      packages: [],
+      overrides: [{ key: "foo", name: "foo", spec: "1.0.0", line: 1 }],
+      unreadable: []
+    })
   })
 })
 
