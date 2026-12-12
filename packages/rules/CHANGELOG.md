@@ -33,8 +33,10 @@ get it with `copier update`, then `pnpm install` (commit the updated `pnpm-lock.
   `protocol/src/hello.test.ts` is unchanged.
 - **After `copier update`, `pnpm test` can go red on your own protocol Schemas.** Each failing test,
   `<name> round-trips over the wire`, names its Schema, and its message says which fix it needs:
-  - `<name> can't generate values for its round trip`, or `Property exhausted`: effect can't generate values for the
-    Schema (a `Schema.declare` with no annotation, say). Add a `toCodecArbitrary` annotation to it.
+  - `<name> can't generate values for its round trip`: effect can't generate values for the Schema (a
+    `Schema.declare` with no annotation, say). Add a `toCodecArbitrary` annotation to it.
+  - `Property exhausted`: a check on the Schema rejects most of the values effect generates. Add an
+    `arbitraryConstraint` annotation to the filter, use a pattern effect can generate from, or loosen the check.
   - `Property falsified`: the Schema really doesn't round-trip over JSON. The value under `Shrunk input` failed to
     encode or decode, or came back different. Fix the Schema, not the test.
 
