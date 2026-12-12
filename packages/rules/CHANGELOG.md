@@ -22,6 +22,24 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.3.9 — 2026-12-12
+
+Since 0.3.8. No rule is new or stricter and no engine moved. The version is a patch: template tests only. Projects
+get it with `copier update`, then `pnpm install` (commit the updated `pnpm-lock.yaml`), `pnpm check` and `pnpm test`.
+
+- Template: a new test, `protocol/src/wire.test.ts`, round-trips generated values of every Schema
+  `protocol/src/index.ts` exports, and of the payload, success and error of every RPC it exports, through the JSON
+  wire the apps use. It finds them at run time, so a new one is covered with no list to edit.
+  `protocol/src/hello.test.ts` is unchanged.
+- **After `copier update`, `pnpm test` can go red on your own protocol Schemas.** Each failing test,
+  `<name> round-trips over the wire`, names its Schema, and its message says which fix it needs:
+  - `<name> can't generate values for its round trip`: effect can't generate values for the Schema (a
+    `Schema.declare` with no annotation, say). Add a `toCodecArbitrary` annotation to it.
+  - `Property exhausted`: a check on the Schema rejects most of the values effect generates. Add an
+    `arbitraryConstraint` annotation to the filter, use a pattern effect can generate from, or loosen the check.
+  - `Property falsified`: the Schema really doesn't round-trip over JSON. The value under `Shrunk input` failed to
+    encode or decode, or came back different. Fix the Schema, not the test.
+
 ## 0.3.8 — 2026-12-11
 
 Since 0.3.7. One rule is new: `standard:unreadable-workspace`. Its error fires on files pnpm refuses, past 10 000
