@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { isAlias, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument, visit } from "yaml"
-import type { Alias, Document, Node, Pair, YAMLMap, YAMLSeq } from "yaml"
+import type { Alias, CST, Document, Node, Pair, visitorFn, YAMLMap, YAMLSeq } from "yaml"
 import { overriddenName } from "./overrides.ts"
 import type { Override } from "./overrides.ts"
 
@@ -61,7 +61,10 @@ export interface Workspace {
 
 /** A document's aliases. */
 interface Aliases {
-  /** Each alias in document order, up to pastLimit, and the node it names; undefined for one that names no anchor before it. */
+  /**
+   * Each alias in document order, up to pastLimit, and the node it names; undefined for one that names no anchor before
+   * it, or an ordered map's item.
+   */
   readonly targets: ReadonlyMap<Alias, Written>
   /** The first alias past MAX_ALIAS_COUNT, if any. */
   readonly pastLimit: Alias | undefined
@@ -139,21 +142,78 @@ type Holder = Document | Node | Pair
 const listedBy = (target: Written, holder: Holder | undefined): number =>
   isSeq(target) && isPair(holder) && isMergeKey(partOf(holder, "key")) ? target.items.length : 0
 
+/** Where something sits in its holder: an index, a pair's "key" or "value", or null at the top level. */
+type Place = Parameters<visitorFn<unknown>>[0]
+
 /**
- * The node each alias names (the last one before it with its anchor), and the first alias past the limit, where it
- * stops. One pass finds both. The yaml package's own resolve and count aren't used: they walk the document again for
- * each alias, and count an alias to an empty collection as none, so 6 KB of aliases took them a minute.
+ * The tokens before a pair's key or value, or a list's item, which hold its tag and anchor; [] for anything else. Those
+ * before an item written as a pair (- a: 1) are its key's, so the item has none.
+ */
+const propsAt = (place: Place, holder: Holder | undefined): ReadonlyArray<CST.SourceToken> => {
+  if (isPair(holder)) {
+    return holder.srcToken?.[place === "key" ? "start" : "sep"] ?? []
+  }
+  const list = isSeq(holder) ? holder.srcToken : undefined
+  const item = list !== undefined && "items" in list ? list.items[Number(place)] : undefined
+  return item === undefined || item.sep !== undefined ? [] : item.start
+}
+
+/** A node that has opened with an anchor. */
+interface Anchored {
+  /**
+   * The node; for an item of an ordered map (!!omap, !!pairs), its pair. The yaml package keeps only that of the mapping
+   * the item is written as, so an alias to it can't be followed.
+   */
+  readonly node: Node | Pair
+  /** Whether its anchor names it again when it closes. pnpm's parser does that for any node but one whose tag is a lone "!". */
+  readonly regains: boolean
+  /** The nearest node around it with the same anchor, of those that regain it. */
+  readonly outer: Anchored | undefined
+}
+
+/**
+ * What an anchor names at a place inside these holders (path), given the last node to open with it. pnpm's parser sets an
+ * anchor when its node opens and again when it closes, so an anchor used again inside its own node names the inner node
+ * until the outer one closes, and then the outer one.
+ */
+const namedAt = (last: Anchored | undefined, path: ReadonlyArray<Holder>): Anchored | undefined => {
+  let named = last
+  while (named?.outer !== undefined && !path.includes(named.outer.node)) {
+    named = named.outer
+  }
+  return named
+}
+
+/**
+ * The node each alias names, as pnpm's parser has it, and the first alias past the limit, where it stops. One pass finds
+ * both. The yaml package's own resolve and count aren't used: they walk the document again for each alias, and count an
+ * alias to an empty collection as none, so 6 KB of aliases took them a minute.
  */
 const targetsOf = (doc: Document.Parsed): Aliases => {
-  const anchored = new Map<string, Node>()
+  /** The last node to open with each anchor. */
+  const anchored = new Map<string, Anchored>()
   const targets = new Map<Alias, Written>()
   /** What following the aliases inside each anchored node takes, so far. */
   const inside = new Map<Holder, number>()
+  // Unless a %TAG line gives "!" a meaning of its own.
+  const isLoneTag = ({ type, source }: CST.SourceToken) =>
+    type === "tag" && source === "!" && (doc.directives.tags["!"] ?? "!") === "!"
+  const open = (place: Place, node: Node | Pair, path: ReadonlyArray<Holder>): void => {
+    const props = propsAt(place, path.at(-1))
+    const anchor = isPair(node) ? props.find(({ type }) => type === "anchor")?.source.slice(1) : node.anchor
+    if (anchor !== undefined) {
+      const named = namedAt(anchored.get(anchor), path)
+      const outer = named?.regains === true && path.includes(named.node) ? named : named?.outer
+      anchored.set(anchor, { node, regains: !props.some(isLoneTag), outer })
+      inside.set(node, 0)
+    }
+  }
   let total = 0
   let pastLimit: Alias | undefined
   visit(doc, {
-    Alias: (_key, alias, path) => {
-      const target = anchored.get(alias.source)
+    Alias: (_place, alias, path) => {
+      const named = namedAt(anchored.get(alias.source), path)?.node
+      const target = isNode(named) ? named : undefined
       const taken = 1 + (target === undefined ? 0 : inside.get(target) ?? 0) + listedBy(target, path.at(-1))
       targets.set(alias, target)
       for (const holder of path) {
@@ -166,12 +226,8 @@ const targetsOf = (doc: Document.Parsed): Aliases => {
       pastLimit = total > MAX_ALIAS_COUNT ? alias : undefined
       return pastLimit === undefined ? undefined : visit.BREAK
     },
-    Value: (_key, node) => {
-      if (node.anchor !== undefined) {
-        anchored.set(node.anchor, node)
-        inside.set(node, 0)
-      }
-    }
+    Value: open,
+    Pair: open
   })
   return { targets, pastLimit }
 }
@@ -275,7 +331,7 @@ const keyOf = (source: Source, key: Written): string | undefined => {
 /** A value pnpm reads as no packages: none, null or "". It refuses the other falsy ones, false and 0. */
 const isBlank = (node: Written): boolean => node === undefined || (isScalar(node) && (node.value === null || node.value === ""))
 
-/** A value pnpm reads as no overrides: none, or any falsy one (null, "", false, 0). */
+/** A value pnpm reads as no overrides: none, or any falsy one (null, "", false, 0, .nan). */
 const isFalsy = (node: Written): boolean => node === undefined || (isScalar(node) && !node.value)
 
 const NOT_GLOBS = "packages: isn't a list of globs"
@@ -461,7 +517,7 @@ const isProblem = (read: object): read is Problem => "kind" in read
 export const workspace = (written: string): Workspace => {
   const text = written.replaceAll(/\r(?!\n)/gu, "\n")
   const counter = new LineCounter()
-  const doc = parseDocument(text, { merge: true, lineCounter: counter, prettyErrors: false })
+  const doc = parseDocument(text, { merge: true, lineCounter: counter, prettyErrors: false, keepSourceTokens: true })
   const lines = text.replace(/^﻿/u, "").split(/\r?\n/u)
   const source: Source = { doc, lines, counter, entries: new Map(), ...targetsOf(doc) }
   const problem = documentProblem(source)

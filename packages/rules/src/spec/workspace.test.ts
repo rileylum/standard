@@ -125,6 +125,7 @@ describe("spec.workspace: overrides:", () => {
   it("a falsy overrides: is absent, as packages: and pnpm read it", () => {
     expect(read(`overrides: ""`)).toEqual(NOTHING)
     expect(read("overrides: false")).toEqual(NOTHING)
+    expect(read("overrides: .nan")).toEqual(NOTHING)
   })
 
   it("a lone CR ends a line, as pnpm reads it, so lines stay aligned", () => {

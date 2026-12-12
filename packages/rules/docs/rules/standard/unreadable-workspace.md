@@ -16,24 +16,25 @@ things come from it: the `packages:` globs, whose package roots get the `*.confi
 `standard:unmapped-file`, and the `overrides`, which are held to `standard:unpinned-dependency`. When `check` can't
 read the file, it can tell neither, so it says so instead of passing the file unread:
 
-- **error**: the file isn't valid YAML (the message gives the parser's error), an alias names no anchor before it, or
-  a merge key brings in something other than mappings (`<<: foo`); the file holds a second document (`---`); its top
-  level isn't a mapping; a key is written twice, at the top level or in `overrides:` (`1` and `"1"` are one key, as
-  pnpm reads them); a top-level key is a list or mapping; its aliases and merge keys take more than 10 000
-  resolutions (each alias is one, the aliases inside an aliased value count again each time it is named, and so do the
-  entries of a list a merge key names; a mapping merged into itself never ends); or `packages:` isn't a list
-  (`packages: apps/*`, `packages: false`), or an entry of it isn't a non-empty string, reported at the entry's line.
-  pnpm refuses most of these too. It reads a list or mapping as a key (it turns it into text), aliases past the limit,
-  and some YAML that isn't valid, since its parser is looser: a flow list, flow mapping or quoted text whose lines are
-  indented with tabs or not at all, or a comment with no space before its `#`.
+- **error**: the file isn't valid YAML (the message gives the parser's error), an alias names no anchor before it or
+  an item of an ordered map (`!!omap`, `!!pairs`), or a merge key brings in something other than mappings (`<<: foo`);
+  the file holds a second document (`---`); its top level isn't a mapping; a key is written twice, at the top level or
+  in `overrides:` (`1` and `"1"` are one key, as pnpm reads them); a top-level key is a list or mapping; its aliases
+  and merge keys take more than 10 000 resolutions (each alias is one, the aliases inside an aliased value count again
+  each time it is named, and so do the entries of a list a merge key names; a mapping merged into itself never ends);
+  or `packages:` isn't a list (`packages: apps/*`, `packages: false`), or an entry of it isn't a non-empty string,
+  reported at the entry's line.
+  pnpm refuses most of these too. It reads a list or mapping as a key (it turns it into text), an alias to an ordered
+  map's item, aliases past the limit, and some YAML that isn't valid, since its parser is looser: a flow list, flow
+  mapping or quoted text whose lines are indented with tabs or not at all, or a comment with no space before its `#`.
   When only `packages:` is wrong, the overrides are still read and checked.
 - **warning**: a `packages:` glob uses syntax `check` can't match (it reads `*`, `?`, `**` and `{a,b}`, and a
   leading `!`), such as `!apps/[w]eb`. pnpm reads the file, so `check` doesn't fail on it, but it exempts no package
   root's `*.config.*` files, so they are reported as `standard:unmapped-file`.
 
 A `packages:` with no value, `null` or `""` is read as absent, as pnpm reads it, and so is an `overrides:` with one of
-those, `false` or `0`; pnpm refuses `packages: false` and `packages: 0`, and so does `check`. An override whose key is a
-list or mapping or whose value isn't a string, or an `overrides:` that isn't a mapping, is
+those, `false`, `0` or `.nan`; pnpm refuses `packages: false` and `packages: 0`, and so does `check`. An override whose
+key is a list or mapping or whose value isn't a string, or an `overrides:` that isn't a mapping, is
 `standard:unpinned-dependency` at its line, not this rule.
 
 **Example:** `check can't read pnpm-workspace.yaml here, so it can't tell which folders are packages: packages: isn't a list of globs`.
