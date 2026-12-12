@@ -306,6 +306,8 @@ export const growth = (
 const THEN = "in its own PR, then bring this change up to date with it. If this change upgrades the standard and a rule the " +
   "upgrade adds is reported as growth, that PR comes first."
 
+const LIMIT = "check reads a key's ranges, and versions, up to 256 characters, node-semver's limit for a version"
+
 /** The selector reason's fix: what to change in a key's selector, in its parent's range, or in both. */
 const selectorFix = ({ applying, declared, parent }: BaseVersionUnknown): string => {
   const selectors = applying.length === 0 ? [] : [
@@ -317,7 +319,7 @@ const selectorFix = ({ applying, declared, parent }: BaseVersionUnknown): string
     `of ${PACKAGE} give their parent: ${parent.applying.join("; ")}. Drop that range, so the key starts ` +
     `"${parent.name}>${PACKAGE}"`
   ]
-  return `${[...selectors, ...parents].join(". ")}, ${THEN}`
+  return `${[...selectors, ...parents].join(". ")} (${LIMIT}), ${THEN}`
 }
 
 /** What the base's package.json or overrides leave open, and how to settle it there, by reason. */
@@ -331,8 +333,9 @@ const UNKNOWN_FIX: Record<BaseVersionUnknown["reason"], (list: string, error: Ba
   removed: (list) =>
     `At the base, the overrides that apply remove ${PACKAGE} from the root: ${list}. Another package or install may ` +
     "still run the standard there, so check can't tell its version. If the removal is on purpose, this warning stays " +
-    "while the base removes the standard, and growth is still checked with no rule counted as new. If the standard " +
-    `should be installed at the root, drop the "-" override, ${THEN}`,
+    "while the base removes the standard, and growth is still checked with no rule counted as new. While the base " +
+    "removes the standard, an upgrade that adds a rule's counts can't pass, so restore the standard at the base first. " +
+    `If the standard should be installed at the root, drop the "-" override, ${THEN}`,
   declarations: (list) =>
     `At the base, package.json declares ${PACKAGE} in more than one field with different specs: ${list}. pnpm applies ` +
     `overrides to each; declare the standard once, ${THEN}`

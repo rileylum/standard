@@ -1,5 +1,5 @@
 import { Data } from "effect"
-import { isRange, isRelease, satisfies } from "./range.ts"
+import { isKeyRange, isRange, isRelease, satisfies } from "./range.ts"
 
 /**
  * pnpm overrides, which replace a dependency's spec for the whole install: what they say, and which of them pnpm
@@ -149,7 +149,7 @@ const selectorMatch = (selector: string | undefined, declared: string): Match =>
   if (!isRange(declared)) {
     return "no"
   }
-  if (!isRange(selector) || !isRelease(declared)) {
+  if (!isKeyRange(selector) || !isRelease(declared)) {
     return "unsure"
   }
   return satisfies(declared, selector) ? "yes" : "no"
@@ -173,7 +173,7 @@ const parentMatch = (key: string, root: Root): Match => {
   if (root.version === undefined) {
     return "no"
   }
-  if (!isRange(range) || !isRange(root.version) || !isRelease(root.version)) {
+  if (!isKeyRange(range) || !isRange(root.version) || !isRelease(root.version)) {
     return "unsure"
   }
   return satisfies(root.version, range) ? "yes" : "no"

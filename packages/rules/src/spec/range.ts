@@ -17,7 +17,7 @@ interface Comparator {
   readonly version: Version
 }
 
-/** node-semver's MAX_LENGTH: it reads no version longer than this, so neither does check, nor a range. */
+/** node-semver's MAX_LENGTH: it reads no version longer than this, so neither does check, nor a key's range (isKeyRange). */
 const MAX_LENGTH = 256
 
 const FULL = /^[=v\s]*(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u
@@ -205,14 +205,20 @@ const PLAIN = new RegExp(String.raw`^v?${PART}(?:\.${PART}(?:\.${PART}${SUFFIX})
 
 /**
  * Whether the spec is a semver range that check reads as pnpm does. Stricter than node-semver at the edges (^=1.2.3 is
- * a range there and not here, and so is a long one of short versions), never looser: a selector that only check could
- * read would be a silent wrong guess.
+ * a range there and not here), and looser only in taking a version of any length. A range of any length is one, as in
+ * node-semver: a declared spec that isn't a range takes no selector, so refusing a long one would ignore an override
+ * pnpm applies.
  */
 export const isRange = (spec: string): boolean =>
-  spec.length <= MAX_LENGTH &&
   spec.split("||").every((alternative) =>
     parseSet(alternative.trim()) !== undefined &&
     // parseSet reads "> =1" as ">=1"; node-semver refuses it.
     !/[<>=^~]\s+[<>=^~]/u.test(alternative) &&
     alternative.split(/[\s<>=^~]+/u).every((part) => part === "" || part === "-" || PLAIN.test(part))
   )
+
+/**
+ * Whether check reads a range in an override's key, a selector's or a parent's: one of up to MAX_LENGTH characters.
+ * Never looser than node-semver, as a selector that only check could read would be a silent wrong guess.
+ */
+export const isKeyRange = (range: string): boolean => range.length <= MAX_LENGTH && isRange(range)

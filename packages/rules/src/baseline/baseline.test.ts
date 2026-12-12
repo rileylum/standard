@@ -362,7 +362,9 @@ describe("noneNew", () => {
     ["selector", `apply to its declared spec "^0.4.0": <a>; <b>. Drop the selector from the key, or declare the standard as`],
     ["reference", "takes another package's spec: <a>; <b>. Write the version itself, in its own PR"],
     ["removed", "from the root: <a>; <b>. Another package or install may still run the standard there, so check can't tell its " +
-      "version. If the removal is on purpose, this warning stays while the base removes the standard, and growth is still checked"],
+      "version. If the removal is on purpose, this warning stays while the base removes the standard, and growth is still checked " +
+      "with no rule counted as new. While the base removes the standard, an upgrade that adds a rule's counts can't pass, so " +
+      "restore the standard at the base first. If"],
     ["declarations", "in more than one field with different specs: <a>; <b>. pnpm applies overrides to each; declare the"]
   ] as const)("for %s names what it found at the base and how to settle it", (reason, says) => {
     const { fix, message } = noneNew(new BaseVersionUnknown({ reason, declared: "^0.4.0", applying: ["<a>", "<b>"] }))
@@ -374,7 +376,8 @@ describe("noneNew", () => {
   it.effect("for a range on the root as parent, names the root's version and says to drop that range, not to declare a tag", () =>
     Effect.gen(function*() {
       const parent = `version "1.0.0-rc.1" is in the range these overrides of ${RULES} give their parent: ` +
-        `package.json:9 pnpm.overrides "app@^1>${RULES}": "0.4.0". Drop that range, so the key starts "app>${RULES}", in its own PR`
+        `package.json:9 pnpm.overrides "app@^1>${RULES}": "0.4.0". Drop that range, so the key starts "app>${RULES}" ` +
+        "(check reads a key's ranges, and versions, up to 256 characters, node-semver's limit for a version), in its own PR"
       const alone = yield* fixAtRc({ [`app@^1>${RULES}`]: "0.4.0" })
       expect(alone).toContain(parent)
       expect(alone).not.toContain("declare")
@@ -445,11 +448,8 @@ describe("the baseline file", () => {
 
   it.effect("the worked example round-trips through encode and read; decode reads the same text", () =>
     Effect.gen(function*() {
-      const example: Baseline = {
-        version: 1,
-        counts: { [MAX_LINES]: { "src/legacy/big.ts": 1 } },
-        adrs: { [MAX_LINES]: LEGACY_ADR }
-      }
+      const counts = { [MAX_LINES]: { "src/legacy/big.ts": 1 } }
+      const example: Baseline = { version: 1, counts, adrs: { [MAX_LINES]: LEGACY_ADR } }
       yield* write("/repo", example)
       expect(yield* read("/repo")).toEqual(example)
       expect(yield* decode(BASELINE_FILE, encode(example))).toEqual(example)

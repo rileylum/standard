@@ -154,6 +154,12 @@ describe("spec.installed: unknown", () => {
     expect(read([[`app@1.0.0+${"a".repeat(251)}>x`, "b"]])).toEqual(unknown("selector", [[`app@1.0.0+${"a".repeat(251)}>x`, "b"]]))
   })
 
+  it("but a declared range over 256 characters is valid in pnpm, which caps only versions, so a selector may apply", () => {
+    const long = Array.from({ length: 40 }, (_, patch) => `0.4.${patch}`).join(" || ")
+    expect(long).toHaveLength(386)
+    expect(read([["x@^0.4", "0.4.0"]], long)).toEqual(unknown("selector", [["x@^0.4", "0.4.0"]]))
+  })
+
   it("a selector it can't tell about comes first, then a reference, and each names only its own overrides", () => {
     expect(read([["x", "$y"], ["x@latest", "b"], ["x@^1", "c"]])).toEqual(unknown("selector", [["x@latest", "b"]]))
     expect(read([["x", "$y"], ["x@^1", "c"]])).toEqual(unknown("reference", [["x", "$y"]]))
