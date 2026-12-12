@@ -346,11 +346,16 @@ const emptyLists = (inside: number, aliases: number) => [
   ...listOf(aliases, "*l")
 ]
 
-/** Reads these lines, which has to take well under a second, however their aliases nest or merge. */
+/**
+ * Reads these lines, which has to take well under a second, however their aliases nest or merge. It counts this thread's
+ * CPU time (process.threadCpuUsage, which needs Node 23.9 or later), so a busy machine, where a test waits for a core,
+ * doesn't fail it.
+ */
 const readAtOnce = (...lines: ReadonlyArray<string>) => {
-  const start = performance.now()
+  const start = process.threadCpuUsage()
   const found = read(...lines)
-  expect(performance.now() - start).toBeLessThan(500)
+  const { system, user } = process.threadCpuUsage(start)
+  expect((user + system) / 1000).toBeLessThan(500)
   return found
 }
 
