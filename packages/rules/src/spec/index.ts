@@ -75,7 +75,7 @@ export const isCommitSha = (ref: string): boolean => COMMIT_SHA.test(ref)
 /** Whether a git ref is a v<semver> release tag. */
 export const isVersionTag = (ref: string): boolean => VERSION_TAG.test(ref)
 
-export { describeOverride, effectiveOverrides, fromRecord, Installed, installed, overriddenName } from "./overrides.ts"
+export { describeOverride, effectiveOverrides, fromRecord, Installed, installed, overriddenName, splitUnsure } from "./overrides.ts"
 export { workspace } from "./workspace.ts"
 export type { Override } from "./overrides.ts"
 export type { UnreadableKind, Workspace } from "./workspace.ts"

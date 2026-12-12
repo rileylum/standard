@@ -467,8 +467,8 @@ interface GrowthInput {
 
 /**
  * standard:baseline-growth against the base ref: the merge-base of HEAD and options.base. When the base's
- * pnpm-workspace.yaml can't be read, or its overrides don't say which standard pnpm installs, the version there isn't
- * known, so the installed one stands in: no rule counts as new, and a warning says so.
+ * pnpm-workspace.yaml can't be read, or its overrides or declarations don't say which standard pnpm installs, the
+ * version there isn't known, so the installed one stands in: no rule counts as new, and a warning says so.
  */
 const growthOf = (options: Options, deps: Deps, input: GrowthInput) =>
   Effect.gen(function*() {

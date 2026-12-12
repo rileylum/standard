@@ -17,6 +17,9 @@ interface Comparator {
   readonly version: Version
 }
 
+/** node-semver's MAX_LENGTH: it reads no version longer than this, so neither does check, nor a range. */
+const MAX_LENGTH = 256
+
 const FULL = /^[=v\s]*(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u
 const PARTIAL = /^v?(\d+|[xX*])?(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u
 
@@ -32,7 +35,7 @@ const floor = (major: number, minor: number, patch: number): Version => version(
 
 /** An exact version, as a declared spec or a selector writes it (1.2.3, =1.2.3, v1.2.3-rc.1). */
 const parseVersion = (text: string): Version | undefined => {
-  const match = FULL.exec(text.trim())
+  const match = text.length > MAX_LENGTH ? null : FULL.exec(text.trim())
   return match === null ? undefined : version(Number(match[1]), Number(match[2]), Number(match[3]), identifiers(match[4]))
 }
 
@@ -202,9 +205,11 @@ const PLAIN = new RegExp(String.raw`^v?${PART}(?:\.${PART}(?:\.${PART}${SUFFIX})
 
 /**
  * Whether the spec is a semver range that check reads as pnpm does. Stricter than node-semver at the edges (^=1.2.3 is
- * a range there and not here), never looser: a selector that only check could read would be a silent wrong guess.
+ * a range there and not here, and so is a long one of short versions), never looser: a selector that only check could
+ * read would be a silent wrong guess.
  */
 export const isRange = (spec: string): boolean =>
+  spec.length <= MAX_LENGTH &&
   spec.split("||").every((alternative) =>
     parseSet(alternative.trim()) !== undefined &&
     // parseSet reads "> =1" as ">=1"; node-semver refuses it.

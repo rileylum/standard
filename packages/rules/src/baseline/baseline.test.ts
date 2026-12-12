@@ -269,10 +269,7 @@ describe("standardVersionAt: overrides (R18)", () => {
       expect(yield* atWith(JSON.stringify(pnpm), yaml)).toEqual(Option.some("0.4.0"))
       const resolutions = { ...declared, resolutions: { "@standard/rules": "0.5.0" } }
       expect(yield* atWith(JSON.stringify(resolutions), undefined)).toEqual(Option.some("0.5.0"))
-    }))
-
-  it.effect("an override written in flow style is read as the version, as pnpm reads it", () =>
-    Effect.gen(function*() {
+      // Written in flow style, as pnpm reads it.
       const flow = `overrides: { "@standard/rules": "${TAG("0.2.0")}" }\n`
       expect(yield* atWith(JSON.stringify(declared), flow)).toEqual(Option.some("0.2.0"))
     }))
@@ -355,44 +352,53 @@ describe("standardVersionAt: overrides and declarations, as pnpm 10.32.1 reads t
     }))
 })
 
+/** The warning's fix for these overrides at the base, when the root's own version is a prerelease. */
+const fixAtRc = (overrides: object) =>
+  Effect.map(unknownAt(pretty({ version: "1.0.0-rc.1", pnpm: { overrides } })), (error) => noneNew(error).fix)
+
 describe("noneNew", () => {
   it.each([
     ["several", "with different values: <a>; <b>. pnpm picks one by an order check doesn't guess. Give them one value"],
     ["selector", `apply to its declared spec "^0.4.0": <a>; <b>. Drop the selector from the key, or declare the standard as`],
     ["reference", "takes another package's spec: <a>; <b>. Write the version itself, in its own PR"],
-    ["removed", "from the root: <a>; <b>. Another package or install may still run the standard there"],
+    ["removed", "from the root: <a>; <b>. Another package or install may still run the standard there, so check can't tell its " +
+      "version. If the removal is on purpose, this warning stays while the base removes the standard, and growth is still checked"],
     ["declarations", "in more than one field with different specs: <a>; <b>. pnpm applies overrides to each; declare the"]
-  ] as const)("for %s names what it found at the base and how to settle it", (reason, says) =>
-    expect(noneNew(new BaseVersionUnknown({ reason, declared: "^0.4.0", applying: ["<a>", "<b>"] })).fix).toContain(says))
+  ] as const)("for %s names what it found at the base and how to settle it", (reason, says) => {
+    const { fix, message } = noneNew(new BaseVersionUnknown({ reason, declared: "^0.4.0", applying: ["<a>", "<b>"] }))
+    expect(fix).toContain(says)
+    expect(fix).toMatch(/, in its own PR, then .* reported as growth, that PR comes first\.$/u)
+    expect(message).toBe("baseline growth checked with no rule counted as new: the base doesn't say which standard pnpm installs")
+  })
+
+  it.effect("for a range on the root as parent, names the root's version and says to drop that range, not to declare a tag", () =>
+    Effect.gen(function*() {
+      const parent = `version "1.0.0-rc.1" is in the range these overrides of ${RULES} give their parent: ` +
+        `package.json:9 pnpm.overrides "app@^1>${RULES}": "0.4.0". Drop that range, so the key starts "app>${RULES}", in its own PR`
+      const alone = yield* fixAtRc({ [`app@^1>${RULES}`]: "0.4.0" })
+      expect(alone).toContain(parent)
+      expect(alone).not.toContain("declare")
+      const both = yield* fixAtRc({ [`app@^1>${RULES}`]: "0.4.0", [`app>${RULES}@latest`]: "0.4.0" })
+      expect(both).toContain(`"0.1.0": package.json:10 pnpm.overrides "app>${RULES}@latest": "0.4.0". Drop the selector`)
+      expect(both).toContain(parent)
+    }))
 })
 
 describe("standardVersionAt", () => {
-  it.effect("a #vX.Y.Z git spec gives that version, with or without &path:", () =>
+  it.effect("a v<semver> tag anywhere in a git spec's fragment gives that version, as the pin check reads it (F5)", () =>
     Effect.gen(function*() {
       expect(yield* at(consumer(TAG("0.1.0")))).toEqual(Option.some("0.1.0"))
       expect(yield* at(consumer(`${REPO}#v0.2.0`, "dependencies"))).toEqual(Option.some("0.2.0"))
-    }))
-
-  it.effect("a v<semver> tag anywhere in the fragment gives that version, as the pin check reads it (F5)", () =>
-    Effect.gen(function*() {
+      // A plain https url to the .git repository.
+      expect(yield* at(consumer("https://example.invalid/org/standard.git#v0.2.0&path:packages/rules"))).toEqual(Option.some("0.2.0"))
       expect(yield* at(consumer(`${REPO}#path:packages/rules&v0.1.0`))).toEqual(Option.some("0.1.0"))
       expect(yield* at(consumer(TAG("0.2.0-rc.1")))).toEqual(Option.some("0.2.0"))
     }))
 
-  it.effect("a plain https url to the .git repository at a v<semver> tag gives that version", () =>
-    Effect.gen(function*() {
-      const https = "https://example.invalid/org/standard.git#v0.2.0&path:packages/rules"
-      expect(yield* at(consumer(https))).toEqual(Option.some("0.2.0"))
-    }))
-
-  it.effect("an exact version, or an npm alias at one, gives that version (R9)", () =>
+  it.effect("an exact version, or an npm alias at one, gives that version (R9), and the package itself its own at ref", () =>
     Effect.gen(function*() {
       expect(yield* at(consumer("0.1.0"))).toEqual(Option.some("0.1.0"))
       expect(yield* at(consumer("npm:@standard/rules@0.2.0"))).toEqual(Option.some("0.2.0"))
-    }))
-
-  it.effect("the package itself gives its own version at ref", () =>
-    Effect.gen(function*() {
       expect(yield* at(JSON.stringify({ name: "@standard/rules", version: "0.1.0" }))).toEqual(Option.some("0.1.0"))
     }))
 
@@ -402,14 +408,10 @@ describe("standardVersionAt", () => {
       expect(yield* at(consumer("git+ssh://git@example.invalid/standard.git#4f2a9c1"))).toEqual(Option.some("0.3.0"))
     }))
 
-  it.effect("no dependency, or no package.json at ref, gives none", () =>
+  it.effect("no dependency, or no package.json at ref, gives none; an unreadable one is BaselineInvalid", () =>
     Effect.gen(function*() {
       expect(yield* at(JSON.stringify({ name: "app", dependencies: { effect: "4.1.7" } }))).toEqual(Option.none())
       expect(yield* at(undefined)).toEqual(Option.none())
-    }))
-
-  it.effect("an unreadable package.json is BaselineInvalid", () =>
-    Effect.gen(function*() {
       expect((yield* Effect.flip(at("{ nope")))._tag).toBe("BaselineInvalid")
     }))
 })
@@ -463,7 +465,6 @@ describe("the baseline file", () => {
 
   it.effect("a zero or negative count is BaselineInvalid", () =>
     Effect.gen(function*() {
-      const error = yield* Effect.flip(read("/repo"))
-      expect(error._tag).toBe("BaselineInvalid")
+      expect((yield* Effect.flip(read("/repo")))._tag).toBe("BaselineInvalid")
     }).pipe(Effect.provide(filesLayer({ [`/repo/${BASELINE_FILE}`]: '{"version":1,"counts":{"x:y":{"a.ts":0}}}' }))))
 })

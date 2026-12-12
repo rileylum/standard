@@ -4,7 +4,7 @@ import { ruleId } from "../findings/index.ts"
 import type { Finding, Slack } from "../findings/index.ts"
 import { Files, Git } from "../platform/index.ts"
 import type { FileError, GitFailed } from "../platform/index.ts"
-import { describeOverride, effectiveOverrides, Installed, installed, parse as parseSpec, workspace } from "../spec/index.ts"
+import { describeOverride, effectiveOverrides, Installed, installed, parse as parseSpec, splitUnsure, workspace } from "../spec/index.ts"
 import type { Workspace } from "../spec/index.ts"
 
 /** Where a consumer's baseline lives, relative to its root. */
@@ -65,12 +65,15 @@ export class BaseWorkspaceUnreadable extends Schema.TaggedError<BaseWorkspaceUnr
 
 /**
  * The base ref's package.json and overrides don't say which version of the standard pnpm installs there. applying holds
- * what the reason is about: overrides as `<where> "<key>": "<value>"`, or for declarations, `<field> "<spec>"`.
+ * what the reason is about: overrides as `<where> "<key>": "<value>"`, or for declarations, `<field> "<spec>"`. For
+ * selector, parent holds the overrides whose parent range check can't match against the root's version, and applying
+ * those whose selector it can't match against the declared spec.
  */
 export class BaseVersionUnknown extends Schema.TaggedError<BaseVersionUnknown>()("BaseVersionUnknown", {
   reason: Schema.Literals(["several", "selector", "reference", "removed", "declarations"]),
   declared: Schema.String,
-  applying: Schema.Array(Schema.String)
+  applying: Schema.Array(Schema.String),
+  parent: Schema.optionalKey(Schema.Struct({ name: Schema.String, version: Schema.String, applying: Schema.Array(Schema.String) }))
 }) {}
 
 /**
@@ -300,23 +303,36 @@ export const growth = (
     })
   )
 
-const THEN = "in its own PR, then bring this change up to date with it."
+const THEN = "in its own PR, then bring this change up to date with it. If this change upgrades the standard and a rule the " +
+  "upgrade adds is reported as growth, that PR comes first."
+
+/** The selector reason's fix: what to change in a key's selector, in its parent's range, or in both. */
+const selectorFix = ({ applying, declared, parent }: BaseVersionUnknown): string => {
+  const selectors = applying.length === 0 ? [] : [
+    `At the base, check can't tell whether these overrides of ${PACKAGE} apply to its declared spec "${declared}": ` +
+    `${applying.join("; ")}. Drop the selector from the key, or declare the standard as a git tag`
+  ]
+  const parents = parent === undefined || parent.applying.length === 0 ? [] : [
+    `At the base, check can't tell whether the root package's version "${parent.version}" is in the range these overrides ` +
+    `of ${PACKAGE} give their parent: ${parent.applying.join("; ")}. Drop that range, so the key starts ` +
+    `"${parent.name}>${PACKAGE}"`
+  ]
+  return `${[...selectors, ...parents].join(". ")}, ${THEN}`
+}
 
 /** What the base's package.json or overrides leave open, and how to settle it there, by reason. */
-const UNKNOWN_FIX: Record<BaseVersionUnknown["reason"], (list: string, declared: string) => string> = {
+const UNKNOWN_FIX: Record<BaseVersionUnknown["reason"], (list: string, error: BaseVersionUnknown) => string> = {
   several: (list) =>
     `At the base, these overrides of ${PACKAGE} all apply, with different values: ${list}. pnpm picks one by an order ` +
-    `check doesn't guess. Give them one value, or keep one, ${THEN} If this change upgrades the standard and a rule the ` +
-    "upgrade adds is reported as growth, that PR comes first.",
-  selector: (list, declared) =>
-    `At the base, check can't tell whether these overrides of ${PACKAGE} apply to its declared spec "${declared}": ` +
-    `${list}. Drop the selector from the key, or declare the standard as a git tag, ${THEN}`,
+    `check doesn't guess. Give them one value, or keep one, ${THEN}`,
+  selector: (_, error) => selectorFix(error),
   reference: (list) =>
     `At the base, an override of ${PACKAGE} takes another package's spec: ${list}. Write the version itself, ${THEN}`,
   removed: (list) =>
     `At the base, the overrides that apply remove ${PACKAGE} from the root: ${list}. Another package or install may ` +
-    "still run the standard there, so check can't tell its version. If the standard should be installed at the root, " +
-    `drop the "-" override ${THEN}`,
+    "still run the standard there, so check can't tell its version. If the removal is on purpose, this warning stays " +
+    "while the base removes the standard, and growth is still checked with no rule counted as new. If the standard " +
+    `should be installed at the root, drop the "-" override, ${THEN}`,
   declarations: (list) =>
     `At the base, package.json declares ${PACKAGE} in more than one field with different specs: ${list}. pnpm applies ` +
     `overrides to each; declare the standard once, ${THEN}`
@@ -324,14 +340,14 @@ const UNKNOWN_FIX: Record<BaseVersionUnknown["reason"], (list: string, declared:
 
 /**
  * The standard:baseline-growth warning of a run that counts no rule as new, because the standard's version at the base
- * isn't known: its pnpm-workspace.yaml can't be read, or its overrides don't say. Which rules are new since the base
- * depends on that version.
+ * isn't known: its pnpm-workspace.yaml can't be read, or its overrides or declarations don't say. Which rules are new
+ * since the base depends on that version.
  */
 export const noneNew = (error: BaseWorkspaceUnreadable | BaseVersionUnknown): Finding => {
   const [cause, fix] = Predicate.isTagged(error, "BaseVersionUnknown")
-    ? ["overrides don't say which standard pnpm installs", UNKNOWN_FIX[error.reason](error.applying.join("; "), error.declared)]
+    ? ["the base doesn't say which standard pnpm installs", UNKNOWN_FIX[error.reason](error.applying.join("; "), error)]
     : [
-      "pnpm-workspace.yaml can't be read",
+      "the base's pnpm-workspace.yaml can't be read",
       "If this change upgrades the standard and a rule the upgrade adds is reported as growth, first repair the base's " +
       `pnpm-workspace.yaml in its own PR (line ${error.line}: ${error.reason}), then bring this change up to date with it.`
     ]
@@ -340,7 +356,7 @@ export const noneNew = (error: BaseWorkspaceUnreadable | BaseVersionUnknown): Fi
     rule: "baseline-growth",
     file: BASELINE_FILE,
     severity: "warning",
-    message: `baseline growth checked with no rule counted as new: the base's ${cause}`,
+    message: `baseline growth checked with no rule counted as new: ${cause}`,
     fix
   }
 }
@@ -458,8 +474,13 @@ export const standardVersionAt = Effect.fnUntraced(function*(
   const spec = yield* Installed.$match(found, {
     Declared: () => Effect.succeed(declared),
     Overridden: (override) => Effect.succeed(override.spec),
-    Unknown: ({ applying, reason }) =>
-      Effect.fail(new BaseVersionUnknown({ reason, declared, applying: applying.map(describeOverride(text.value, manifest)) }))
+    Unknown: ({ applying, reason }) => {
+      const [byParent, others] = splitUnsure(applying, manifest, declared)
+      const describe = describeOverride(text.value, manifest)
+      const { name = "", version = "" } = manifest
+      const parent = { name, version, applying: byParent.map(describe) }
+      return Effect.fail(new BaseVersionUnknown({ reason, declared, applying: others.map(describe), parent }))
+    }
   })
   // The release itself, without a prerelease or build suffix, as compareVersions reads it.
   const named = /^\d+\.\d+\.\d+/u.exec(parseSpec(spec).version ?? "")?.[0]

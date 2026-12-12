@@ -179,9 +179,14 @@ const parentMatch = (key: string, root: Root): Match => {
   return satisfies(root.version, range) ? "yes" : "no"
 }
 
+/** How each part of an override's key matches: its parent> the root, and its selector the declared spec. */
+const partsOf = ({ key }: Override, declared: string, root: Root) => ({
+  parent: parentMatch(key, root),
+  selector: selectorMatch(selectorOf(key), declared)
+})
+
 const matchOf = (override: Override, declared: string, root: Root): Match => {
-  const parent = parentMatch(override.key, root)
-  const selector = selectorMatch(selectorOf(override.key), declared)
+  const { parent, selector } = partsOf(override, declared, root)
   if (parent === "no" || selector === "no") {
     return "no"
   }
@@ -189,9 +194,25 @@ const matchOf = (override: Override, declared: string, root: Root): Match => {
 }
 
 /**
- * What pnpm installs for name at the root, given its declared spec there and the overrides pnpm reads. When several
- * apply with different values, pnpm 10.32.1 picks one by the order an inconsistent sort leaves them in, which check
- * doesn't guess.
+ * An Unknown's overrides, by what its fix has to change: those whose parent range check can't match against the root's
+ * version, then the rest. One whose selector check can't match either is in both.
+ */
+export const splitUnsure = <O extends Override>(
+  applying: ReadonlyArray<O>,
+  root: Root,
+  declared: string
+): readonly [byParent: ReadonlyArray<O>, others: ReadonlyArray<O>] => [
+  applying.filter((override) => partsOf(override, declared, root).parent === "unsure"),
+  applying.filter((override) => {
+    const { parent, selector } = partsOf(override, declared, root)
+    return parent !== "unsure" || selector === "unsure"
+  })
+]
+
+/**
+ * What pnpm installs for name at the root, given its declared spec there and the overrides pnpm reads. Those keyed
+ * under the root (<root>>name) come first: pnpm 10.32.1 reads the others only when none of them applies. When several
+ * apply with different values, it picks one by the order an inconsistent sort leaves them in, which check doesn't guess.
  */
 export const installed = <O extends Override>(
   overrides: ReadonlyArray<O>,
@@ -200,13 +221,13 @@ export const installed = <O extends Override>(
   root: Root
 ): Installed<O> => {
   const own = `$${name}`
-  const matching = (match: Match) =>
-    overrides.filter((override) => override.name === name && matchOf(override, declared, root) === match)
-  const unsure = matching("unsure")
+  const candidates = overrides.filter((override) => override.name === name && matchOf(override, declared, root) !== "no")
+  const underRoot = candidates.filter(({ key }) => parentEnd(key) !== -1)
+  const applying = underRoot.length > 0 ? underRoot : candidates
+  const unsure = applying.filter((override) => matchOf(override, declared, root) === "unsure")
   if (unsure.length > 0) {
     return Installed.Unknown({ reason: "selector", applying: unsure })
   }
-  const applying = matching("yes")
   const references = applying.filter(({ spec }) => spec.startsWith("$") && spec !== own)
   if (references.length > 0) {
     return Installed.Unknown({ reason: "reference", applying: references })

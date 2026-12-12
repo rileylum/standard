@@ -308,7 +308,7 @@ describe("pipeline: baseline growth when the base's pnpm-workspace.yaml can't be
 const AMBIGUOUS =
   `{ "devDependencies": { "@standard/rules": "0.1.0" }, "pnpm": { "overrides": { "@standard/rules@^0.1": "-", "@standard/rules": "0.1.0" } } }\n`
 
-describe("pipeline: baseline growth when the base's overrides don't say which standard pnpm installs", () => {
+describe("pipeline: baseline growth when the base doesn't say which standard pnpm installs", () => {
   it.effect("growth is an error, even for a rule newer than the version the base declares, and a warning names the overrides", () =>
     Effect.gen(function*() {
       const found = yield* growthOver("", AMBIGUOUS)
@@ -318,7 +318,7 @@ describe("pipeline: baseline growth when the base's overrides don't say which st
           rule: "baseline-growth",
           file: BASELINE_FILE,
           severity: "warning",
-          message: "baseline growth checked with no rule counted as new: the base's overrides don't say which standard pnpm installs",
+          message: "baseline growth checked with no rule counted as new: the base doesn't say which standard pnpm installs",
           fix: expect.stringContaining(
             `package.json:1 pnpm.overrides "@standard/rules@^0.1": "-"; package.json:1 pnpm.overrides "@standard/rules": "0.1.0"`
           )

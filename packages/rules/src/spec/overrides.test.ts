@@ -91,6 +91,14 @@ describe("spec.installed: one reading", () => {
     expect(read([["x@1.1.0-beta.1", "b"]], "1.1.0-beta.1")).toEqual(overridden("b"))
   })
 
+  it("overrides under the root come before the others, as pnpm 10.32.1 reads the others only when none of them applies", () => {
+    expect(read([["app>x", "b"], ["x", "c"]])).toEqual(overridden("b"))
+    expect(read([["x", "c"], ["app>x", "b"]])).toEqual(overridden("b"))
+    expect(read([["x@1.2.3", "c"], ["app@^1>x", "b"]])).toEqual(overridden("b"))
+    expect(read([["app@^2>x", "b"], ["x", "c"]])).toEqual(overridden("c"))
+    expect(read([["x@latest", "c"], ["app>x", "b"]])).toEqual(overridden("b"))
+  })
+
   it("a parent> that is the root applies, as pnpm 10.32.1 matches it by name and version; another doesn't", () => {
     expect(read([["app>x", "b"]])).toEqual(overridden("b"))
     expect(read([["app@^1>x", "b"]])).toEqual(overridden("b"))
@@ -106,7 +114,7 @@ describe("spec.installed: unknown", () => {
     expect(read([["x@^1", "a"], ["x@1.2.3", "b"]])).toEqual(unknown("several", [["x@^1", "a"], ["x@1.2.3", "b"]]))
     expect(read([["x@1.2.3", "b"], ["x@^1", "a"]])).toEqual(unknown("several", [["x@1.2.3", "b"], ["x@^1", "a"]]))
     expect(read([["x@1.2.3", "b"], ["x@^1", "-"]])).toEqual(unknown("several", [["x@1.2.3", "b"], ["x@^1", "-"]]))
-    expect(read([["app>x", "b"], ["x", "c"]])).toEqual(unknown("several", [["app>x", "b"], ["x", "c"]]))
+    expect(read([["app>x", "b"], ["app@^1>x", "d"]])).toEqual(unknown("several", [["app>x", "b"], ["app@^1>x", "d"]]))
   })
 
   it("- from every override that applies is removed", () => {
@@ -135,6 +143,15 @@ describe("spec.installed: unknown", () => {
     expect(read([["app@^1>x", "b"]], "1.2.3", beta)).toEqual(unknown("selector", [["app@^1>x", "b"]]))
     expect(read([["app@latest>x", "b"]])).toEqual(unknown("selector", [["app@latest>x", "b"]]))
     expect(read([["app@^1>x@^2", "b"]], "1.2.3", beta)).toEqual(DECLARED)
+    expect(read([["x", "c"], ["app@^1>x", "b"]], "1.2.3", beta)).toEqual(unknown("selector", [["app@^1>x", "b"]]))
+  })
+
+  it("and one over 256 characters, which node-semver doesn't read (MAX_LENGTH)", () => {
+    const long = `1.0.0+${"a".repeat(260)}`
+    expect(read([[`app@${long}>x`, "0.0.0"]], "0.4.0")).toEqual(unknown("selector", [[`app@${long}>x`, "0.0.0"]]))
+    expect(read([[`x@${long}`, "0.0.0"]], "1.0.0")).toEqual(unknown("selector", [[`x@${long}`, "0.0.0"]]))
+    expect(read([[`app@1.0.0+${"a".repeat(250)}>x`, "b"]])).toEqual(overridden("b"))
+    expect(read([[`app@1.0.0+${"a".repeat(251)}>x`, "b"]])).toEqual(unknown("selector", [[`app@1.0.0+${"a".repeat(251)}>x`, "b"]]))
   })
 
   it("a selector it can't tell about comes first, then a reference, and each names only its own overrides", () => {
