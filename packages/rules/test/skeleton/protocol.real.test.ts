@@ -47,6 +47,56 @@ const runWireWith = (source: string) =>
     return yield* runWire
   })
 
+/** An RPC's inline error Schema gets a row: nothing else here has an error that isn't Never or a stream's. */
+const coversRpcError = Effect.gen(function*() {
+  const run = yield* runWireWith(
+    `export class FailRpcs extends RpcGroup.make(Rpc.make("Fail", { error: Schema.Struct({ code: Schema.BigInt }) })) {}
+`
+  )
+  // Fail's payload and success are the same Void: one test.
+  expect(run.rows).toEqual({ ...HELLO_PASSES, [title("FailRpcs.Fail.payload")]: "✓", [title("FailRpcs.Fail.error")]: "✓" })
+  expect(run.code).toBe(0)
+})
+
+/** A stream carries its error inside its success Schema, so the RPC's own error is Never and this is the only way in. */
+const coversStreamError = Effect.gen(function*() {
+  const run = yield* runWireWith(
+    `export class WatchRpcs extends RpcGroup.make(
+  Rpc.make("Watch", { success: Schema.Number, error: Schema.Struct({ at: Schema.Date }), stream: true })
+) {}
+`
+  )
+  expect(run.rows).toEqual({
+    ...HELLO_PASSES,
+    [title("WatchRpcs.Watch.payload")]: "✓",
+    [title("WatchRpcs.Watch.success.stream")]: "✓",
+    [title("WatchRpcs.Watch.success.streamError")]: "✓"
+  })
+  expect(run.code).toBe(0)
+})
+
+/** Shouted decodes with a ! its encode never takes off, so every generated value comes back different. */
+const losesItsValue = Effect.gen(function*() {
+  const root = yield* restoresProtocol
+  const index = yield* read(`${root}/${INDEX}`)
+  yield* write(
+    root,
+    INDEX,
+    `import { SchemaGetter } from "effect"
+${index}
+export const Shouted = Schema.String.pipe(
+  Schema.decodeTo(Schema.String, {
+    decode: SchemaGetter.transform((s: string) => \`\${s}!\`),
+    encode: SchemaGetter.transform((s: string) => s)
+  })
+)
+`
+  )
+  const run = yield* runWire
+  expect(run.rows).toEqual({ ...HELLO_PASSES, [title("Shouted")]: "×" })
+  expect(run.code).toBe(1)
+})
+
 layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excludeTestServices: true })("the template's wire test", (it) => {
   it.effect("as rendered → one passing test for each of Hello's two Schemas", () =>
     Effect.gen(function*() {
@@ -79,6 +129,8 @@ export const Ping = Rpc.make("Ping", { payload: Schema.Struct({ at: Schema.Date 
       expect(run.code).toBe(0)
     }), 120_000)
 
+  it.effect("an RPC's error Schema → a passing test of its own", () => coversRpcError, 120_000)
+
   it.effect("a Schema effect can't generate values for → its own test fails with its name and the fix; the others run", () =>
     Effect.gen(function*() {
       const run = yield* runWireWith("export const Opaque = Schema.declare((u: unknown): u is URL => u instanceof URL)\n")
@@ -87,27 +139,7 @@ export const Ping = Rpc.make("Ping", { payload: Schema.Struct({ at: Schema.Date 
       expect(run.code).toBe(1)
     }), 120_000)
 
-  it.effect("a Schema that loses its value on the way → its own test fails", () =>
-    Effect.gen(function*() {
-      const root = yield* restoresProtocol
-      const index = yield* read(`${root}/${INDEX}`)
-      yield* write(
-        root,
-        INDEX,
-        `import { SchemaGetter } from "effect"
-${index}
-export const Shouted = Schema.String.pipe(
-  Schema.decodeTo(Schema.String, {
-    decode: SchemaGetter.transform((s: string) => \`\${s}!\`),
-    encode: SchemaGetter.transform((s: string) => s)
-  })
-)
-`
-      )
-      const run = yield* runWire
-      expect(run.rows).toEqual({ ...HELLO_PASSES, [title("Shouted")]: "×" })
-      expect(run.code).toBe(1)
-    }), 120_000)
+  it.effect("a Schema that loses its value on the way → its own test fails", () => losesItsValue, 120_000)
 
   it.effect("a protocol that exports nothing (hello deleted) → one skipped test, exit 0", () =>
     Effect.gen(function*() {
@@ -131,4 +163,6 @@ export const Shouted = Schema.String.pipe(
       expect(run.rows).not.toHaveProperty([title("StreamRpcs.Count.success")])
       expect(run.code).toBe(0)
     }), 120_000)
+
+  it.effect("a streaming RPC with an error → a test for the stream's error beside its element's", () => coversStreamError, 120_000)
 })
