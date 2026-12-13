@@ -224,6 +224,16 @@ describe("spec.workspace: keys written twice in a mapping check doesn't read", (
     expect(kindsAt("x-m:", "  ?", "  : a", "  ?", "  : b")).toEqual(duplicate(5))
   })
 
+  it("are reported where the yaml package has it: with nothing before the key, at the end of the pair before", () => {
+    expect(read("overrides:", "  foo:", "  foo: 1").unreadable.map(({ kind, line, text }) => [line, kind, text])).toEqual([
+      [2, "duplicate-key", "foo:"]
+    ])
+    expect(kindsAt("x-m:", "  a: &q", "  a: 1")).toEqual(duplicate(2))
+    expect(kindsAt("x-m:", "  a: 1", "  a: 1")).toEqual(duplicate(3))
+    expect(kindsAt("x-m:", "  a:", "  &q a: 1")).toEqual(duplicate(3))
+    expect(kindsAt("x-m:", "  ? a", "  a: 1")).toEqual(duplicate(3))
+  })
+
   it("and other invalid YAML: the one written first is the problem", () => {
     expect(kindsAt("a: 1", "a: 2", "b: 1", String.raw`c: "\q"`)).toEqual([[2, "document", "duplicate-key"]])
     expect(kindsAt("b: 1", String.raw`c: "\q"`, "a: 1", "a: 2")).toEqual([[2, "document", "parse"]])
@@ -319,6 +329,8 @@ describe("spec.workspace: aliases and merge keys it can't follow", () => {
     expect(kindsAt("overrides:", "  <<:", "  a: 1.0.0")).toEqual([[2, "document", "parse"]])
     expect(kindsAt("overrides:", "  a: 1.0.0", "  <<: [", "    { b: 1.0.0 },", "    foo", "  ]")).toEqual([[3, "document", "parse"]])
     expect(kindsAt("v: &v 1.0.0", "catalog:", "  <<: *v")).toEqual([[3, "document", "parse"]])
+    // The << itself isn't a mapping either.
+    expect(unreadableAt("&k <<: *k", "a: 1")).toEqual([[1, "document", "Merge sources must be maps or map aliases"]])
   })
 
   it("101 aliases under a key check doesn't read are followed; more than 10 000 resolutions are not", () => {

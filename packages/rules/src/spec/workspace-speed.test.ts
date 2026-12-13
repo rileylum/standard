@@ -37,9 +37,10 @@ const timed = (lines: ReadonlyArray<string>) => {
 /**
  * Reads these lines, which has to take under 1 000 ms of CPU, whatever their shape. CPU time leaves out waiting for a
  * core, and the faster of two reads counts, since the first can pay for compiling the code and growing the heap. Even so,
- * a read in the whole suite, which runs on every core, takes up to twice what it takes alone. The smallest row that
- * catches the reader of 0.4.0, whose cost grew with the square of the file, is the one of 10 000 anchors: that reader took
- * 1 261 ms with this file run alone, over the budget of 1 000, and this one takes 178 to 195 ms in the whole suite.
+ * a read in the whole suite, which runs on every core, takes up to twice what it takes alone. The rows that catch the
+ * reader of 0.4.0, whose cost grew with the square of the file, are over the budget on it in plain Node too: 17 000 keys,
+ * the chain of merges, 20 000 anchors, one mapping merged 9 900 times and the anchor used again 700 deep, the smallest at
+ * about 1 300 ms. This reader takes at most 550 ms for any of them in the whole suite.
  */
 const readAtOnce = (...lines: ReadonlyArray<string>) => {
   const [first, second] = [timed(lines), timed(lines)]
@@ -126,15 +127,15 @@ describe("spec.workspace: wide files are read at once", () => {
     expect(refusedAtOnce(...overrides, "  pkg-0: 1.0.0")).toEqual([[17_002, "duplicate-key", "Map keys must be unique"]])
   })
 
-  it("5 000 mappings that each merge the one before are past the alias limit, at the 141st", () => {
-    const chain = linesOf(5000, (n) => `m${n + 1}: &m${n + 1}\n  <<: *m${n}\n  k${n}: 1`)
+  it("12 000 mappings that each merge the one before are past the alias limit, at the 141st", () => {
+    const chain = linesOf(12_000, (n) => `m${n + 1}: &m${n + 1}\n  <<: *m${n}\n  k${n}: 1`)
     expect(refusedAtOnce("m0: &m0 {a: 1}", ...chain)).toEqual([
       [423, "alias-limit", "its aliases and merge keys take more than 10 000 resolutions"]
     ])
   })
 
-  it("10 000 anchors, and aliases to half of them", () => {
-    const anchors = linesOf(10_000, (n) => `  k${n}: &n${n} v`)
+  it("20 000 anchors, and aliases to 5 000 of them", () => {
+    const anchors = linesOf(20_000, (n) => `  k${n}: &n${n} v`)
     expect(readAtOnce("x:", ...anchors, "y:", ...linesOf(5000, (n) => `  - *n${n}`))).toEqual(NOTHING)
   })
 
@@ -149,6 +150,9 @@ describe("spec.workspace: wide files are read at once", () => {
   })
 })
 
+/** The refusal of a file nested too deep, on line 1. */
+const TOO_DEEP = "1,parse,it is nested too deep to read"
+
 /** Lists nested so deep. */
 const textAt = (depth: number) => `x: ${nest(depth, LIST, "")}`
 
@@ -162,15 +166,16 @@ describe("spec.workspace: deep files are read, or refused, at once", () => {
   })
 
   it("25 000 small mappings, 900 lists or 700 mappings deep", () => {
-    // Only a smoke row: the reader of 0.4.0 took about 900 ms for the lists, under the budget.
+    // Only a smoke row: the reader of 0.4.0 took about 900 ms for the lists, under the budget. Whether 900 deep is read
+    // depends on how much stack is left, so it can be refused.
     const wide = "{a: 1},".repeat(25_000)
-    expect(readAtOnce(`x: ${nest(900, LIST, wide)}`)).toEqual(NOTHING)
+    expect(["", TOO_DEEP]).toContain(refusedAtOnce(`x: ${nest(900, LIST, wide)}`).join())
     expect(readAtOnce(`x: ${nest(700, MAPPING, `[${wide}]`)}`)).toEqual(NOTHING)
   })
 
-  it("about 5 000 levels are invalid YAML, as deep as the parser goes, in each style", () => {
+  it("about 5 000 levels are too deep to read, in each style", () => {
     for (const text of [nest(5000, LIST, ""), nest(5000, MAPPING, "1"), `\n  ${"- ".repeat(5000)}1`]) {
-      expect(readAtOnce(`x: ${text}`).unreadable.map(({ kind, scope }) => [scope, kind])).toEqual([["document", "parse"]])
+      expect(refusedAtOnce(`x: ${text}`).map(([, ...why]) => why)).toEqual([["parse", "it is nested too deep to read"]])
     }
   })
 
@@ -188,9 +193,9 @@ describe("spec.workspace: deep files are read, or refused, at once", () => {
   })
 })
 
-describe("spec.workspace: ordered maps past 10 000 entries are refused, at the tag", () => {
+describe("spec.workspace: ordered maps past 10 000 entries in total are refused, at the tag", () => {
   const entries = linesOf(10_000, (n) => `  - k${n}: v`)
-  const refusal = [[2, "parse", "an ordered map (!!omap or !!pairs) here has more than 10 000 entries"]]
+  const refusal = [[2, "parse", "its ordered maps (!!omap and !!pairs) have more than 10 000 entries in total"]]
 
   for (const tag of ["!!omap", "!!pairs"]) {
     it(`${tag}: 10 000 are read, 10 001 aren't, in YAML 1.2 and 1.1`, () => {
@@ -199,6 +204,12 @@ describe("spec.workspace: ordered maps past 10 000 entries are refused, at the t
       expect(refusedAtOnce("%YAML 1.1", "---", `x: ${tag}`, ...entries, "  - last: v").map(([line]) => line)).toEqual([3])
     })
   }
+
+  it("six maps of 2 000 are refused, at the sixth, and five are read", () => {
+    const maps = linesOf(6, (n) => [`x${n}: ${n % 2 === 0 ? "!!omap" : "!!pairs"}`, ...entries.slice(0, 2000)].join("\n"))
+    expect(readAtOnce(...maps.slice(0, 5))).toEqual(NOTHING)
+    expect(refusedAtOnce(...maps)).toEqual([[10_006, "parse", refusal[0]?.[2]]])
+  })
 })
 
 /** A mapping of 6 000 keys, and so many mappings that each merge it, all merged into overrides:. */

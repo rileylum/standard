@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Document, isAlias, isCollection, isDocument, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument } from "yaml"
-import type { Alias, CollectionTag, CST, Node, Pair, YAMLMap, YAMLSeq } from "yaml"
+import type { Alias, CollectionTag, CST, Node, Pair, YAMLMap, YAMLParseError, YAMLSeq } from "yaml"
 import { overriddenName } from "./overrides.ts"
 import type { Override } from "./overrides.ts"
 
@@ -100,7 +100,10 @@ const MAX_ALIAS_COUNT = 10_000
  */
 const MAX_BROUGHT_KEYS = 1_000_000
 
-/** The entries of one ordered map (!!omap or !!pairs): the yaml package checks an ordered map's keys pair by pair. */
+/**
+ * The entries of a file's ordered maps (!!omap and !!pairs) taken together: the yaml package compares each key of an
+ * !!omap with every one before it, so one map of 10 000 can take it over a second.
+ */
 const MAX_ORDERED_ENTRIES = 10_000
 
 const lineAt = (source: Text, offset: number | undefined): number =>
@@ -228,20 +231,26 @@ const namedAt = (anchored: Map<string, Anchored>, anchor: string, path: Readonly
   return named
 }
 
-/** Where a pair's key starts, as the yaml package reports a key written twice: after its ?, tag and anchor. */
-const keyStart = ({ srcToken }: Pair): number | undefined => {
-  const before = srcToken?.start.at(-1)
-  return before === undefined ? (srcToken?.key ?? srcToken?.sep?.[0])?.offset : before.offset + before.source.length
-}
+/** Where these tokens end; undefined for none. */
+const endOf = (tokens: ReadonlyArray<CST.SourceToken> | undefined): number | undefined =>
+  tokens?.slice(-1).map(({ offset, source }) => offset + source.length)[0]
+
+/** Where a pair ends, as the yaml package has it: where its value does, an empty one included, or else its key. */
+const pairEnd = (pair: Pair): number | undefined =>
+  partOf(pair, "value")?.range?.[2] ?? endOf(pair.srcToken?.sep) ?? partOf(pair, "key")?.range?.[2]
 
 /**
- * The first pair whose key an earlier one in the mapping has, if any. Keys are equal as the yaml package has it: scalars
+ * The offset of the first key written twice in the mapping, if any. Keys are equal as the yaml package has it: scalars
  * with one value, so 1 and "1" are two keys, 0 and -0 one, and .nan never equals itself. Its own check compares each key
- * with every one before it, so a mapping of 40 000 keys took it seconds.
+ * with every one before it, so a mapping of 40 000 keys took it seconds. The offset is the one it reports: the end of the
+ * key's ?, tag, anchor and indent, or with none of them the end of the pair before, which can be on the line above.
  */
-const repeatedIn = (map: YAMLMap): Pair | undefined => {
+const repeatedIn = ({ items }: YAMLMap): number | undefined => {
   const seen = new Set<unknown>()
-  return map.items.find(({ key }) => isScalar(key) && !Number.isNaN(key.value) && seen.size === seen.add(key.value).size)
+  const at = items.findIndex(({ key }) => isScalar(key) && !Number.isNaN(key.value) && seen.size === seen.add(key.value).size)
+  // The first key is never a repeat, so there is a pair before.
+  const [before, pair] = at === -1 ? [] : items.slice(at - 1, at + 1)
+  return before && (endOf(pair?.srcToken?.start) ?? pairEnd(before))
 }
 
 /**
@@ -277,10 +286,8 @@ const find = (doc: Document.Parsed): Found => {
     const target = isNode(named) ? named : undefined
     const taken = 1 + (target === undefined ? 0 : inside.get(target) ?? 0) + listedBy(target, path.at(-1))
     targets.set(alias, target)
-    for (const holder of path) {
-      if (inside.has(holder)) {
-        inside.set(holder, (inside.get(holder) ?? 0) + taken)
-      }
+    for (const holder of path.filter((each) => inside.has(each))) {
+      inside.set(holder, (inside.get(holder) ?? 0) + taken)
     }
     total += taken
     pastLimit = total > MAX_ALIAS_COUNT ? alias : undefined
@@ -291,14 +298,11 @@ const find = (doc: Document.Parsed): Found => {
     } else if (isSeq(node) && node.tag === ORDERED_MAP) {
       ordered.push(node)
     } else if (isMap(node)) {
-      const pair = repeatedIn(node)
-      repeated = Math.min(repeated, pair === undefined ? Infinity : keyStart(pair) ?? 0)
+      repeated = Math.min(repeated, repeatedIn(node) ?? Infinity)
     }
   }
   walk(doc, (place, node, path) => {
-    if (isScalar(node)) {
-      open(place, node, path)
-    } else if (!isAlias(node)) {
+    if (!isAlias(node)) {
       open(place, node, path)
       note(node)
     } else if (pastLimit === undefined) {
@@ -349,10 +353,8 @@ const merge = (source: Source, { entries, merged }: Target, pair: Pair): Problem
     if (source.brought > MAX_BROUGHT_KEYS) {
       return { offset: pairOffset(pair), reason: "its merge keys bring in more than 1 000 000 keys", kind: "alias-limit" }
     }
-    for (const entry of inner) {
-      if (!entries.has(idOf(entry))) {
-        entries.set(idOf(entry), entry)
-      }
+    for (const entry of inner.filter((each) => !entries.has(idOf(each)))) {
+      entries.set(idOf(entry), entry)
     }
   }
   return undefined
@@ -416,14 +418,12 @@ const isBlank = (node: Written): boolean => node === undefined || (isScalar(node
 /** A value pnpm reads as no overrides: none, or any falsy one (null, "", false, 0, .nan). */
 const isFalsy = (node: Written): boolean => node === undefined || (isScalar(node) && !node.value)
 
-const NOT_A_GLOB = "this packages: entry isn't a glob string"
-
 /** One packages: glob, or the entry's own line unreadable when it isn't a non-empty string, as pnpm requires. */
 const globOf = (source: Source, item: Written): Glob | Unreadable => {
   const node = resolved(source, item)
   return isScalar(node) && isText(node.value) && node.value !== ""
     ? { glob: node.value, line: lineAt(source, offsetOf(node)) }
-    : unreadableAt(source, "packages", { offset: offsetOf(item), reason: NOT_A_GLOB, kind: "not-a-glob" })
+    : unreadableAt(source, "packages", { offset: offsetOf(item), reason: "this packages: entry isn't a glob string", kind: "not-a-glob" })
 }
 
 /**
@@ -486,17 +486,19 @@ const unresolvedProblem = ({ targets }: Source): Problem | undefined => {
 const PAST_LIMIT = "its aliases and merge keys take more than 10 000 resolutions"
 
 /**
- * Why a merge key can't be followed, if it can't: it brings in a node it sits in (whose range holds the key), which never
- * ends and so is past any limit, or something that isn't a mapping (invalid YAML, as pnpm reads it).
+ * Why a merge key can't be followed, if it can't: it brings in a collection it sits in (whose range holds the key), which
+ * never ends and so is past any limit, or something that isn't a mapping (invalid YAML, as pnpm reads it).
  */
 const mergeProblem = (source: Source, pair: Pair): Problem | undefined => {
   const brought = mergedNodes(source, pair)
   const offset = pairOffset(pair) ?? 0
-  if (brought.some((node) => node?.range && node.range[0] <= offset && offset < node.range[1])) {
+  if (brought.some((node) => isCollection(node) && node.range && node.range[0] <= offset && offset < node.range[1])) {
     return { offset, reason: PAST_LIMIT, kind: "alias-limit" }
   }
   return brought.every((node) => isMap(node)) ? undefined : { offset, reason: "Merge sources must be maps or map aliases", kind: "parse" }
 }
+
+const TOO_MANY_ORDERED = "its ordered maps (!!omap and !!pairs) have more than 10 000 entries in total"
 
 /** The tag of an ordered map: a list of pairs, no key twice. */
 const ORDERED_MAP = "tag:yaml.org,2002:omap"
@@ -528,6 +530,12 @@ const aliasProblem = (source: Source): Problem | undefined =>
   source.merges.map((pair) => mergeProblem(source, pair)).find((problem) => problem !== undefined) ??
   source.ordered.map((seq) => orderedMapProblem(source, seq)).find((problem) => problem !== undefined)
 
+/** The parser, or a walk over what it read, ran out of stack. */
+const TOO_DEEP = "it is nested too deep to read"
+
+/** What a parser error says. Its message for running out of stack is the engine's: Maximum call stack size exceeded. */
+const reasonOf = ({ code, message }: YAMLParseError): string => (code === "RESOURCE_EXHAUSTION" ? TOO_DEEP : message)
+
 /**
  * Why the document can't be read at all, if it can't: a parser error (a second document included) or a key twice,
  * whichever comes first in the file, then aliases.
@@ -540,7 +548,7 @@ const documentProblem = (source: Source): Problem | undefined => {
   if (error?.code === "MULTIPLE_DOCS") {
     return { offset: error.pos[0], reason: "a second document starts here", kind: "second-document" }
   }
-  return error === undefined ? aliasProblem(source) : { offset: error.pos[0], reason: error.message, kind: "parse" }
+  return error === undefined ? aliasProblem(source) : { offset: error.pos[0], reason: reasonOf(error), kind: "parse" }
 }
 
 /** The top level's entries by key, or why they can't be read: a key written twice, or a key that isn't a name. */
@@ -556,20 +564,23 @@ const topLevel = (source: Source, top: YAMLMap): ReadonlyMap<string, Pair> | Pro
   return new Map(read.map((entry) => [entry.key ?? "", entry.pair]))
 }
 
+/** The yaml package's tags for ordered maps (!!omap and !!pairs). */
+const ORDERED_TAGS = Object.values(new Document().schema.knownTags).flatMap((tag) => (tag.collection === "seq" ? [tag] : []))
+
 /**
- * The yaml package's tags for ordered maps, which refuse a list past MAX_ORDERED_ENTRIES, at its tag, before its keys are
- * compared.
+ * Those tags for one file: they refuse the list that takes its ordered maps past MAX_ORDERED_ENTRIES, at its tag, before
+ * its keys are compared.
  */
-const ORDERED_TAGS = Object.values(new Document().schema.knownTags).flatMap((tag): ReadonlyArray<CollectionTag> => {
-  const resolve: CollectionTag["resolve"] = (list, onError, options) => {
-    if (list.items.length <= MAX_ORDERED_ENTRIES && tag.collection === "seq") {
-      return tag.resolve?.(list, onError, options)
+const orderedTags = (): ReadonlyArray<CollectionTag> => {
+  let entries = 0
+  return ORDERED_TAGS.map((tag) => ({
+    ...tag,
+    resolve: (list, onError, options) => {
+      entries += list.items.length
+      return entries > MAX_ORDERED_ENTRIES ? onError(TOO_MANY_ORDERED) : tag.resolve?.(list, onError, options)
     }
-    onError("an ordered map (!!omap or !!pairs) here has more than 10 000 entries")
-    return list
-  }
-  return tag.collection === "seq" ? [{ ...tag, resolve }] : []
-})
+  }))
+}
 
 /**
  * The source: the document as the yaml package parses it, and what the walk finds. The parser's own check that no key is
@@ -577,7 +588,8 @@ const ORDERED_TAGS = Object.values(new Document().schema.knownTags).flatMap((tag
  */
 const sourceOf = (text: string, read: Text): Source => {
   const options = { merge: true, lineCounter: read.counter, prettyErrors: false, keepSourceTokens: true, uniqueKeys: false }
-  const doc = parseDocument(text, { ...options, customTags: (tags) => [...ORDERED_TAGS, ...tags] })
+  const ordered = orderedTags()
+  const doc = parseDocument(text, { ...options, customTags: (tags) => [...ordered, ...tags] })
   return { ...read, doc, entries: new Map(), brought: 0, ...find(doc) }
 }
 
@@ -631,9 +643,8 @@ export const workspace = (written: string): Workspace => {
   try {
     return contentsOf(text, read)
   } catch (error) {
-    // The parser or a walk over what it read ran out of stack.
     if (error instanceof RangeError) {
-      return documentUnreadable(read, { offset: undefined, reason: "it is nested too deep to read", kind: "parse" })
+      return documentUnreadable(read, { offset: undefined, reason: TOO_DEEP, kind: "parse" })
     }
     throw error
   }
