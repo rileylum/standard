@@ -324,8 +324,8 @@ const WORKSPACE_FIXES: Record<UnreadableKind, (file: string) => string> = {
 const LIMIT_FIXES: ReadonlyMap<string | undefined, (file: string) => string> = new Map([
   [TOO_DEEP, (file: string) =>
     `Nest the lists and mappings in ${file} less deep, a few hundred levels at most; check ran out of stack, at a depth ` +
-    `that depends on where it runs. pnpm reads somewhat deeper files, to about 1 500 levels, and by 2 000 to 3 000 runs ` +
-    `out of stack too.`],
+    `that depends on where it runs. pnpm reads deeper files, about 1 650 to 2 000 levels depending on how they are ` +
+    `written, and then runs out of stack too (flow lists at about 1 700).`],
   [TOO_MANY_ORDERED, (file: string) =>
     `Keep the ordered maps in ${file} to 10 000 entries in total, or write them as plain mappings; pnpm reads the file, ` +
     `but check refuses it as too costly to read.`],
