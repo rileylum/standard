@@ -24,9 +24,13 @@ The release script (`pnpm release`) refuses an engine bump with neither.
 
 ## 0.4.3 — 2026-12-13
 
-Since 0.4.2. No rule is new and no engine moved, and there is nothing to baseline. Findings are unchanged, except that a
-`pnpm-workspace.yaml` nested right at the depth limit is now read or refused the same way for package roots and for
-overrides, where the two could disagree before, so a file that passed there can now be refused.
+Since 0.4.2. No rule is new and no engine moved, and there is nothing to baseline. Findings change only at the depth
+limit: a `pnpm-workspace.yaml` nested several hundred levels deep (about 750 or more, depending on its shape) may now be
+refused as `standard:unreadable-workspace` where 0.4.2 accepted it. On Node 24 the deepest lists accepted go from 792
+levels to 759 written as `[[…]]`, and from 936 to 898 written as blocks (`- - a`). 0.4.2 read some such files only
+partly, and silently: it checked their overrides but dropped their `packages:`, so it could report a workspace package's
+config file as `standard:unmapped-file`. Now the package roots and the overrides come from one read, so they always
+agree. If `check` refuses your file, nest a few hundred levels at most.
 
 - Check: `check` parses the root `pnpm-workspace.yaml` once per run, not twice. That saves one parse: a millisecond or
   less on an ordinary file, and on a 1 MB one from about a third of a second (22 000 globs and 22 000 overrides) to more
