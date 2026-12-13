@@ -27,7 +27,7 @@ read the file, it can tell neither, so it says so instead of passing the file un
   or `packages:` isn't a list (`packages: apps/*`, `packages: false`), or an entry of it isn't a non-empty string,
   reported at the entry's line.
   pnpm refuses most of these too. It reads a list or mapping as a key (it turns it into text), an alias to an ordered
-  map's item, files past these limits (one nested too deep only up to about 1 650 to 2 000 levels), and some YAML that
+  map's item, files past these limits (one nested too deep only up to about 1 650 to 2 250 levels), and some YAML that
   isn't valid, since its parser is looser: a flow list, flow mapping or quoted text whose lines are indented with tabs or
   not at all, or a comment with no space before its `#`.
   When only `packages:` is wrong, the overrides are still read and checked.
@@ -56,9 +56,9 @@ keys, but there are three on what would take longer than that, and one on depth:
   levels: it depends on where `check` runs, how much stack is left there and how the lists and mappings are written. It
   can happen from about 750 levels, and a file can be refused at one depth and read at a slightly greater one, so
   cutting a few levels may not be enough: nest a few hundred levels at most. pnpm's parser reads deeper files, about
-  1 650 to 2 000 levels depending on how they are written, and then runs out of stack too
-  (`Maximum call stack size exceeded`): pnpm 10.32.1 fails on flow lists (`[[…]]`) at about 1 700 levels, and reads
-  2 000 of block lists.
+  1 650 to 2 250 levels depending on how they are written, and then runs out of stack too
+  (`Maximum call stack size exceeded`): pnpm 10.32.1 fails on flow lists (`[[…]]`) at about 1 650 levels, and on block
+  lists at about 2 250.
 
 **Example:** `check can't read pnpm-workspace.yaml here, so it can't tell which folders are packages: packages: isn't a list of globs`.
 When the file itself can't be read, the message says so of its overrides too: `…which folders are packages or what the
@@ -75,7 +75,7 @@ file overrides: Map keys must be unique`.
 | `its aliases and merge keys take more than 10 000 resolutions` | Use fewer aliases and merge keys in `pnpm-workspace.yaml`, writing repeated values out (check follows at most 10 000, and nested ones multiply), and never merge a mapping into itself; pnpm reads the file, but check refuses it. |
 | `its merge keys bring in more than 1 000 000 keys` | Merge smaller mappings in `pnpm-workspace.yaml`, or merge them in fewer places, so merge keys bring in at most 1 000 000 keys; pnpm reads the file, but check refuses it as too costly to read. |
 | `its ordered maps (!!omap and !!pairs) have more than 10 000 entries in total` | Keep the ordered maps in `pnpm-workspace.yaml` to 10 000 entries in total, or write them as plain mappings; pnpm reads the file, but check refuses it as too costly to read. |
-| `it is nested too deep to read` | Nest the lists and mappings in `pnpm-workspace.yaml` less deep, a few hundred levels at most; check ran out of stack, at a depth that depends on where it runs. pnpm reads deeper files, about 1 650 to 2 000 levels depending on how they are written, and then runs out of stack too (flow lists at about 1 700). |
+| `it is nested too deep to read` | Nest the lists and mappings in `pnpm-workspace.yaml` less deep, a few hundred levels at most; check ran out of stack, at a depth that depends on where it runs. pnpm reads deeper files, about 1 650 to 2 250 levels depending on how they are written, and then runs out of stack too (flow lists at about 1 650). |
 | `a key here isn't a name …` | Write each key of `pnpm-workspace.yaml` as a plain name, such as `overrides:`, not a list or mapping; pnpm turns such a key into text, but check can't tell which key it is. |
 | `packages: isn't a list of globs` | Write `packages:` as a list of glob strings, as `packages: [apps/*]` or one `- apps/*` per line. |
 | `this packages: entry isn't a glob string` | Write this entry as a glob string, such as `apps/*`, or remove it; pnpm refuses the file as it is too. |
