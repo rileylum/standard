@@ -22,6 +22,16 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.4.3 — 2026-12-13
+
+Since 0.4.2. No rule is new and no engine moved, and there is nothing to baseline. Findings are unchanged, except that a
+`pnpm-workspace.yaml` nested right at the depth limit is now read or refused the same way for package roots and for
+overrides, where the two could disagree before, so a file that passed there can now be refused.
+
+- Check: `check` parses the root `pnpm-workspace.yaml` once per run, not twice. That saves one parse: a millisecond or
+  less on an ordinary file, and on a 1 MB one from about a third of a second (22 000 globs and 22 000 overrides) to more
+  than 1.5 s (a flow list of short values).
+
 ## 0.4.2 — 2026-12-13
 
 Since 0.4.1. No rule is new and no engine moved. `standard:unreadable-workspace` refuses two kinds of

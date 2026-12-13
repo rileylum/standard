@@ -85,20 +85,39 @@ export const read = (
       files.read(`${root}/${path}`).pipe(Effect.flatMap((text) => parse(path, text))))
   })
 
-/** The root's pnpm-workspace.yaml, where pnpm reads overrides too. */
-interface Workspace {
+/**
+ * The root's pnpm-workspace.yaml, where pnpm reads overrides too: its text, and what check reads from it, parsed once.
+ * Only workspaceFile makes one, so read is always the parse of text. The private field sees to that: it makes a literal
+ * a type error, and a copy with another text too, which a brand would let through.
+ */
+class WorkspaceFile {
   readonly file: string
   readonly text: string
+  readonly #read: WorkspaceRead
+
+  constructor(file: string, text: string) {
+    this.file = file
+    this.text = text
+    this.#read = readWorkspaceText(text)
+  }
+
+  get read(): WorkspaceRead {
+    return this.#read
+  }
 }
+export type { WorkspaceFile }
+
+/** The pnpm-workspace.yaml named file, with this text: the one place check parses the root's. */
+export const workspaceFile = (file: string, text: string): WorkspaceFile => new WorkspaceFile(file, text)
 
 const WORKSPACE = "pnpm-workspace.yaml"
 
 /** The pnpm-workspace.yaml at the root, if there is one; pnpm reads none deeper, and check reads none above the root. */
-export const readWorkspace = (root: string): Effect.Effect<Workspace | undefined, FileError, Files> =>
+export const readWorkspace = (root: string): Effect.Effect<WorkspaceFile | undefined, FileError, Files> =>
   Effect.gen(function*() {
     const files = yield* Files
     const path = `${root}/${WORKSPACE}`
-    return (yield* files.exists(path)) ? { file: WORKSPACE, text: yield* files.read(path) } : undefined
+    return (yield* files.exists(path)) ? workspaceFile(WORKSPACE, yield* files.read(path)) : undefined
   })
 
 /**
@@ -262,7 +281,7 @@ interface PinOptions {
   /** The TypeScript version this standard pins; the root package.json must declare exactly this. */
   readonly typescript: string
   /** The root's pnpm-workspace.yaml, whose overrides are checked too. */
-  readonly workspace?: Workspace | undefined
+  readonly workspace?: WorkspaceFile | undefined
 }
 
 const asDependencies = (section: string, overrides: ReadonlyArray<Override>): ReadonlyArray<Dependency> =>
@@ -367,7 +386,7 @@ const overrideFindings = (root: PackageJson | undefined, options: PinOptions): R
     return fromJson
   }
   const yaml: PackageJson = { file: options.workspace.file, text: options.workspace.text, json: {} }
-  const { overrides, unreadable } = readWorkspaceText(options.workspace.text)
+  const { overrides, unreadable } = options.workspace.read
   return [
     ...fromJson,
     ...asDependencies("overrides", overrides).flatMap((dep) => perOverride(yaml, dep, options.typescript)),

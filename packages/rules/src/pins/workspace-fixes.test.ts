@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest"
 import { readFileSync } from "node:fs"
 import { Effect } from "effect"
-import { check, parse } from "./index.ts"
+import { check, parse, workspaceFile } from "./index.ts"
 
 /** standard:unreadable-workspace gives a fix for each reason, and its doc lists them in a table: the two say the same. */
 
@@ -10,7 +10,7 @@ const root = Effect.runSync(parse("package.json", `{ "devDependencies": { "types
 
 /** The fix of each finding on a pnpm-workspace.yaml with this text. */
 const fixesOf = (text: string) =>
-  check([root], { typescript: TYPESCRIPT, workspace: { file: "pnpm-workspace.yaml", text } }).map((finding) => finding.fix)
+  check([root], { typescript: TYPESCRIPT, workspace: workspaceFile("pnpm-workspace.yaml", text) }).map((finding) => finding.fix)
 
 /** So many lines, from the number of each. */
 const linesOf = (count: number, line: (n: number) => string) => Array.from({ length: count }, (_, n) => line(n))
