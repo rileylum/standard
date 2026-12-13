@@ -85,6 +85,12 @@ export const read = (
       files.read(`${root}/${path}`).pipe(Effect.flatMap((text) => parse(path, text))))
   })
 
+/** A pnpm-workspace.yaml as written: its name and its text, not parsed yet. */
+interface WorkspaceText {
+  readonly file: string
+  readonly text: string
+}
+
 /**
  * The root's pnpm-workspace.yaml, where pnpm reads overrides too: its text, and what check reads from it, parsed once.
  * Only workspaceFile makes one, so read is always the parse of text. The private field sees to that: it makes a literal
@@ -112,12 +118,15 @@ export const workspaceFile = (file: string, text: string): WorkspaceFile => new 
 
 const WORKSPACE = "pnpm-workspace.yaml"
 
-/** The pnpm-workspace.yaml at the root, if there is one; pnpm reads none deeper, and check reads none above the root. */
-export const readWorkspace = (root: string): Effect.Effect<WorkspaceFile | undefined, FileError, Files> =>
+/**
+ * The pnpm-workspace.yaml at the root as written, if there is one; pnpm reads none deeper, and check reads none above the
+ * root. workspaceFile parses it, later: that can take over a second, and the run can stop before it needs it.
+ */
+export const readWorkspace = (root: string): Effect.Effect<WorkspaceText | undefined, FileError, Files> =>
   Effect.gen(function*() {
     const files = yield* Files
     const path = `${root}/${WORKSPACE}`
-    return (yield* files.exists(path)) ? workspaceFile(WORKSPACE, yield* files.read(path)) : undefined
+    return (yield* files.exists(path)) ? { file: WORKSPACE, text: yield* files.read(path) } : undefined
   })
 
 /**

@@ -376,6 +376,9 @@ describe("pins.check: typescript-version", () => {
   })
 })
 
+/** What readWorkspace gives for a root at /repo, in a project with these files. */
+const writtenIn = (files: Record<string, string>) => readWorkspace("/repo").pipe(Effect.provide(filesLayer(files)))
+
 describe("pins.parse and pins.read", () => {
   it.effect("a package.json that isn't JSON gives PackageJsonInvalid", () =>
     Effect.gen(function*() {
@@ -422,12 +425,11 @@ describe("pins.parse and pins.read", () => {
       expect(found.map((p) => p.file)).toEqual(["package.json", "packages/a/package.json", "packages/b/package.json"])
     }))
 
-  it.effect("readWorkspace gives the root's pnpm-workspace.yaml with what spec reads from its text, and undefined without one", () =>
+  it.effect("readWorkspace gives the root's pnpm-workspace.yaml as written (undefined without one), and workspaceFile its globs and overrides", () =>
     Effect.gen(function*() {
-      const text = "packages:\n  - apps/*\noverrides:\n  left-pad: 1.0.0\n"
-      const found = yield* readWorkspace("/repo").pipe(Effect.provide(filesLayer({ "/repo/pnpm-workspace.yaml": text })))
-      expect([found?.file, found?.text, found?.read]).toEqual(["pnpm-workspace.yaml", text, readWorkspaceText(text)])
-      expect(yield* readWorkspace("/repo").pipe(Effect.provide(filesLayer({})))).toBeUndefined()
+      const { read: parsed, text } = yaml("packages:", "  - apps/*", "overrides:", "  left-pad: 1.0.0")
+      expect([parsed.packages, parsed.overrides]).toEqual([[{ glob: "apps/*", line: 2 }], [{ key: "left-pad", name: "left-pad", spec: "1.0.0", line: 4 }]])
+      expect([yield* writtenIn({ "/repo/pnpm-workspace.yaml": text }), yield* writtenIn({})]).toEqual([{ file: "pnpm-workspace.yaml", text }, undefined])
     }))
 
   // tsc checks this, in pnpm check; at run time it always passes. The copy has every field a literal has, so it stands for both.
