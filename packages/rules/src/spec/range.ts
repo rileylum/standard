@@ -1,8 +1,8 @@
 /**
  * npm semver ranges, as far as pnpm's override selectors need them: whether an exact version lies in a range. pnpm
  * applies `name@<range>` to a dependency whose declared spec intersects the range; for an exact declared version that
- * is whether the version lies in it. Prereleases compare by their order alone: an intersection has no rule that
- * leaves them out, as satisfies does.
+ * is whether the version lies in it. Prereleases compare by their order alone, which isn't node-semver's rule for them,
+ * so only a release (isRelease) is matched against a range.
  */
 
 /** A prerelease identifier as written: digits compare as numbers, anything else as text. */
@@ -16,6 +16,9 @@ interface Comparator {
   readonly op: Op
   readonly version: Version
 }
+
+/** node-semver's MAX_LENGTH: it reads no version longer than this, so neither does check, nor a key's range (isKeyRange). */
+const MAX_LENGTH = 256
 
 const FULL = /^[=v\s]*(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u
 const PARTIAL = /^v?(\d+|[xX*])?(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/u
@@ -32,7 +35,7 @@ const floor = (major: number, minor: number, patch: number): Version => version(
 
 /** An exact version, as a declared spec or a selector writes it (1.2.3, =1.2.3, v1.2.3-rc.1). */
 const parseVersion = (text: string): Version | undefined => {
-  const match = FULL.exec(text.trim())
+  const match = text.length > MAX_LENGTH ? null : FULL.exec(text.trim())
   return match === null ? undefined : version(Number(match[1]), Number(match[2]), Number(match[3]), identifiers(match[4]))
 }
 
@@ -191,5 +194,51 @@ export const satisfies = (exact: string, range: string): boolean => {
   return sets.some((set) => (set ?? []).every((comparator) => holds(comparator, candidate)))
 }
 
-/** Whether a declared spec is one exact version, which is all a selector can be matched against here. */
-export const isExactVersion = (spec: string): boolean => parseVersion(spec) !== undefined
+/** Whether a spec is one exact version without a prerelease, which is all a selector can be matched against here. */
+export const isRelease = (spec: string): boolean => parseVersion(spec)?.pre.length === 0
+
+/** A letters-only word (latest, next-canary), except x after any number of v's, which node-semver reads as a wildcard. */
+const WORD = /^(?!v*[xX]$)[A-Za-z][A-Za-z_-]*$/u
+
+/**
+ * Whether a spec is surely no semver range: it has a : or a /, which no range has (a git or other url, org/repo, npm:,
+ * workspace:, file:, link:, catalog:), or it is a dist-tag without a digit. A spec that is neither this nor isRange may
+ * be a range only node-semver reads (^=1.2.3, 1+b, a 16-digit part).
+ */
+export const isNonSemver = (spec: string): boolean => /[:/]/u.test(spec) || WORD.test(spec)
+
+const PART = String.raw`(?:0|[1-9]\d{0,14}|[xX*])`
+const IDENTIFIER = String.raw`(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)`
+const SUFFIX = String.raw`(?:-${IDENTIFIER}(?:\.${IDENTIFIER})*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?`
+/** A full or partial version node-semver reads too: no leading zero, no empty part, a suffix only after three parts. */
+const PLAIN = new RegExp(String.raw`^v?${PART}(?:\.${PART}(?:\.${PART}${SUFFIX})?)?$`, "u")
+const NUMBER = String.raw`(0|[1-9]\d*)`
+const STRICT = new RegExp(String.raw`^v?${NUMBER}\.${NUMBER}\.${NUMBER}${SUFFIX}$`, "u")
+
+/**
+ * Whether node-semver's strict parser reads the text as a version, which is how pnpm reads a package's own: v1.2.3 is
+ * one; =1.2.3 isn't, though it is a range, nor is 1.2, or one with a part over 2^53 - 1.
+ */
+export const isVersion = (text: string): boolean => {
+  const [, ...parts] = (text.length > MAX_LENGTH ? null : STRICT.exec(text.trim())) ?? []
+  return parts.length > 0 && parts.every((part) => Number(part) <= Number.MAX_SAFE_INTEGER)
+}
+
+/**
+ * Whether the spec is a semver range that check reads as pnpm does. Stricter than node-semver at the edges (^=1.2.3 is
+ * a range there and not here), and looser only in taking a version of any length. A range of any length is one, as in
+ * node-semver. One it refuses may still be a range to pnpm, unless isNonSemver.
+ */
+export const isRange = (spec: string): boolean =>
+  spec.split("||").every((alternative) =>
+    parseSet(alternative.trim()) !== undefined &&
+    // parseSet reads "> =1" as ">=1"; node-semver refuses it.
+    !/[<>=^~]\s+[<>=^~]/u.test(alternative) &&
+    alternative.split(/[\s<>=^~]+/u).every((part) => part === "" || part === "-" || PLAIN.test(part))
+  )
+
+/**
+ * Whether check reads a range in an override's key, a selector's or a parent's: one of up to MAX_LENGTH characters.
+ * Never looser than node-semver, as a selector that only check could read would be a silent wrong guess.
+ */
+export const isKeyRange = (range: string): boolean => range.length <= MAX_LENGTH && isRange(range)

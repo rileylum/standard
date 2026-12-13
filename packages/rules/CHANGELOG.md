@@ -22,6 +22,26 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.4.1 — 2026-12-13
+
+Since 0.4.0. No rule is new and no engine moved. `standard:baseline-growth` changes in one case: when the base ref
+overrides `@standard/rules`, or declares it twice. If that doesn't say which version pnpm installs, no rule counts as
+new, which is stricter. An override 0.4.0 ignored (one keyed `<root package>>@standard/rules`, say) can now give the
+base's version: fewer rules count as new if it is later than the one 0.4.0 read, which is stricter, and more if it is
+older. It is no new finding in a project's code, so the version is a patch, as 0.3.8 was when it did the same for a
+`pnpm-workspace.yaml` that can't be read. There is nothing to baseline.
+
+- Check: the growth check reads the standard's version at the base ref through the overrides pnpm 10.32.1 applies there,
+  and only when they agree. Before, it took the first override whose selector matched, where pnpm can install another:
+  with `"@standard/rules@^0.4": "-"` before `"@standard/rules@0.4.0": "0.4.0"`, pnpm 10.32.1 happened to install 0.4.0
+  (`check` doesn't rely on that order), but `check` read no standard, counted every rule as new and reported no growth.
+  Now, when the overrides that apply disagree, remove the standard (`-`), take their spec from another package
+  (`$<other>`) or a catalog (`catalog:`), or have a selector `check` can't match, or when `package.json` declares the
+  standard in two fields with different specs (a `peerDependencies` range is one of them only when an override may make
+  pnpm install from it), `check` goes by the installed version. Every count that rose is then an error, and one
+  `standard:baseline-growth` warning names the overrides or declarations and says how to settle them. If that reports
+  the counts of a rule an upgrade adds, settle the base in its own PR first. The rule's doc lists the five reasons.
+
 ## 0.4.0 — 2026-12-12
 
 Since 0.3.9. One CLI flag is new: `--complexity`. No rule is new or stricter and no engine moved, so there is nothing

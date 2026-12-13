@@ -28,7 +28,8 @@ except when the standard itself brings in a rule.
   `standard:baseline-growth` for every (rule, file) count that rose, including a rule the base didn't have.
 - The exception is a rule whose `since` is newer than the standard version installed at the base ref, read from the
   base's `package.json` (`#vX.Y.Z` in the `@standard/rules` spec). Only the change that upgrades the standard past a
-  rule's `since` may add or raise that rule's counts. Making a rule stricter bumps its `since`.
+  rule's `since` may add or raise that rule's counts. Making a rule stricter bumps its `since`. When the base's
+  overrides of the standard disagree, the installed version stands in, so no rule counts as new, and a warning says so.
 
 ## Consequences
 

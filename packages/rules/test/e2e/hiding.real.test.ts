@@ -179,13 +179,13 @@ describe("a worktree can't hold code the project runs (design R1, review 2)", ()
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
-describe("baselines", () => {
-  /** A third global-Error failure in legacy.ts: one more effect:globalErrorInEffectFailure warning. */
-  const thirdFailure = `
+/** A third global-Error failure in legacy.ts: one more effect:globalErrorInEffectFailure warning. */
+const thirdFailure = `
 export const settle = (amount: number): Effect.Effect<number, Error> =>
   amount > 0 ? Effect.succeed(amount) : Effect.fail(new Error("settle must be positive"))
 `
 
+describe("baselines", () => {
   it.effect("the committed baseline covers its findings → exit 0, with a warning that no ADR explains it", () =>
     Effect.gen(function*() {
       const run = yield* check(yield* copyFixture("baseline"), ["--format", "json"])
@@ -262,6 +262,36 @@ export const settle = (amount: number): Effect.Effect<number, Error> =>
       expect((yield* check(root, [], { ci: true })).code).toBe(1)
       expect((yield* check(root)).code).toBe(0)
       expect((yield* check(root, ["--no-fail-on-baseline-growth"], { ci: true })).code).toBe(0)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
+describe("the base's overrides can't hide growth (R18)", () => {
+  it.effect("overrides of the standard that disagree → the raised count is still an error, and a warning names both", () =>
+    Effect.gen(function*() {
+      const root = yield* copyFixture("baseline")
+      const manifest = JSON.parse(yield* read(`${root}/package.json`))
+      // Read as "removed", the "-" would make every rule new and hide the growth; pnpm 10.32.1 happened to install 0.4.0 here.
+      const overrides = { "@standard/rules@^0.4": "-", "@standard/rules@0.4.0": "0.4.0" }
+      const devDependencies = { ...manifest.devDependencies, "@standard/rules": "0.4.0" }
+      yield* write(root, "package.json", `${JSON.stringify({ ...manifest, devDependencies, pnpm: { overrides } }, null, 2)}\n`)
+      yield* commitAll(root, "overrides of the standard that disagree")
+      yield* git(root, ["checkout", "--quiet", "-b", "feature"])
+      yield* addLegacy(root, "settle", thirdFailure)
+      const run = yield* check(root, ["--save-baseline", "--fail-on-baseline-growth", "--format", "json"])
+      const growth = "standard:baseline-growth .standard/baseline.json"
+      expect(located(run)).toEqual([growth, growth, UNEXPLAINED])
+      const [error, warning] = findingsOf(run)
+      expect(error).toMatchObject({
+        severity: "error",
+        message: ".standard/baseline.json allows 3 effect:globalErrorInEffectFailure in src/billing/legacy.ts, up from 2 at the base ref."
+      })
+      expect(warning).toMatchObject({
+        severity: "warning",
+        message: "baseline growth checked with no rule counted as new: the base doesn't say which standard pnpm installs"
+      })
+      expect(warning?.fix).toMatch(/package\.json:\d+ pnpm\.overrides "@standard\/rules@\^0\.4": "-"/u)
+      expect(warning?.fix).toMatch(/package\.json:\d+ pnpm\.overrides "@standard\/rules@0\.4\.0": "0\.4\.0"/u)
+      expect(run.code).toBe(1)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 

@@ -304,6 +304,35 @@ describe("pipeline: baseline growth when the base's pnpm-workspace.yaml can't be
     }))
 })
 
+/** A base whose overrides of the standard both apply, with different values. */
+const AMBIGUOUS =
+  `{ "devDependencies": { "@standard/rules": "0.1.0" }, "pnpm": { "overrides": { "@standard/rules@^0.1": "-", "@standard/rules": "0.1.0" } } }\n`
+
+describe("pipeline: baseline growth when the base doesn't say which standard pnpm installs", () => {
+  it.effect("growth is an error, even for a rule newer than the version the base declares, and a warning names the overrides", () =>
+    Effect.gen(function*() {
+      const found = yield* growthOver("", AMBIGUOUS)
+      expect(found).toEqual([
+        GROWTH,
+        expect.objectContaining({
+          rule: "baseline-growth",
+          file: BASELINE_FILE,
+          severity: "warning",
+          message: "baseline growth checked with no rule counted as new: the base doesn't say which standard pnpm installs",
+          fix: expect.stringContaining(
+            `package.json:1 pnpm.overrides "@standard/rules@^0.1": "-"; package.json:1 pnpm.overrides "@standard/rules": "0.1.0"`
+          )
+        })
+      ])
+      expect(exitCode(found)).toBe(1)
+    }))
+
+  it.effect("with no growth, only the warning, which fails nothing", () =>
+    Effect.gen(function*() {
+      expect(exitCode(yield* growthOver("", AMBIGUOUS, { [BASELINE_FILE]: BASELINE }))).toBe(0)
+    }))
+})
+
 describe("pipeline: catalog", () => {
   it.effect("a rule with no doc fails with MissingCatalogEntry", () =>
     withEngine([{ ...finding("error", "src/a.ts", 1), rule: "undocumented" }], (d) =>
