@@ -150,20 +150,15 @@ describe("save", () => {
 
   it.effect("is refused under --affected", () =>
     Effect.gen(function*() {
-      const error = yield* Effect.flip(save([maxLines("a.ts", 1)], { scoped: true }))
-      expect(error._tag).toBe("SaveRefused")
+      expect((yield* Effect.flip(save([maxLines("a.ts", 1)], { scoped: true })))._tag).toBe("SaveRefused")
     }).pipe(Effect.provide(filesLayer({}))))
 })
 
 describe("unexplained", () => {
   it("a rule with counts and no ADR gives exactly one warning naming it", () => {
     const found = unexplained({ version: 1, counts: { "oxlint:eslint/curly": { "a.ts": 1 } } }, () => true)
-    expect(found).toEqual([expect.objectContaining({
-      engine: "standard",
-      rule: "baseline-unexplained",
-      file: BASELINE_FILE,
-      severity: "warning"
-    })])
+    const warning = { engine: "standard", rule: "baseline-unexplained", file: BASELINE_FILE, severity: "warning" }
+    expect(found).toEqual([expect.objectContaining(warning)])
     expect(found[0]?.message).toContain("oxlint:eslint/curly")
     expect(found[0]?.fix).toBe("re-save it with --save-baseline --rule oxlint:eslint/curly --adr docs/adr/<name>.md")
   })
@@ -172,9 +167,8 @@ describe("unexplained", () => {
     const explained: Baseline = { ...baseline({ [MAX_LINES]: { "a.ts": 2, "b.ts": 1 } }), adrs: { [MAX_LINES]: LEGACY_ADR } }
     expect(unexplained(explained, (adr) => adr === LEGACY_ADR)).toEqual([])
     const missing = unexplained(explained, () => false)
-    expect(missing.map((finding) => finding.message)).toEqual([
-      `${MAX_LINES} has 3 baselined findings, but its ADR ${LEGACY_ADR} doesn't exist.`
-    ])
+    const message = `${MAX_LINES} has 3 baselined findings, but its ADR ${LEGACY_ADR} doesn't exist.`
+    expect(missing.map((finding) => finding.message)).toEqual([message])
   })
 })
 
@@ -183,13 +177,8 @@ const notNew = () => false
 describe("growth", () => {
   it("a count of 2 at the base and 3 now gives one baseline-growth", () => {
     const found = growth(baseline({ [MAX_LINES]: { "a.ts": 3 } }), baseline({ [MAX_LINES]: { "a.ts": 2 } }), notNew)
-    expect(found).toEqual([{
-      engine: "standard",
-      rule: "baseline-growth",
-      file: BASELINE_FILE,
-      severity: "error",
-      message: `${BASELINE_FILE} allows 3 ${MAX_LINES} in a.ts, up from 2 at the base ref.`
-    }])
+    const message = `${BASELINE_FILE} allows 3 ${MAX_LINES} in a.ts, up from 2 at the base ref.`
+    expect(found).toEqual([{ engine: "standard", rule: "baseline-growth", file: BASELINE_FILE, severity: "error", message }])
   })
 
   it("equal or lower counts give nothing", () => {
@@ -199,9 +188,7 @@ describe("growth", () => {
 
   it("a pair new to an existing rule key is growth", () => {
     const found = growth(baseline({ [MAX_LINES]: { "a.ts": 1, "b.ts": 1 } }), baseline({ [MAX_LINES]: { "a.ts": 1 } }), notNew)
-    expect(found.map((finding) => finding.message)).toEqual([
-      `${BASELINE_FILE} allows 1 ${MAX_LINES} in b.ts, up from 0 at the base ref.`
-    ])
+    expect(found.map((finding) => finding.message)).toEqual([`${BASELINE_FILE} allows 1 ${MAX_LINES} in b.ts, up from 0 at the base ref.`])
   })
 
   it("a rule key the base lacks is growth unless the rule is new", () => {
@@ -211,8 +198,7 @@ describe("growth", () => {
   })
 
   it("a new rule's existing key may rise too", () => {
-    const found = growth(baseline({ [MAX_LINES]: { "a.ts": 5 } }), baseline({ [MAX_LINES]: { "a.ts": 2 } }), () => true)
-    expect(found).toEqual([])
+    expect(growth(baseline({ [MAX_LINES]: { "a.ts": 5 } }), baseline({ [MAX_LINES]: { "a.ts": 2 } }), () => true)).toEqual([])
   })
 
   describe("with isNewSince and the base's standard version", () => {
@@ -349,6 +335,21 @@ describe("standardVersionAt: overrides and declarations, as pnpm 10.32.1 reads t
       const both = { resolutions: { [RULES]: "0.5.0" }, pnpm: { overrides: { [RULES]: "0.4.0" } } }
       expect(yield* at(pretty(both))).toEqual(Option.some("0.4.0"))
       expect(yield* at(pinned({ [`app>${RULES}`]: "0.4.0" }))).toEqual(Option.some("0.4.0"))
+      const unread = { version: "=1.0.0", devDependencies: { [RULES]: "0.4.0" }, pnpm: { overrides: { [`app@^1>${RULES}`]: "0.1.0" } } }
+      expect(yield* at(pretty(unread))).toEqual(Option.some("0.4.0"))
+    }))
+
+  it.effect("a peerDependencies range gives way to another field's spec, unless an override may be installed from it", () =>
+    Effect.gen(function*() {
+      const beside = (peer: string, overrides = {}) => pretty({ peerDependencies: { [RULES]: peer }, pnpm: { overrides } })
+      expect(yield* at(beside("^0.1.0"))).toEqual(Option.some("0.1.0"))
+      expect(yield* at(beside("^0.4.0", { [RULES]: TAG("0.4.0") }))).toEqual(Option.some("0.4.0"))
+      const { applying, reason } = yield* unknownAt(beside("^0.4.0", { [`${RULES}@^0.4.0`]: TAG("0.4.0") }))
+      const override = `package.json:11 pnpm.overrides "${RULES}@^0.4.0": "${TAG("0.4.0")}"`
+      expect([reason, ...applying]).toEqual(["declarations", `devDependencies "0.1.0"`, `peerDependencies "^0.4.0"`, override])
+      const differing = { optionalDependencies: { [RULES]: "0.2.0" }, peerDependencies: { [RULES]: "^0.1.0" } }
+      expect((yield* unknownAt(pretty(differing))).applying).toEqual([`devDependencies "0.1.0"`, `optionalDependencies "0.2.0"`])
+      expect(yield* at(consumer("0.1.0", "peerDependencies"))).toEqual(Option.some("0.1.0"))
     }))
 })
 

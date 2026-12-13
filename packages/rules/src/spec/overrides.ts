@@ -1,5 +1,5 @@
 import { Data } from "effect"
-import { isKeyRange, isNonSemver, isRange, isRelease, satisfies } from "./range.ts"
+import { isKeyRange, isNonSemver, isRange, isRelease, isVersion, satisfies } from "./range.ts"
 
 /**
  * pnpm overrides, which replace a dependency's spec for the whole install: what they say, and which of them pnpm
@@ -66,6 +66,24 @@ export const effectiveOverrides = (
   const fromManifest = fromRecord({ ...manifest.resolutions, ...manifest.pnpm?.overrides })
   return fromManifest.length > 0 ? fromManifest : workspace
 }
+
+const FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const
+
+/** A package.json field that declares a package, and its spec there. */
+export interface Declaration {
+  readonly field: (typeof FIELDS)[number]
+  readonly spec: string
+}
+
+/** A root package.json's dependency fields. */
+type Dependencies = { readonly [Field in Declaration["field"]]?: Readonly<Record<string, string>> }
+
+/** Every field of a root package.json that declares name, peerDependencies last. */
+export const declarationsOf = (manifest: Dependencies, name: string): ReadonlyArray<Declaration> =>
+  FIELDS.flatMap((field) => {
+    const spec = manifest[field]?.[name]
+    return spec === undefined ? [] : [{ field, spec }]
+  })
 
 /** Where a JSON key's `"key":` starts in text, at or after from; -1 when it isn't there. */
 const keyAt = (text: string, key: string, from: number): number => {
@@ -171,8 +189,8 @@ const parentMatch = (key: string, root: Root): Match => {
   if (range === undefined || range === "") {
     return "yes"
   }
-  // A root with no version is in no range, as pnpm reads it.
-  if (root.version === undefined) {
+  // pnpm reads the root's version with node-semver's strict parser: one it can't read, or none, is in no range.
+  if (root.version === undefined || !isVersion(root.version)) {
     return "no"
   }
   if (!isKeyRange(range) || !isRange(root.version) || !isRelease(root.version)) {
@@ -245,4 +263,29 @@ export const installed = <O extends Override>(
     return Installed.Unknown({ reason: "removed", applying })
   }
   return spec === declared ? Installed.Declared() : Installed.Overridden({ spec })
+}
+
+/**
+ * The overrides through which pnpm may install name from the root's peerDependencies, not at `installs`, the spec that
+ * its `declared` one in another field gives. pnpm 10.32.1 installs a peer range only when no other field has the
+ * package. But it overrides that range too, and puts a value that is no range or workspace: spec (a git spec, say) in
+ * dependencies, which win over devDependencies and lose to optionalDependencies.
+ */
+export const peerOverrides = <O extends Override>(
+  overrides: ReadonlyArray<O>,
+  name: string,
+  { declared, installs }: { readonly declared: string; readonly installs: string },
+  root: Root & Dependencies
+): ReadonlyArray<O> => {
+  const peer = root.peerDependencies?.[name]
+  if (peer === undefined || root.optionalDependencies?.[name] !== undefined) {
+    return []
+  }
+  const reaching = overrides.filter((override) => override.name === name && matchOf(override, peer, root) !== "no")
+  const underRoot = reaching.filter(({ key }) => parentEnd(key) !== -1)
+  const tried = underRoot.some((override) => matchOf(override, peer, root) === "yes") ? underRoot : reaching
+  return tried.filter(({ spec }) => {
+    const value = spec === `$${name}` ? declared : spec
+    return value !== installs && value !== "-" && !value.startsWith("workspace:") && !isKeyRange(value)
+  })
 }

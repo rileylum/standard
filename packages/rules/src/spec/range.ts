@@ -212,6 +212,17 @@ const IDENTIFIER = String.raw`(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)`
 const SUFFIX = String.raw`(?:-${IDENTIFIER}(?:\.${IDENTIFIER})*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?`
 /** A full or partial version node-semver reads too: no leading zero, no empty part, a suffix only after three parts. */
 const PLAIN = new RegExp(String.raw`^v?${PART}(?:\.${PART}(?:\.${PART}${SUFFIX})?)?$`, "u")
+const NUMBER = String.raw`(0|[1-9]\d*)`
+const STRICT = new RegExp(String.raw`^v?${NUMBER}\.${NUMBER}\.${NUMBER}${SUFFIX}$`, "u")
+
+/**
+ * Whether node-semver's strict parser reads the text as a version, which is how pnpm reads a package's own: v1.2.3 is
+ * one; =1.2.3 isn't, though it is a range, nor is 1.2, or one with a part over 2^53 - 1.
+ */
+export const isVersion = (text: string): boolean => {
+  const [, ...parts] = (text.length > MAX_LENGTH ? null : STRICT.exec(text.trim())) ?? []
+  return parts.length > 0 && parts.every((part) => Number(part) <= Number.MAX_SAFE_INTEGER)
+}
 
 /**
  * Whether the spec is a semver range that check reads as pnpm does. Stricter than node-semver at the edges (^=1.2.3 is

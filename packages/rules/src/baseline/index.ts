@@ -4,8 +4,9 @@ import { ruleId } from "../findings/index.ts"
 import type { Finding, Slack } from "../findings/index.ts"
 import { Files, Git } from "../platform/index.ts"
 import type { FileError, GitFailed } from "../platform/index.ts"
-import { describeOverride, effectiveOverrides, Installed, installed, parse as parseSpec, splitUnsure, workspace } from "../spec/index.ts"
-import type { Workspace } from "../spec/index.ts"
+import { declarationsOf, describeOverride, effectiveOverrides, Installed, installed, parse as parseSpec } from "../spec/index.ts"
+import { peerOverrides, splitUnsure, workspace } from "../spec/index.ts"
+import type { Declaration, Workspace } from "../spec/index.ts"
 
 /** Where a consumer's baseline lives, relative to its root. */
 export const BASELINE_FILE = ".standard/baseline.json"
@@ -65,9 +66,9 @@ export class BaseWorkspaceUnreadable extends Schema.TaggedError<BaseWorkspaceUnr
 
 /**
  * The base ref's package.json and overrides don't say which version of the standard pnpm installs there. applying holds
- * what the reason is about: overrides as `<where> "<key>": "<value>"`, or for declarations, `<field> "<spec>"`. For
- * selector, parent holds the overrides whose parent range check can't match against the root's version, and applying
- * those whose selector it can't match against the declared spec.
+ * what the reason is about: overrides as `<where> "<key>": "<value>"`, or for declarations, `<field> "<spec>"`, then any
+ * override that may install the peerDependencies one. For selector, parent holds the overrides whose parent range check
+ * can't match against the root's version, and applying those whose selector it can't match against the declared spec.
  */
 export class BaseVersionUnknown extends Schema.TaggedError<BaseVersionUnknown>()("BaseVersionUnknown", {
   reason: Schema.Literals(["several", "selector", "reference", "removed", "declarations"]),
@@ -394,8 +395,6 @@ export const isNewSince = (
   return entry !== undefined && compareVersions(entry.since, baseVersion.value) > 0
 }
 
-const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] as const
-
 const PackageJson = Schema.fromJsonString(Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   version: Schema.optionalKey(Schema.String),
@@ -406,7 +405,6 @@ const PackageJson = Schema.fromJsonString(Schema.Struct({
   pnpm: Schema.optionalKey(Schema.Struct({ overrides: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) })),
   resolutions: Schema.optionalKey(Schema.Record(Schema.String, Schema.String))
 }))
-type PackageJson = typeof PackageJson.Type
 
 /**
  * The overrides in the base ref's pnpm-workspace.yaml, given its text; none without the file. Fails when the file can't be
@@ -420,22 +418,22 @@ const overridesAt = (text: Option.Option<string>): Effect.Effect<Workspace["over
     : Effect.fail(new BaseWorkspaceUnreadable({ line: problem.line, reason: problem.reason ?? problem.text }))
 }
 
-/** The spec package.json declares the standard at, none when it doesn't; fails when its fields give different ones. */
-const declaredIn = (manifest: PackageJson): Effect.Effect<Option.Option<string>, BaseVersionUnknown> => {
-  const found = DEPENDENCY_FIELDS.flatMap((field) => {
-    const spec = manifest[field]?.[PACKAGE]
-    return spec === undefined ? [] : [{ field, spec }]
+/** The fields give different specs, and pnpm may install either: overrides are those that may install a peer range. */
+const undecided = (found: ReadonlyArray<Declaration>, overrides: ReadonlyArray<string> = []) =>
+  new BaseVersionUnknown({
+    reason: "declarations",
+    declared: found[0]?.spec ?? "",
+    applying: [...found.map(({ field, spec }) => `${field} ${JSON.stringify(spec)}`), ...overrides]
   })
-  const [declared, ...others] = new Set(found.map(({ spec }) => spec))
-  return declared === undefined || others.length === 0
-    ? Effect.succeed(Option.fromNullishOr(declared))
-    : Effect.fail(
-      new BaseVersionUnknown({
-        reason: "declarations",
-        declared,
-        applying: found.map(({ field, spec }) => `${field} ${JSON.stringify(spec)}`)
-      })
-    )
+
+/**
+ * The spec pnpm installs the standard at, none when no field declares it; fails when its fields give different ones.
+ * pnpm 10.32.1 installs a peerDependencies range only when no other field has the package.
+ */
+const declaredIn = (found: ReadonlyArray<Declaration>): Effect.Effect<Option.Option<string>, BaseVersionUnknown> => {
+  const direct = found.filter(({ field }) => field !== "peerDependencies")
+  const [declared, ...others] = new Set((direct.length > 0 ? direct : found).map(({ spec }) => spec))
+  return others.length === 0 ? Effect.succeed(Option.fromNullishOr(declared)) : Effect.fail(undecided(direct))
 }
 
 /**
@@ -467,24 +465,29 @@ export const standardVersionAt = Effect.fnUntraced(function*(
   if (manifest.name === PACKAGE) {
     return Option.fromNullishOr(manifest.version)
   }
-  const declaration = yield* declaredIn(manifest)
+  const declarations = declarationsOf(manifest, PACKAGE)
+  const declaration = yield* declaredIn(declarations)
   if (Option.isNone(declaration)) {
     return Option.none()
   }
   const declared = declaration.value
   const fromWorkspace = yield* overridesAt(yield* git.show(root, ref, "pnpm-workspace.yaml"))
-  const found = installed(effectiveOverrides(manifest, fromWorkspace), PACKAGE, declared, manifest)
-  const spec = yield* Installed.$match(found, {
+  const overrides = effectiveOverrides(manifest, fromWorkspace)
+  const describe = describeOverride(text.value, manifest)
+  const spec = yield* Installed.$match(installed(overrides, PACKAGE, declared, manifest), {
     Declared: () => Effect.succeed(declared),
     Overridden: (override) => Effect.succeed(override.spec),
     Unknown: ({ applying, reason }) => {
       const [byParent, others] = splitUnsure(applying, manifest, declared)
-      const describe = describeOverride(text.value, manifest)
       const { name = "", version = "" } = manifest
       const parent = { name, version, applying: byParent.map(describe) }
       return Effect.fail(new BaseVersionUnknown({ reason, declared, applying: others.map(describe), parent }))
     }
   })
+  const fromPeer = peerOverrides(overrides, PACKAGE, { declared, installs: spec }, manifest)
+  if (fromPeer.length > 0) {
+    return yield* undecided(declarations, fromPeer.map(describe))
+  }
   // The release itself, without a prerelease or build suffix, as compareVersions reads it.
   const named = /^\d+\.\d+\.\d+/u.exec(parseSpec(spec).version ?? "")?.[0]
   return Option.some(named ?? running)

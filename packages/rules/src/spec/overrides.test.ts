@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import type { Data } from "effect"
-import { describeOverride, effectiveOverrides, Installed, installed, overriddenName } from "./index.ts"
+import { describeOverride, effectiveOverrides, Installed, installed, overriddenName, peerOverrides } from "./index.ts"
 import type { Override } from "./index.ts"
 
 const GIT = "git+ssh://git@example.com/org/standard.git"
@@ -48,6 +48,9 @@ type Pairs = ReadonlyArray<readonly [string, string]>
 /** What pnpm installs for x, declared as 1.2.3 in app@1.0.0 unless told otherwise. */
 const read = (pairs: Pairs, declared = "1.2.3", root: { name?: string; version?: string } = { name: "app", version: "1.0.0" }) =>
   installed(pairs.map(([key, spec]) => override(key, spec)), "x", declared, root)
+
+/** What pnpm installs for x, declared as 0.4.0, when the root app has this version and the key gives 0.1.0. */
+const readAt = (version: string, key = "app@^1>x") => read([[key, "0.1.0"]], "0.4.0", { name: "app", version })
 
 const DECLARED = Installed.Declared()
 const overridden = (spec: string) => Installed.Overridden({ spec })
@@ -116,6 +119,17 @@ describe("spec.installed: one reading", () => {
     expect(read([["app@^1>x", "b"]], "1.2.3", { name: "app" })).toEqual(DECLARED)
     expect(read([["app>x", "b"]], "1.2.3", {})).toEqual(DECLARED)
   })
+
+  it("a root version node-semver's strict parser can't read is in no parent's range, as pnpm 10.32.1 matches it; v1.0.0 it can", () => {
+    const unread = ["=1.0.0", "=v1.0.0", "v=1.0.0", "vv1.0.0", "V1.0.0", "v 1.0.0", "1.0", "01.0.0", "1.0.9999999999999999", "", "latest"]
+    for (const version of [...unread, "1.0.0-rc..1", `1.0.0+${"a".repeat(251)}`]) {
+      expect(readAt(version)).toEqual(DECLARED)
+      expect(readAt(version, "app@latest>x")).toEqual(DECLARED)
+    }
+    for (const version of ["v1.0.0", " 1.0.0 ", " v1.0.0 ", "1.0.0+b"]) {
+      expect(readAt(version)).toEqual(overridden("0.1.0"))
+    }
+  })
 })
 
 describe("spec.installed: unknown", () => {
@@ -160,6 +174,8 @@ describe("spec.installed: unknown", () => {
     expect(read([["app@latest>x", "b"]])).toEqual(unknown("selector", [["app@latest>x", "b"]]))
     expect(read([["app@^1>x@^2", "b"]], "1.2.3", beta)).toEqual(DECLARED)
     expect(read([["x", "c"], ["app@^1>x", "b"]], "1.2.3", beta)).toEqual(unknown("selector", [["app@^1>x", "b"]]))
+    const long = { name: "app", version: "1.0.1000000000000000" }
+    expect(read([["app@^1>x", "b"]], "1.2.3", long)).toEqual(unknown("selector", [["app@^1>x", "b"]]))
   })
 
   it("and one over 256 characters, which node-semver doesn't read (MAX_LENGTH)", () => {
@@ -254,6 +270,56 @@ describe("spec.installed: which selectors are ranges, against node-semver's answ
 
   it("refuses a few odd ones node-semver takes too, rather than misread them", () => {
     expect(["^=1.2.3", "+b"].filter(readable)).toEqual([])
+  })
+})
+
+/** The keys of the overrides that may install x from app's peer range, beside a dev pin of 0.1.0 unless told otherwise. */
+const throughPeer = (pairs: Pairs, peer = "^0.4.0", { declared = "0.1.0", installs = "0.1.0" } = {}) =>
+  peerOverrides(pairs.map(([key, spec]) => override(key, spec)), "x", { declared, installs }, {
+    name: "app",
+    version: "1.0.0",
+    peerDependencies: { x: peer }
+  }).map(({ key }) => key)
+
+/** What real pnpm 10.32.1 runs gave for a dev pin beside a peer range. */
+describe("spec.peerOverrides", () => {
+  it("names one that gives the peer range a value that is no range: pnpm 10.32.1 installs it, not the dev pin", () => {
+    for (const spec of [TAGGED, "npm:x@0.3.0", "link:../x", "latest", "catalog:", "$y"]) {
+      expect(throughPeer([["x@^0.4.0", spec]])).toEqual(["x@^0.4.0"])
+      expect(throughPeer([["app@^1>x@^0.4.0", spec]])).toEqual(["app@^1>x@^0.4.0"])
+    }
+  })
+
+  it("not one that gives it a range or a workspace: spec, or removes it, which leaves the dev pin", () => {
+    expect(throughPeer([["x@^0.4.0", "0.3.0"], ["x@^0.4", "^0.2.0"]])).toEqual([])
+    expect(throughPeer([["x@^0.4.0", "workspace:*"]])).toEqual([])
+    expect(throughPeer([["x@^0.4.0", "-"]])).toEqual([])
+  })
+
+  it("nor one that says what the dev pin installs; $x is the pin as declared, whatever an override makes of it", () => {
+    expect(throughPeer([["x", TAGGED]], "^0.4.0", { installs: TAGGED })).toEqual([])
+    expect(throughPeer([["x@^0.4.0", "$x"]], "^0.4.0", { declared: TAGGED, installs: TAGGED })).toEqual([])
+    expect(throughPeer([["x@^0.4.0", "$x"]], "^0.4.0", { installs: "0.3.0" })).toEqual([])
+    expect(throughPeer([["x@^0.4.0", "$x"]], "^0.4.0", { declared: TAGGED, installs: "0.3.0" })).toEqual(["x@^0.4.0"])
+  })
+
+  it("one whose selector may meet the range counts; one for another parent, or beside a spec with no range, doesn't", () => {
+    expect(throughPeer([["x@0.4.2", TAGGED]])).toEqual(["x@0.4.2"])
+    expect(throughPeer([["other>x", TAGGED], ["app@^2>x", TAGGED], ["y", TAGGED]])).toEqual([])
+    expect(throughPeer([["x@^0.4.0", TAGGED]], "workspace:*")).toEqual([])
+  })
+
+  it("one under the root that applies hides those without a parent; one check can't match hides none", () => {
+    expect(throughPeer([["x@^0.4.0", TAGGED], ["app>x@^0.4.0", "0.3.0"]])).toEqual([])
+    expect(throughPeer([["x@^0.4.0", TAGGED], ["app>x@9.9.9", "0.3.0"]])).toEqual(["x@^0.4.0"])
+  })
+
+  it("none beside an optionalDependencies pin, which wins over dependencies too, or without a peer range", () => {
+    const pins = { declared: "0.1.0", installs: "0.1.0" }
+    const [pin, peerDependencies, overrides] = [{ x: "0.1.0" }, { x: "^0.4.0" }, [override("x@^0.4.0", TAGGED)]]
+    expect(peerOverrides(overrides, "x", pins, { dependencies: pin, peerDependencies })).toEqual(overrides)
+    expect(peerOverrides(overrides, "x", pins, { optionalDependencies: pin, peerDependencies })).toEqual([])
+    expect(peerOverrides(overrides, "x", pins, { devDependencies: pin })).toEqual([])
   })
 })
 
