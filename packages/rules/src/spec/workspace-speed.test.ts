@@ -210,18 +210,21 @@ describe("spec.workspace: deep files are read, or refused, at once", () => {
     // more stack than the lists around it, so a few of those reads run out inside it.
     const text = `x: ${nest(780, LIST, "!!binary aGk=")}`
     const found = new Set<string>()
-    const readsAt = (calls: number) => {
+    const readsAt = (calls: number): "read" | "refused" | "overflow" => {
       try {
         const refusal = below(calls, () => refusals(read(text)).join())
         found.add(refusal)
-        return refusal === ""
+        return refusal === "" ? "read" : "refused"
       } catch {
         // So many calls take the whole stack themselves.
-        return false
+        return "overflow"
       }
     }
     for (let round = 0; round < 6; round += 1) {
-      const last = lastThat(readsAt, [0, 20_000])
+      // On a stack that holds these calls, the search may find no end, and the row then passes or fails whatever the
+      // reader does. Every round checks, since warm code takes less stack: on 2 000 KB, only the first one overflows.
+      expect(readsAt(20_000), "this row needs Node's default stack size, which 20 000 calls overflow").toBe("overflow")
+      const last = lastThat((calls) => readsAt(calls) === "read", [0, 20_000])
       for (let calls = last - 10; calls < last + 10; calls += 1) {
         readsAt(calls)
       }
