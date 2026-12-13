@@ -189,7 +189,7 @@ describe("spec.workspace: deep files are read, or refused, at once", () => {
         fails = depth
       }
     }
-    expect(["", "parse"]).toContain(readAtOnce(textAt(parses)).unreadable.map(({ kind }) => kind).join(","))
+    expect(["", TOO_DEEP]).toContain(refusedAtOnce(textAt(parses)).join())
   })
 })
 
