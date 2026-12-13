@@ -106,9 +106,11 @@ const nest = (depth: number, [open, close]: readonly [string, string], inside: s
 const LIST = ["[", "]"] as const
 const MAPPING = ["{a: ", "}"] as const
 
-/** The line, kind and reason of each part that can't be read, read at once. */
-const refusedAtOnce = (...lines: ReadonlyArray<string>) =>
-  readAtOnce(...lines).unreadable.map(({ kind, line, reason }) => [line, kind, reason])
+/** The line, kind and reason of each part that can't be read. */
+const refusals = ({ unreadable }: ReturnType<typeof read>) => unreadable.map(({ kind, line, reason }) => [line, kind, reason])
+
+/** The same, read at once. */
+const refusedAtOnce = (...lines: ReadonlyArray<string>) => refusals(readAtOnce(...lines))
 
 const NOTHING = { packages: [], overrides: [], unreadable: [] }
 
@@ -156,6 +158,23 @@ const TOO_DEEP = "1,parse,it is nested too deep to read"
 /** Lists nested so deep. */
 const textAt = (depth: number) => `x: ${nest(depth, LIST, "")}`
 
+/** The last number that passes, between one that does and one that doesn't. */
+const lastThat = (passes: (n: number) => boolean, [first, end]: readonly [number, number]) => {
+  let [last, next] = [first, end]
+  while (next - last > 1) {
+    const n = Math.floor((last + next) / 2)
+    if (passes(n)) {
+      last = n
+    } else {
+      next = n
+    }
+  }
+  return last
+}
+
+/** What run gives so many calls further down the stack, so with less of it left. */
+const below = (calls: number, run: () => string): string => (calls === 0 ? run() : below(calls - 1, run))
+
 describe("spec.workspace: deep files are read, or refused, at once", () => {
   it("an anchor used again inside its own node 700 deep, then named 9 900 times 700 deep", () => {
     expect(readAtOnce(`x: ${nest(700, ["&a [", "]"], "")}`, `y: ${nest(700, LIST, times(9900, "*a"))}`)).toEqual(NOTHING)
@@ -180,16 +199,34 @@ describe("spec.workspace: deep files are read, or refused, at once", () => {
   })
 
   it("the deepest nesting the parser takes is read or refused, and never throws", () => {
-    let [parses, fails] = [100, 5000]
-    while (fails - parses > 1) {
-      const depth = Math.floor((parses + fails) / 2)
-      if (parseDocument(textAt(depth)).errors.length === 0) {
-        parses = depth
-      } else {
-        fails = depth
+    const parses = lastThat((depth) => parseDocument(textAt(depth)).errors.length === 0, [100, 5000])
+    expect(["", TOO_DEEP]).toContain(refusedAtOnce(textAt(parses)).join())
+  })
+
+  it("780 lists are refused as too deep wherever the stack runs out, inside the value in them too", () => {
+    // The parser gives that value its own error, with the engine's message. How deep it happens moves with the stack and
+    // with how warm the code is, so the depth is fixed here and the stack left isn't: each round finds how far down the
+    // stack the lists are still read, then reads them around there, a call further at a time. A !!binary value takes
+    // more stack than the lists around it, so a few of those reads run out inside it.
+    const text = `x: ${nest(780, LIST, "!!binary aGk=")}`
+    const found = new Set<string>()
+    const readsAt = (calls: number) => {
+      try {
+        const refusal = below(calls, () => refusals(read(text)).join())
+        found.add(refusal)
+        return refusal === ""
+      } catch {
+        // So many calls take the whole stack themselves.
+        return false
       }
     }
-    expect(["", TOO_DEEP]).toContain(refusedAtOnce(textAt(parses)).join())
+    for (let round = 0; round < 6; round += 1) {
+      const last = lastThat(readsAt, [0, 20_000])
+      for (let calls = last - 10; calls < last + 10; calls += 1) {
+        readsAt(calls)
+      }
+    }
+    expect(found).toEqual(new Set(["", TOO_DEEP]))
   })
 })
 

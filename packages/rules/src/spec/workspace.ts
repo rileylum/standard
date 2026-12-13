@@ -479,8 +479,7 @@ const overridesOf = (source: Source, pair: Pair | undefined): Pick<Workspace, "o
 /** The first alias that names no anchor before it, if any: invalid YAML, as pnpm reads it. */
 const unresolvedProblem = ({ targets }: Source): Problem | undefined => {
   const alias = [...targets].find(([, node]) => node === undefined)?.[0]
-  const reason = `Unresolved alias (the anchor must be set before the alias): ${alias?.source}`
-  return alias && { offset: offsetOf(alias), reason, kind: "parse" }
+  return alias && { offset: offsetOf(alias), reason: `Unresolved alias (the anchor must be set before the alias): ${alias.source}`, kind: "parse" }
 }
 
 const PAST_LIMIT = "its aliases and merge keys take more than 10 000 resolutions"
@@ -533,8 +532,12 @@ const aliasProblem = (source: Source): Problem | undefined =>
 /** The parser, or a walk over what it read, ran out of stack. */
 const TOO_DEEP = "it is nested too deep to read"
 
-/** What a parser error says. Its message for running out of stack is the engine's: Maximum call stack size exceeded. */
-const reasonOf = ({ code, message }: YAMLParseError): string => (code === "RESOURCE_EXHAUSTION" ? TOO_DEEP : message)
+/**
+ * What a parser error says. Running out of stack has a code of its own in a list or mapping, but inside a value it is a
+ * tag that can't be resolved, told apart only by the engine's message.
+ */
+const reasonOf = ({ code, message }: YAMLParseError): string =>
+  code === "RESOURCE_EXHAUSTION" || message === "Maximum call stack size exceeded" ? TOO_DEEP : message
 
 /**
  * Why the document can't be read at all, if it can't: a parser error (a second document included) or a key twice,
