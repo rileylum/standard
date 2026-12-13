@@ -329,7 +329,7 @@ const UNKNOWN_FIX: Record<BaseVersionUnknown["reason"], (list: string, error: Ba
     `check doesn't guess. Give them one value, or keep one, ${THEN}`,
   selector: (_, error) => selectorFix(error),
   reference: (list) =>
-    `At the base, an override of ${PACKAGE} takes another package's spec: ${list}. Write the version itself, ${THEN}`,
+    `At the base, an override of ${PACKAGE} takes its spec from another package or a catalog: ${list}. Write the version itself, ${THEN}`,
   removed: (list) =>
     `At the base, the overrides that apply remove ${PACKAGE} from the root: ${list}. Another package or install may ` +
     "still run the standard there, so check can't tell its version. If the removal is on purpose, this warning stays " +

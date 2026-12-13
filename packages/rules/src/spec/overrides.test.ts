@@ -85,6 +85,15 @@ describe("spec.installed: one reading", () => {
     expect(read([[`x@${TAGGED}`, "d"]], TAGGED)).toEqual(overridden("d"))
   })
 
+  it("nor to a dist-tag without a digit, or a spec with a protocol or a path, where pnpm 10.32.1 finds none either", () => {
+    const tags = ["latest", "next-canary", "x_y", "vx-rc"]
+    const sources = ["npm:x@0.1.0", "workspace:^", "file:../x", "link:../x", "catalog:", "org/x#v0.1.0", "https://example.com/x.tgz"]
+    for (const spec of [...tags, ...sources]) {
+      expect(read([["x", "0.1.0"], ["app>x@0.1.0", "-"]], spec)).toEqual(overridden("0.1.0"))
+      expect(read([["x@>=0", "0.1.0"]], spec)).toEqual(DECLARED)
+    }
+  })
+
   it("a declared range takes a plain key or the same text", () => {
     expect(read([["x", "b"]], "^1.0.0")).toEqual(overridden("b"))
     expect(read([["x@^1.0.0", "b"]], "^1.0.0")).toEqual(overridden("b"))
@@ -124,6 +133,13 @@ describe("spec.installed: unknown", () => {
 
   it("another package's $spec is a reference", () => {
     expect(read([["x", "$y"]])).toEqual(unknown("reference", [["x", "$y"]]))
+  })
+
+  it("so is a catalog's, which pnpm 10.32.1 looks up before it applies the override, even to remove the package", () => {
+    expect(read([["x", "catalog:"]])).toEqual(unknown("reference", [["x", "catalog:"]]))
+    expect(read([["x@^1", "catalog:std"], ["x", "b"]])).toEqual(unknown("reference", [["x@^1", "catalog:std"]]))
+    expect(read([["x", "catalog:"]], "catalog:")).toEqual(unknown("reference", [["x", "catalog:"]]))
+    expect(read([["x@^2", "catalog:"]])).toEqual(DECLARED)
   })
 
   it("a selector check can't read is a selector it can't tell about", () => {
@@ -168,6 +184,13 @@ describe("spec.installed: unknown", () => {
     }
     expect(read([["x", "0.3.0"]], declared)).toEqual(overridden("0.3.0"))
     expect(read([[`x@${declared}`, "0.3.0"]], declared)).toEqual(overridden("0.3.0"))
+  })
+
+  it("and one beside any other declared spec check can't read, which pnpm 10.32.1 may read as a range and try under the root first", () => {
+    const pairs = [["x", "0.1.0"], ["app>x@0.1.0", "-"]] as const
+    for (const spec of ["^=0.1.0", "1+b", "^0.0.1000000000000000", "~1.1000000000000000.0", "+bx", "vvx", "next-11"]) {
+      expect(read(pairs, spec)).toEqual(unknown("selector", [["app>x@0.1.0", "-"]]))
+    }
   })
 
   it("a selector it can't tell about comes first, then a reference, and each names only its own overrides", () => {

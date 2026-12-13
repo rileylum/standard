@@ -291,9 +291,8 @@ describe("standardVersionAt: overrides (R18)", () => {
       expect(yield* atWith(JSON.stringify(decoy), undefined)).toEqual(Option.some("0.1.0"))
       expect(isNewSince(new Map([["oxlint:x", { since: "0.1.0" }]]), yield* atWith(JSON.stringify(decoy), undefined))("oxlint:x"))
         .toBe(false)
-      const exact = { name: "app", devDependencies: { "@standard/rules": "0.1.0" } }
-      const inRange = { ...exact, pnpm: { overrides: { "@standard/rules@^0.1.0": "0.2.0", "@standard/rules@0.0.9": "0.0.9" } } }
-      expect(yield* atWith(JSON.stringify(inRange), undefined)).toEqual(Option.some("0.2.0"))
+      const inRange = pinned({ "@standard/rules@^0.1.0": "0.2.0", "@standard/rules@0.0.9": "0.0.9" })
+      expect(yield* atWith(inRange, undefined)).toEqual(Option.some("0.2.0"))
     }))
 
   it.effect("a pnpm-workspace.yaml check can't read there fails at its line; one with a bad packages: alone gives the override's", () =>
@@ -337,8 +336,9 @@ describe("standardVersionAt: overrides and declarations, as pnpm 10.32.1 reads t
   it.effect("so is the version unknown when they remove it, can't be matched, or the fields declare different specs", () =>
     Effect.gen(function*() {
       expect((yield* unknownAt(pinned({ [RULES]: "-" }))).reason).toBe("removed")
-      const ranged = { devDependencies: { [RULES]: "^0.1.0" }, pnpm: { overrides: { [`${RULES}@0.1.2`]: "0.2.0" } } }
-      expect((yield* unknownAt(pretty(ranged))).reason).toBe("selector")
+      const declaredAt = (spec: string, overrides: object) => unknownAt(pretty({ devDependencies: { [RULES]: spec }, pnpm: { overrides } }))
+      expect((yield* declaredAt("^0.1.0", { [`${RULES}@0.1.2`]: "0.2.0" })).reason).toBe("selector")
+      expect((yield* declaredAt("^=0.1.0", { [RULES]: "0.1.0", [`app>${RULES}@0.1.0`]: "-" })).reason).toBe("selector")
       const { applying, reason } = yield* unknownAt(pretty({ optionalDependencies: { [RULES]: "0.2.0" } }))
       expect([reason, ...applying]).toEqual(["declarations", `devDependencies "0.1.0"`, `optionalDependencies "0.2.0"`])
       expect(yield* at(pretty({ optionalDependencies: { [RULES]: "0.1.0" } }))).toEqual(Option.some("0.1.0"))
@@ -360,7 +360,7 @@ describe("noneNew", () => {
   it.each([
     ["several", "with different values: <a>; <b>. pnpm picks one by an order check doesn't guess. Give them one value"],
     ["selector", `apply to its declared spec "^0.4.0": <a>; <b>. Drop the selector from the key, or declare the standard as`],
-    ["reference", "takes another package's spec: <a>; <b>. Write the version itself, in its own PR"],
+    ["reference", "takes its spec from another package or a catalog: <a>; <b>. Write the version itself, in its own PR"],
     ["removed", "from the root: <a>; <b>. Another package or install may still run the standard there, so check can't tell its " +
       "version. If the removal is on purpose, this warning stays while the base removes the standard, and growth is still checked " +
       "with no rule counted as new. While the base removes the standard, an upgrade that adds a rule's counts can't pass, so " +

@@ -1,5 +1,5 @@
 import { Data } from "effect"
-import { isExact, isKeyRange, isRange, isRelease, satisfies } from "./range.ts"
+import { isKeyRange, isNonSemver, isRange, isRelease, satisfies } from "./range.ts"
 
 /**
  * pnpm overrides, which replace a dependency's spec for the whole install: what they say, and which of them pnpm
@@ -139,19 +139,19 @@ type Match = "yes" | "no" | "unsure"
 
 /**
  * Whether an @<range> selector takes a dependency declared as `declared`. pnpm 10.32.1 asks whether the two ranges
- * intersect: for a release that is whether it lies in the selector, and a git url, workspace: or npm: spec is no range,
- * so only the same text matches it. A declared range or prerelease, or an exact version or a selector check can't read,
- * is unsure.
+ * intersect: for a release that is whether it lies in the selector, and a git url, workspace: or npm: spec or a tag such
+ * as latest is no range, so only the same text matches it. A declared range or prerelease, or a declared spec or a
+ * selector check can't read, is unsure.
  */
 const selectorMatch = (selector: string | undefined, declared: string): Match => {
   if (selector === undefined || selector === "" || selector === declared) {
     return "yes"
   }
-  if (!isRange(declared)) {
-    // The growth check reads a version from an exact spec, so "no" would hide an override pnpm may apply to it.
-    return isExact(declared) ? "unsure" : "no"
+  if (isNonSemver(declared)) {
+    return "no"
   }
-  if (!isKeyRange(selector) || !isRelease(declared)) {
+  // pnpm may read a declared range check can't, so "no" would hide an override it may apply.
+  if (!isRange(declared) || !isKeyRange(selector) || !isRelease(declared)) {
     return "unsure"
   }
   return satisfies(declared, selector) ? "yes" : "no"
@@ -211,6 +211,9 @@ export const splitUnsure = <O extends Override>(
   })
 ]
 
+/** Whether an override's value stands for a spec written elsewhere: another package's ($<name>), or a catalog's. */
+const isReference = (spec: string, own: string): boolean => (spec.startsWith("$") && spec !== own) || spec.startsWith("catalog:")
+
 /**
  * What pnpm installs for name at the root, given its declared spec there and the overrides pnpm reads. Those keyed
  * under the root (<root>>name) come first: pnpm 10.32.1 reads the others only when none of them applies. When several
@@ -230,7 +233,7 @@ export const installed = <O extends Override>(
   if (unsure.length > 0) {
     return Installed.Unknown({ reason: "selector", applying: unsure })
   }
-  const references = applying.filter(({ spec }) => spec.startsWith("$") && spec !== own)
+  const references = applying.filter(({ spec }) => isReference(spec, own))
   if (references.length > 0) {
     return Installed.Unknown({ reason: "reference", applying: references })
   }
