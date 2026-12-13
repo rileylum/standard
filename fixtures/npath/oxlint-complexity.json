@@ -1,0 +1,4 @@
+{
+  "extends": ["./oxlint.json"],
+  "rules": { "complexity": ["warn", { "max": 0 }] }
+}

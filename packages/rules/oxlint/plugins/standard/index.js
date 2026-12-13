@@ -1,5 +1,6 @@
 // @ts-check
 import { defineRule, eslintCompatPlugin } from "@oxlint/plugins";
+import { npathRule } from "./npath.js";
 
 /** Every export names what it exports, so a module's surface is readable from its index.ts. */
 export const noExportAllRule = defineRule({
@@ -63,12 +64,16 @@ export const noRootReexportRule = defineRule({
 	},
 });
 
-/** Rules the standard adds where oxlint has no built-in (oxlint has no no-restricted-syntax). */
+/**
+ * Rules the standard adds where oxlint has no built-in (oxlint has no no-restricted-syntax). The preset leaves npath
+ * out: it reports a number for every function, as advice, and must never gate a project's code.
+ */
 const standardPlugin = eslintCompatPlugin({
 	meta: { name: "standard" },
 	rules: {
 		"no-export-all": noExportAllRule,
 		"no-root-reexport": noRootReexportRule,
+		npath: npathRule,
 	},
 });
 
