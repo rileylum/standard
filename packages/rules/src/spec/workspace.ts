@@ -100,6 +100,9 @@ const MAX_ALIAS_COUNT = 10_000
  */
 const MAX_BROUGHT_KEYS = 1_000_000
 
+/** The reason a file past MAX_BROUGHT_KEYS is refused. A caller tells each limit's fix by its reason, not its kind. */
+export const TOO_MANY_MERGED = "its merge keys bring in more than 1 000 000 keys"
+
 /**
  * The entries of a file's ordered maps (!!omap and !!pairs) taken together: the yaml package compares each key of an
  * !!omap with every one before it, so one map of 10 000 can take it over a second.
@@ -351,7 +354,7 @@ const merge = (source: Source, { entries, merged }: Target, pair: Pair): Problem
     merged.add(map)
     source.brought += inner.length
     if (source.brought > MAX_BROUGHT_KEYS) {
-      return { offset: pairOffset(pair), reason: "its merge keys bring in more than 1 000 000 keys", kind: "alias-limit" }
+      return { offset: pairOffset(pair), reason: TOO_MANY_MERGED, kind: "alias-limit" }
     }
     for (const entry of inner.filter((each) => !entries.has(idOf(each)))) {
       entries.set(idOf(entry), entry)
@@ -497,7 +500,8 @@ const mergeProblem = (source: Source, pair: Pair): Problem | undefined => {
   return brought.every((node) => isMap(node)) ? undefined : { offset, reason: "Merge sources must be maps or map aliases", kind: "parse" }
 }
 
-const TOO_MANY_ORDERED = "its ordered maps (!!omap and !!pairs) have more than 10 000 entries in total"
+/** The reason a file past MAX_ORDERED_ENTRIES is refused. */
+export const TOO_MANY_ORDERED = "its ordered maps (!!omap and !!pairs) have more than 10 000 entries in total"
 
 /** The tag of an ordered map: a list of pairs, no key twice. */
 const ORDERED_MAP = "tag:yaml.org,2002:omap"
@@ -529,8 +533,8 @@ const aliasProblem = (source: Source): Problem | undefined =>
   source.merges.map((pair) => mergeProblem(source, pair)).find((problem) => problem !== undefined) ??
   source.ordered.map((seq) => orderedMapProblem(source, seq)).find((problem) => problem !== undefined)
 
-/** The parser, or a walk over what it read, ran out of stack. */
-const TOO_DEEP = "it is nested too deep to read"
+/** The reason a file is refused when the parser, or a walk over what it read, runs out of stack. */
+export const TOO_DEEP = "it is nested too deep to read"
 
 /**
  * What a parser error says. Running out of stack has a code of its own in a list or mapping, but inside a value it is a

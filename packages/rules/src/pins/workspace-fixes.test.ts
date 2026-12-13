@@ -12,6 +12,19 @@ const root = Effect.runSync(parse("package.json", `{ "devDependencies": { "types
 const fixesOf = (text: string) =>
   check([root], { typescript: TYPESCRIPT, workspace: { file: "pnpm-workspace.yaml", text } }).map((finding) => finding.fix)
 
+/** So many lines, from the number of each. */
+const linesOf = (count: number, line: (n: number) => string) => Array.from({ length: count }, (_, n) => line(n))
+
+const DEEP = `x: ${"[".repeat(5000)}${"]".repeat(5000)}`
+const ORDERED = ["x: !!omap", ...linesOf(10_001, (n) => `  - k${n}: v`)].join("\n")
+/** 1 000 keys, merged into 501 mappings and from each into overrides:, so 1 002 000 keys brought in. */
+const MERGED = [
+  "b: &b",
+  ...linesOf(1000, (n) => `  p${n}: 1.0.0`),
+  ...linesOf(501, (n) => `w${n}: &w${n} {<<: *b}`),
+  `overrides: {<<: [${linesOf(501, (n) => `*w${n}`).join(", ")}]}`
+].join("\n")
+
 /** The last column of the doc's table, without its code formatting. */
 const documentedFixes = (): ReadonlyArray<string> => {
   const doc = readFileSync(new URL("../../docs/rules/standard/unreadable-workspace.md", import.meta.url), "utf8")
@@ -27,11 +40,20 @@ describe("standard:unreadable-workspace's fixes", () => {
       "packages: []\n---\noverrides: {}",
       "overrides: {}\noverrides: {}",
       "a: &x\n  <<: *x",
+      MERGED,
+      ORDERED,
+      DEEP,
       "? [overrides]\n: {}",
       "packages: apps/*",
       "packages: [5]"
     ].flatMap(fixesOf)
-    expect(new Set(fixes).size).toBe(8)
+    expect(new Set(fixes).size).toBe(11)
     expect(documentedFixes().slice(0, -1)).toEqual(fixes)
+  })
+
+  it("a file past a limit isn't called invalid YAML: pnpm reads it, and check finds it too costly", () => {
+    for (const text of [MERGED, ORDERED, DEEP]) {
+      expect(fixesOf(text)).toEqual([expect.stringMatching(/pnpm reads .* but check refuses .* as too costly to read\.$/u)])
+    }
   })
 })

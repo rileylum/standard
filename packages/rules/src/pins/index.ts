@@ -2,7 +2,8 @@ import { Effect, Schema } from "effect"
 import type { Finding } from "../findings/index.ts"
 import { Files, seenFiles } from "../platform/index.ts"
 import type { FileError, Git, GitFailed } from "../platform/index.ts"
-import { fromRecord, isCommitSha, isVersionTag, parse as parseSpec, workspace as readWorkspaceText } from "../spec/index.ts"
+import { fromRecord, isCommitSha, isVersionTag, parse as parseSpec, TOO_DEEP, TOO_MANY_MERGED, TOO_MANY_ORDERED } from "../spec/index.ts"
+import { workspace as readWorkspaceText } from "../spec/index.ts"
 import type { Override, UnreadableKind, Workspace as WorkspaceRead } from "../spec/index.ts"
 
 const ENGINE = "standard"
@@ -317,6 +318,22 @@ const WORKSPACE_FIXES: Record<UnreadableKind, (file: string) => string> = {
 }
 
 /**
+ * How to fix a pnpm-workspace.yaml past one of check's limits, by the reason it gives: its kind's fix would call valid
+ * YAML invalid, or name another limit (mirrored in the rule's doc too).
+ */
+const LIMIT_FIXES: ReadonlyMap<string | undefined, (file: string) => string> = new Map([
+  [TOO_DEEP, (file: string) =>
+    `Nest the lists and mappings in ${file} less deep, a few hundred levels at most; pnpm reads about 1 500, but check ` +
+    `refuses a file this deep as too costly to read.`],
+  [TOO_MANY_ORDERED, (file: string) =>
+    `Keep the ordered maps in ${file} to 10 000 entries in total, or write them as plain mappings; pnpm reads the file, ` +
+    `but check refuses it as too costly to read.`],
+  [TOO_MANY_MERGED, (file: string) =>
+    `Merge smaller mappings in ${file}, or merge them in fewer places, so merge keys bring in at most 1 000 000 keys; ` +
+    `pnpm reads the file, but check refuses it as too costly to read.`]
+])
+
+/**
  * standard:unreadable-workspace (an error): a pnpm-workspace.yaml check can't read, so it can't tell which folders are
  * packages or what the file overrides; or only its packages:, and then its overrides are read and checked all the same.
  * The fix depends on why.
@@ -329,7 +346,7 @@ const unreadableWorkspace = (pkg: PackageJson, { line, scope, reason, kind }: Un
   severity: "error",
   message: `check can't read ${pkg.file} here, so it can't tell which folders are packages` +
     `${scope === "packages" ? "" : " or what the file overrides"}: ${reason ?? ""}`,
-  fix: WORKSPACE_FIXES[kind ?? "parse"](pkg.file)
+  fix: (LIMIT_FIXES.get(reason) ?? WORKSPACE_FIXES[kind ?? "parse"])(pkg.file)
 })
 
 const unreadableFinding = (pkg: PackageJson, entry: Unreadable): Finding =>
