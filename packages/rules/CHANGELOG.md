@@ -22,7 +22,7 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
-## 0.4.3 — 2026-12-13
+## 0.5.0 — 2026-12-14
 
 Since 0.4.2. No rule is new and no engine moved, and there is nothing to baseline. Findings change only at the depth
 limit: a `pnpm-workspace.yaml` nested several hundred levels deep (about 750 or more, depending on its shape) may now be
