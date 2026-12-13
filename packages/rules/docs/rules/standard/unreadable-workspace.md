@@ -17,15 +17,17 @@ things come from it: the `packages:` globs, whose package roots get the `*.confi
 read the file, it can tell neither, so it says so instead of passing the file unread:
 
 - **error**: the file isn't valid YAML (the message gives the parser's error), an alias names no anchor before it or
-  an item of an ordered map (`!!omap`, `!!pairs`), or a merge key brings in something other than mappings (`<<: foo`);
+  an item of an ordered map (`!!omap`, `!!pairs`), a merge key brings in something other than mappings (`<<: foo`), an
+  ordered map has more than 10 000 entries, or the file is nested too deep to read;
   the file holds a second document (`---`); its top level isn't a mapping; a key is written twice, at the top level or
   in `overrides:` (`1` and `"1"` are one key, as pnpm reads them); a top-level key is a list or mapping; its aliases
   and merge keys take more than 10 000 resolutions (each alias is one, the aliases inside an aliased value count again
-  each time it is named, and so do the entries of a list a merge key names; a mapping merged into itself never ends);
+  each time it is named, and so do the entries of a list a merge key names; a mapping merged into itself never ends),
+  or its merge keys bring in more than 1 000 000 keys;
   or `packages:` isn't a list (`packages: apps/*`, `packages: false`), or an entry of it isn't a non-empty string,
   reported at the entry's line.
   pnpm refuses most of these too. It reads a list or mapping as a key (it turns it into text), an alias to an ordered
-  map's item, aliases past the limit, and some YAML that isn't valid, since its parser is looser: a flow list, flow
+  map's item, files past these limits, and some YAML that isn't valid, since its parser is looser: a flow list, flow
   mapping or quoted text whose lines are indented with tabs or not at all, or a comment with no space before its `#`.
   When only `packages:` is wrong, the overrides are still read and checked.
 - **warning**: a `packages:` glob uses syntax `check` can't match (it reads `*`, `?`, `**`, `{a,b}` and a
@@ -37,6 +39,21 @@ those, `false`, `0` or `.nan`; pnpm refuses `packages: false` and `packages: 0`,
 key is a list or mapping or whose value isn't a string, or an `overrides:` that isn't a mapping, is
 `standard:unpinned-dependency` at its line, not this rule.
 
+**Limits:** reading takes time in proportion to the file's size, whatever its shape. A 1 MB file of dense YAML takes
+about 1 to 1.5 s of CPU per read, nearly all of it in the parser. `check` reads the file twice a run, and
+`--fail-on-baseline-growth` can read the base ref's copy too. There is no limit on the file's size or its number of
+keys, but there are three on what would take longer than that, and one on depth:
+
+- **10 000 alias resolutions**, counted as above.
+- **1 000 000 keys brought in by merge keys**, across the mappings `check` reads (the top level, `overrides:` and what
+  they merge). A key counts each time a merge key brings it in, even if the mapping already holds it; a mapping merged
+  again into the same one counts once. Without the limit, many mappings that each merge one wide mapping would copy its
+  keys once each. pnpm copies them too, so it reads such a file slowly.
+- **10 000 entries in one ordered map** (`!!omap` or `!!pairs`), because the parser compares each key of an `!!omap` with
+  every one before it.
+- **Depth**: the parser runs out of stack at roughly 800 to 1 000 nested lists or mappings, depending on how they are
+  written, and the file is refused as invalid YAML. pnpm's parser reads to 1 500 or more.
+
 **Example:** `check can't read pnpm-workspace.yaml here, so it can't tell which folders are packages: packages: isn't a list of globs`.
 When the file itself can't be read, the message says so of its overrides too: `…which folders are packages or what the
 file overrides: Map keys must be unique`.
@@ -45,11 +62,11 @@ file overrides: Map keys must be unique`.
 
 | Reason (the message's end) | Fix |
 | --- | --- |
-| the parser's error, `Unresolved alias …` or `Merge sources must be maps …` | Fix the YAML in `pnpm-workspace.yaml` at this line; it isn't valid, even if pnpm reads it. |
+| the parser's error (`Maximum call stack size exceeded` for a file nested too deep), `Unresolved alias …`, `Merge sources must be maps …`, `it is nested too deep to read` or `an ordered map (!!omap or !!pairs) here has more than 10 000 entries` | Fix the YAML in `pnpm-workspace.yaml` at this line; it isn't valid, even if pnpm reads it. |
 | `the top level isn't a mapping` | Make `pnpm-workspace.yaml` one YAML mapping, with keys such as `packages:` and `overrides:`; pnpm refuses the file as it is too. |
 | `a second document starts here` | Keep `pnpm-workspace.yaml` to one YAML document: remove this `---` and move what follows into the first; pnpm refuses the file as it is too. |
 | `Map keys must be unique` | Write each key once in `pnpm-workspace.yaml` (`1` and `"1"` are the same key); pnpm refuses the file as it is too. |
-| `its aliases and merge keys take more than 10 000 resolutions` | Use fewer aliases and merge keys in `pnpm-workspace.yaml`, writing repeated values out (check follows at most 10 000, and nested ones multiply), and never merge a mapping into itself. |
+| `its aliases and merge keys take more than 10 000 resolutions` or `its merge keys bring in more than 1 000 000 keys` | Use fewer aliases and merge keys in `pnpm-workspace.yaml`, writing repeated values out (check follows at most 10 000, and nested ones multiply), and never merge a mapping into itself. |
 | `a key here isn't a name …` | Write each key of `pnpm-workspace.yaml` as a plain name, such as `overrides:`, not a list or mapping; pnpm turns such a key into text, but check can't tell which key it is. |
 | `packages: isn't a list of globs` | Write `packages:` as a list of glob strings, as `packages: [apps/*]` or one `- apps/*` per line. |
 | `this packages: entry isn't a glob string` | Write this entry as a glob string, such as `apps/*`, or remove it; pnpm refuses the file as it is too. |

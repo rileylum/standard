@@ -22,6 +22,28 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.4.2 — 2026-12-13
+
+Since 0.4.1. No rule is new and no engine moved. `standard:unreadable-workspace` refuses two kinds of
+`pnpm-workspace.yaml` that 0.4.1 read, both far past what a project writes: an ordered map (`!!omap` or `!!pairs`) with
+more than 10 000 entries, and merge keys that bring in more than 1 000 000 keys. The version is a patch: every other
+file is read or refused as before, only faster. There is nothing to baseline. If `check` reports one of the two, split
+the ordered map or write it as a plain mapping, or write the merged keys out.
+
+- Check: reading `pnpm-workspace.yaml` takes time in proportion to its size, whatever its shape. Two shapes took seconds
+  a read: one mapping with tens of thousands of keys (about 7 s for 40 000, in the `yaml` package's check for keys
+  written twice), and an anchor used again inside its own node hundreds of levels deep, with thousands of aliases to it
+  (about 1.3 s for a 43 KB file). `check` now finds keys written twice itself, in one pass, and walks out of each reused
+  anchor once. A 1 MB file of dense YAML still takes about 1 to 1.5 s a read, the parser's own time.
+- The packages and overrides read are the same. Besides the two limits, what `check` reports for a file it refuses
+  differs in three cases:
+  - a file with both a key written twice and another YAML error, or with two keys written twice, can have the other one
+    named: `check` names the one that comes first in the file;
+  - a key written twice inside an item of an ordered map is reported as `Each pair must have its own sequence
+    indicator`, not `Map keys must be unique`;
+  - a file nested too deep for `check` to read is always a finding, where it could have stopped `check` with an error.
+- Docs: the rule's doc lists the limits, what each counts, and how deep a file can nest.
+
 ## 0.4.1 — 2026-12-13
 
 Since 0.4.0. No rule is new and no engine moved. `standard:baseline-growth` changes in one case: when the base ref
