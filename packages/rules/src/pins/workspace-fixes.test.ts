@@ -12,6 +12,20 @@ const root = Effect.runSync(parse("package.json", `{ "devDependencies": { "types
 const fixesOf = (text: string) =>
   check([root], { typescript: TYPESCRIPT, workspace: { file: "pnpm-workspace.yaml", text } }).map((finding) => finding.fix)
 
+/** So many lines, from the number of each. */
+const linesOf = (count: number, line: (n: number) => string) => Array.from({ length: count }, (_, n) => line(n))
+
+const DEEP = `x: ${"[".repeat(5000)}${"]".repeat(5000)}`
+const ORDERED = ["x: !!omap", ...linesOf(10_001, (n) => `  - k${n}: v`)].join("\n")
+const ALIASES = ["a: &a 1", "x:", ...linesOf(10_001, () => "  - *a")].join("\n")
+/** 1 000 keys, merged into 501 mappings and from each into overrides:, so 1 002 000 keys brought in. */
+const MERGED = [
+  "b: &b",
+  ...linesOf(1000, (n) => `  p${n}: 1.0.0`),
+  ...linesOf(501, (n) => `w${n}: &w${n} {<<: *b}`),
+  `overrides: {<<: [${linesOf(501, (n) => `*w${n}`).join(", ")}]}`
+].join("\n")
+
 /** The last column of the doc's table, without its code formatting. */
 const documentedFixes = (): ReadonlyArray<string> => {
   const doc = readFileSync(new URL("../../docs/rules/standard/unreadable-workspace.md", import.meta.url), "utf8")
@@ -27,11 +41,29 @@ describe("standard:unreadable-workspace's fixes", () => {
       "packages: []\n---\noverrides: {}",
       "overrides: {}\noverrides: {}",
       "a: &x\n  <<: *x",
+      MERGED,
+      ORDERED,
+      DEEP,
       "? [overrides]\n: {}",
       "packages: apps/*",
       "packages: [5]"
     ].flatMap(fixesOf)
-    expect(new Set(fixes).size).toBe(8)
+    expect(new Set(fixes).size).toBe(11)
     expect(documentedFixes().slice(0, -1)).toEqual(fixes)
+  })
+
+  it("a file past a limit isn't called invalid YAML: pnpm reads it, and check refuses it", () => {
+    for (const text of [MERGED, ORDERED, ALIASES]) {
+      expect(fixesOf(text)).toEqual([expect.stringMatching(/; pnpm reads the file, but check refuses it( as too costly to read)?\.$/u)])
+    }
+  })
+
+  it("a file nested too deep ran check out of stack, which isn't a cost or a fixed depth, and does the same to pnpm", () => {
+    const [fix, ...others] = fixesOf(DEEP)
+    expect(others).toEqual([])
+    expect(fix).toContain("a few hundred levels at most; check ran out of stack, at a depth that depends on where it runs")
+    expect(fix).toContain("about 1 650 to 2 250 levels depending on how they are written, and then runs out of stack too")
+    expect(fix).toContain("(flow lists at about 1 650)")
+    expect(fix).not.toContain("costly")
   })
 })
