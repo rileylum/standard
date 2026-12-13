@@ -316,7 +316,7 @@ describe("pins.check: a pnpm-workspace.yaml it can't read", () => {
     ])
     expect(fixOf("a: &x", "  <<: *x")).toEqual([
       "Use fewer aliases and merge keys in pnpm-workspace.yaml, writing repeated values out (check follows at most " +
-        "10 000, and nested ones multiply), and never merge a mapping into itself."
+        "10 000, and nested ones multiply), and never merge a mapping into itself; pnpm reads the file, but check refuses it."
     ])
     expect(fixOf("? [overrides]", ": { left-pad: ^1.0.0 }")).toEqual([
       "Write each key of pnpm-workspace.yaml as a plain name, such as overrides:, not a list or mapping; pnpm turns " +

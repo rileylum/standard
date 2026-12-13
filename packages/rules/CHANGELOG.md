@@ -26,9 +26,9 @@ The release script (`pnpm release`) refuses an engine bump with neither.
 
 Since 0.4.1. No rule is new and no engine moved. `standard:unreadable-workspace` refuses two kinds of
 `pnpm-workspace.yaml` that 0.4.1 read, both far past what a project writes: ordered maps (`!!omap` and `!!pairs`) with
-more than 10 000 entries in total, and merge keys that bring in more than 1 000 000 keys. The version is a patch: every other
-file is read or refused as before, only faster. There is nothing to baseline. If `check` reports one of the two, write
-the ordered maps as plain mappings, or write the merged keys out.
+more than 10 000 entries in total, and merge keys that bring in more than 1 000 000 keys. The version is a patch: every
+other file is read or refused as before, only faster. There is nothing to baseline. If `check` reports the first, write
+the ordered maps as plain mappings; if it reports the second, merge smaller mappings, or merge them in fewer places.
 
 - Check: reading `pnpm-workspace.yaml` takes time in proportion to its size, whatever its shape. Two shapes took seconds
   a read: one mapping with tens of thousands of keys (about 7 s for 40 000, in the `yaml` package's check for keys
@@ -43,9 +43,10 @@ the ordered maps as plain mappings, or write the merged keys out.
     indicator`, not `Map keys must be unique`;
   - a file nested too deep for `check` to read is always a finding, where it could have stopped `check` with an error,
     and says `it is nested too deep to read`, not `Maximum call stack size exceeded`.
-- A file past one of these limits gets its own fix, which says that pnpm reads it and what to change. For a file nested
-  too deep, 0.4.1 said the YAML wasn't valid.
-- Docs: the rule's doc lists the limits, what each counts, and how deep a file can nest.
+- A file past one of the two limits gets its own fix, which says that pnpm reads it and what to change; the fix for more
+  than 10 000 alias resolutions now says that pnpm reads the file too. The fix for a file nested too deep says that
+  `check` ran out of stack and how deep to nest, where 0.4.1 said the YAML wasn't valid.
+- Docs: the rule's doc lists the limits, what each counts, and what the depth `check` reads depends on.
 
 ## 0.4.1 — 2026-12-13
 

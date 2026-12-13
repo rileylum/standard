@@ -309,7 +309,7 @@ const WORKSPACE_FIXES: Record<UnreadableKind, (file: string) => string> = {
     `Write each key once in ${file} (1 and "1" are the same key); pnpm refuses the file as it is too.`,
   "alias-limit": (file) =>
     `Use fewer aliases and merge keys in ${file}, writing repeated values out (check follows at most 10 000, and ` +
-    `nested ones multiply), and never merge a mapping into itself.`,
+    `nested ones multiply), and never merge a mapping into itself; pnpm reads the file, but check refuses it.`,
   "unnamed-key": (file) =>
     `Write each key of ${file} as a plain name, such as overrides:, not a list or mapping; pnpm turns such a key ` +
     `into text, but check can't tell which key it is.`,
@@ -323,8 +323,9 @@ const WORKSPACE_FIXES: Record<UnreadableKind, (file: string) => string> = {
  */
 const LIMIT_FIXES: ReadonlyMap<string | undefined, (file: string) => string> = new Map([
   [TOO_DEEP, (file: string) =>
-    `Nest the lists and mappings in ${file} less deep, a few hundred levels at most; pnpm reads about 1 500, but check ` +
-    `refuses a file this deep as too costly to read.`],
+    `Nest the lists and mappings in ${file} less deep, a few hundred levels at most; check ran out of stack, at a depth ` +
+    `that depends on where it runs. pnpm reads somewhat deeper files, to about 1 500 levels, and by 2 000 to 3 000 runs ` +
+    `out of stack too.`],
   [TOO_MANY_ORDERED, (file: string) =>
     `Keep the ordered maps in ${file} to 10 000 entries in total, or write them as plain mappings; pnpm reads the file, ` +
     `but check refuses it as too costly to read.`],

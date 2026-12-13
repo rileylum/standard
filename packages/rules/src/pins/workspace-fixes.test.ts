@@ -17,6 +17,7 @@ const linesOf = (count: number, line: (n: number) => string) => Array.from({ len
 
 const DEEP = `x: ${"[".repeat(5000)}${"]".repeat(5000)}`
 const ORDERED = ["x: !!omap", ...linesOf(10_001, (n) => `  - k${n}: v`)].join("\n")
+const ALIASES = ["a: &a 1", "x:", ...linesOf(10_001, () => "  - *a")].join("\n")
 /** 1 000 keys, merged into 501 mappings and from each into overrides:, so 1 002 000 keys brought in. */
 const MERGED = [
   "b: &b",
@@ -51,9 +52,17 @@ describe("standard:unreadable-workspace's fixes", () => {
     expect(documentedFixes().slice(0, -1)).toEqual(fixes)
   })
 
-  it("a file past a limit isn't called invalid YAML: pnpm reads it, and check finds it too costly", () => {
-    for (const text of [MERGED, ORDERED, DEEP]) {
-      expect(fixesOf(text)).toEqual([expect.stringMatching(/pnpm reads .* but check refuses .* as too costly to read\.$/u)])
+  it("a file past a limit isn't called invalid YAML: pnpm reads it, and check refuses it", () => {
+    for (const text of [MERGED, ORDERED, ALIASES]) {
+      expect(fixesOf(text)).toEqual([expect.stringMatching(/; pnpm reads the file, but check refuses it( as too costly to read)?\.$/u)])
     }
+  })
+
+  it("a file nested too deep ran check out of stack, which isn't a cost or a fixed depth, and does the same to pnpm", () => {
+    const [fix, ...others] = fixesOf(DEEP)
+    expect(others).toEqual([])
+    expect(fix).toContain("a few hundred levels at most; check ran out of stack, at a depth that depends on where it runs")
+    expect(fix).toContain("by 2 000 to 3 000 runs out of stack too")
+    expect(fix).not.toContain("costly")
   })
 })
