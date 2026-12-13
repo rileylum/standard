@@ -4,6 +4,7 @@ import edgesMapForbiddenImport from "./recordings/edges__violations__map-forbidd
 import complexityHighCognitive from "./recordings/complexity__violations__fallow-high-cognitive-complexity.json" with {
   type: "json"
 }
+import complexityManyBranches from "./recordings/complexity__violations__oxlint-eslint-complexity.json" with { type: "json" }
 import clean from "./recordings/clean.json" with { type: "json" }
 import fallowDuplicateExportAlias from "./recordings/violations__fallow-duplicate-export-alias.json" with { type: "json" }
 import fallowCodeDuplication from "./recordings/violations__fallow-code-duplication.json" with { type: "json" }
@@ -41,7 +42,8 @@ export const edgesRecordings = {
 
 /** Real runs of the complexity reading (fallow health, every function listed) on fixture copies. */
 export const complexityRecordings = {
-  "violations/fallow-high-cognitive-complexity": complexityHighCognitive
+  "violations/fallow-high-cognitive-complexity": complexityHighCognitive,
+  "violations/oxlint-eslint-complexity": complexityManyBranches
 } as const
 
 const PREFIX = { fallow: "", edges: "edges__", complexity: "complexity__" } as const

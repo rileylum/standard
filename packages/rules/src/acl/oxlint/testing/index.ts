@@ -32,6 +32,13 @@ export const { recordings, recordingFile } = recordedRuns(import.meta.url, [
 
 export type RecordedFixture = keyof typeof recordings
 
+/** Real runs of oxlint for the complexity reading (every function's cyclomatic count and NPath) on fixture copies. */
+export const { recordings: complexityRecordings, recordingFile: complexityRecordingFile } = recordedRuns(
+  import.meta.url,
+  ["violations/fallow-high-cognitive-complexity", "violations/oxlint-eslint-complexity"],
+  "complexity"
+)
+
 /**
  * `oxlint --print-config` with the preset, cut down to the rules at the top level and in each override (the rest
  * names this machine's paths). The docs-coverage test reads it, and oxlint/gen-inherited.ts its file.

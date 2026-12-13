@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { exitCode, render, ruleId, worstFirst } from "./index.ts"
+import { complexityList, exitCode, render, ruleId, withOxlint, worstFirst } from "./index.ts"
 import type { Finding, FunctionComplexity } from "./index.ts"
 
 // The worked example from design §3.
@@ -182,9 +182,11 @@ const row = (fields: Partial<FunctionComplexity>): FunctionComplexity => ({
   col: 1,
   cognitive: 0,
   cyclomatic: 1,
+  npath: 1,
   nesting: 0,
   lines: 1,
   params: 0,
+  fileFanIn: 0,
   ...fields
 })
 
@@ -206,6 +208,14 @@ describe("worstFirst", () => {
     expect(names(worstFirst([at(10, 1), at(2, 7), at(2, 3), long]))).toEqual(["long", "2:3", "2:7", "10:1"])
   })
 
+  it("a null cyclomatic comes after every number in its cognitive tier, and before the next tier", () => {
+    const unmeasured = row({ name: "unmeasured", cognitive: 3, cyclomatic: null, npath: null, lines: 90 })
+    const shorter = row({ name: "shorter", cognitive: 3, cyclomatic: null, npath: null, lines: 80 })
+    const simplest = row({ name: "simplest", cognitive: 3, cyclomatic: 1, lines: 1 })
+    const milder = row({ name: "milder", cognitive: 2, cyclomatic: 9 })
+    expect(names(worstFirst([milder, shorter, unmeasured, simplest]))).toEqual(["simplest", "unmeasured", "shorter", "milder"])
+  })
+
   it("with files, keeps only the functions in them; no files keep nothing", () => {
     expect(names(worstFirst([a, b, c, d], ["b.ts"]))).toEqual(["A"])
     expect(worstFirst([a, b, c, d], [])).toEqual([])
@@ -218,9 +228,92 @@ describe("worstFirst", () => {
   })
 })
 
-describe("render: complexity", () => {
-  const flow = row({ file: "src/flow.ts", name: "flow", line: 158, col: 18, cognitive: 15, cyclomatic: 11, nesting: 2, lines: 20, params: 1 })
+/** Where a function starts, as both engines give it. */
+const at = (file: string, line: number, col: number) => ({ file, line, col })
 
+/** A function as fallow lists it: everything but oxlint's two numbers. */
+const listed = (name: string, place: ReturnType<typeof at>) => ({
+  ...place,
+  name,
+  cognitive: 4,
+  nesting: 1,
+  lines: 9,
+  params: 2,
+  fileFanIn: 3
+})
+
+describe("withOxlint", () => {
+  const both = at("src/a.ts", 3, 14)
+  const unreported = at("src/a.ts", 20, 1)
+  const withoutNpath = at("src/b.ts", 3, 14)
+  const initializer = at("src/b.ts", 8, 10)
+  const reading = withOxlint(
+    [listed("both", both), listed("unreported", unreported), listed("withoutNpath", withoutNpath)],
+    [
+      { ...withoutNpath, cyclomatic: 2, npath: null },
+      { ...initializer, cyclomatic: 1, npath: null },
+      { ...both, cyclomatic: 5, npath: 8 }
+    ]
+  )
+
+  it("a function both engines place at the same file, line and column gets oxlint's numbers", () => {
+    expect(reading.functions[0]).toEqual({ ...listed("both", both), cyclomatic: 5, npath: 8 })
+  })
+
+  it("one that only fallow lists stays, with null for both; one without an npath has null for that", () => {
+    expect(reading.functions.slice(1)).toEqual([
+      { ...listed("unreported", unreported), cyclomatic: null, npath: null },
+      { ...listed("withoutNpath", withoutNpath), cyclomatic: 2, npath: null }
+    ])
+  })
+
+  it("one that only oxlint reports isn't in the list, but is kept to be counted", () => {
+    expect(reading.oxlintOnly).toEqual([{ ...initializer, cyclomatic: 1, npath: null }])
+  })
+
+  it("the same line and column in another file, or the next column, is another function", () => {
+    const near = [at("src/b.ts", 3, 14), at("src/a.ts", 3, 15), at("src/a.ts", 4, 14)]
+    const { functions, oxlintOnly } = withOxlint([listed("f", both)], near.map((place) => ({ ...place, cyclomatic: 5, npath: 8 })))
+    expect(functions).toEqual([{ ...listed("f", both), cyclomatic: null, npath: null }])
+    expect(oxlintOnly).toHaveLength(3)
+  })
+
+  it("the list says how many only fallow has, only oxlint has, and have no npath; with files, how many of theirs", () => {
+    expect(complexityList(reading).unmatched).toEqual({ fallowOnly: 1, oxlintOnly: 1, npathMissing: 1 })
+    const ofA = complexityList(reading, ["src/a.ts"])
+    expect(names(ofA.complexity)).toEqual(["both", "unreported"])
+    expect(ofA.unmatched).toEqual({ fallowOnly: 1, oxlintOnly: 0, npathMissing: 0 })
+    expect(complexityList(reading, ["src/b.ts"]).unmatched).toEqual({ fallowOnly: 0, oxlintOnly: 1, npathMissing: 1 })
+    expect(complexityList(reading, [])).toEqual({ complexity: [], unmatched: { fallowOnly: 0, oxlintOnly: 0, npathMissing: 0 } })
+  })
+
+  it("when oxlint's numbers couldn't be read, the list gives the reason and no counts: nothing was matched", () => {
+    const unread = { ...withOxlint([listed("f", both)], []), oxlintUnavailable: "oxlint exited 101: panic" }
+    expect(complexityList(unread)).toEqual({
+      complexity: [{ ...listed("f", both), cyclomatic: null, npath: null }],
+      oxlintUnavailable: "oxlint exited 101: panic"
+    })
+  })
+})
+
+const flow = row({
+  file: "src/flow.ts",
+  name: "flow",
+  line: 158,
+  col: 18,
+  cognitive: 15,
+  cyclomatic: 11,
+  npath: 96,
+  nesting: 2,
+  lines: 20,
+  params: 1,
+  fileFanIn: 4
+})
+
+/** The keys of a json output, in the order it prints them. */
+const keysOf = (json: string): ReadonlyArray<string> => Object.keys(JSON.parse(json))
+
+describe("render: complexity, human", () => {
   it("human: the ten first functions in the order given, after the slack notes, and how many there are in all", () => {
     const twelve = [flow, ...Array.from({ length: 11 }, (_, index) => row({ name: `f${index + 2}`, line: index + 2 }))]
     expect(render([], "human", { slack: [slackPair], complexity: twelve })).toBe(
@@ -230,18 +323,46 @@ describe("render: complexity", () => {
         "baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 — run check --save-baseline to tighten it",
         "",
         "Most complex functions (advice, not a gate; --format json lists all 12; see node_modules/@standard/rules/docs/complexity.md):",
-        "  src/flow.ts:158 flow — cognitive 15, cyclomatic 11, nesting 2, 20 lines",
-        "  src/a.ts:2 f2 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
-        "  src/a.ts:3 f3 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
-        "  src/a.ts:4 f4 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
-        "  src/a.ts:5 f5 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
-        "  src/a.ts:6 f6 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
-        "  src/a.ts:7 f7 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
-        "  src/a.ts:8 f8 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
-        "  src/a.ts:9 f9 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
-        "  src/a.ts:10 f10 — cognitive 0, cyclomatic 1, nesting 0, 1 lines",
+        "  src/flow.ts:158 flow — cognitive 15, cyclomatic 11, npath 96, nesting 2, 20 lines, file fan-in 4",
+        "  src/a.ts:2 f2 — cognitive 0, cyclomatic 1, npath 1, nesting 0, 1 lines, file fan-in 0",
+        "  src/a.ts:3 f3 — cognitive 0, cyclomatic 1, npath 1, nesting 0, 1 lines, file fan-in 0",
+        "  src/a.ts:4 f4 — cognitive 0, cyclomatic 1, npath 1, nesting 0, 1 lines, file fan-in 0",
+        "  src/a.ts:5 f5 — cognitive 0, cyclomatic 1, npath 1, nesting 0, 1 lines, file fan-in 0",
+        "  src/a.ts:6 f6 — cognitive 0, cyclomatic 1, npath 1, nesting 0, 1 lines, file fan-in 0",
+        "  src/a.ts:7 f7 — cognitive 0, cyclomatic 1, npath 1, nesting 0, 1 lines, file fan-in 0",
+        "  src/a.ts:8 f8 — cognitive 0, cyclomatic 1, npath 1, nesting 0, 1 lines, file fan-in 0",
+        "  src/a.ts:9 f9 — cognitive 0, cyclomatic 1, npath 1, nesting 0, 1 lines, file fan-in 0",
+        "  src/a.ts:10 f10 — cognitive 0, cyclomatic 1, npath 1, nesting 0, 1 lines, file fan-in 0",
         ""
       ].join("\n")
+    )
+  })
+
+  it("human: a number that wasn't measured says so", () => {
+    const unmeasured = row({ name: "f", cyclomatic: null, npath: null, fileFanIn: null })
+    expect(render([], "human", { complexity: [unmeasured] })).toContain(
+      "  src/a.ts:1 f — cognitive 0, cyclomatic not measured, npath not measured, nesting 0, 1 lines, file fan-in not measured\n"
+    )
+  })
+
+  it("human: one line after the functions says how many the engines didn't match, and nothing when they all did", () => {
+    const unmatched = { fallowOnly: 2, oxlintOnly: 9, npathMissing: 1 }
+    const listOf = (counts: typeof unmatched) => render([], "human", { complexity: [row({})], unmatched: counts }).split("\n").slice(3)
+    expect(listOf(unmatched)).toEqual([
+      "  src/a.ts:1 f — cognitive 0, cyclomatic 1, npath 1, nesting 0, 1 lines, file fan-in 0",
+      "Functions fallow and oxlint didn't match: 2 only in fallow, listed without cyclomatic and npath; 9 only in oxlint, " +
+      "not listed; 1 listed without npath.",
+      ""
+    ])
+    expect(listOf({ fallowOnly: 0, oxlintOnly: 9, npathMissing: 0 })[1]).toBe(
+      "Functions fallow and oxlint didn't match: 9 only in oxlint, not listed."
+    )
+    expect(listOf({ fallowOnly: 0, oxlintOnly: 0, npathMissing: 0 }).slice(1)).toEqual([""])
+  })
+
+  it("human: an empty list still says what only oxlint reports", () => {
+    expect(render([], "human", { complexity: [], unmatched: { fallowOnly: 0, oxlintOnly: 3, npathMissing: 0 } })).toBe(
+      "0 errors, 0 warnings\n\nNo functions to measure.\nFunctions fallow and oxlint didn't match: 3 only in oxlint, not listed.\n"
     )
   })
 
@@ -254,7 +375,9 @@ describe("render: complexity", () => {
       "0 errors, 0 warnings\n\nNo functions in the changed files.\n"
     )
   })
+})
 
+describe("render: complexity, json", () => {
   it("a list that couldn't be read: json gives the reason in its place, human output nothing", () => {
     const options = { complexityUnavailable: "fallow health exited 2: no config" }
     expect(render([], "json", options)).toBe(
@@ -282,9 +405,11 @@ describe("render: complexity", () => {
       "col": 18,
       "cognitive": 15,
       "cyclomatic": 11,
+      "npath": 96,
       "nesting": 2,
       "lines": 20,
-      "params": 1
+      "params": 1,
+      "fileFanIn": 4
     }
   ]
 }
@@ -293,6 +418,21 @@ describe("render: complexity", () => {
     const twelve = Array.from({ length: 12 }, (_, index) => row({ line: 12 - index }))
     expect(JSON.parse(render([], "json", { complexity: twelve })).complexity).toEqual(twelve)
     expect(JSON.parse(render([], "json", { complexity: [] }))).toEqual({ findings: [], slack: [], complexity: [] })
+  })
+
+  it("json: the counts of what didn't match, or why oxlint's numbers are missing, after the functions", () => {
+    const unmeasured = row({ cyclomatic: null, npath: null, fileFanIn: null })
+    const matched = render([], "json", { complexity: [unmeasured], unmatched: { fallowOnly: 1, oxlintOnly: 9, npathMissing: 0 } })
+    expect(keysOf(matched)).toEqual(["findings", "slack", "complexity", "unmatched"])
+    expect(JSON.parse(matched)).toEqual({
+      findings: [],
+      slack: [],
+      complexity: [unmeasured],
+      unmatched: { fallowOnly: 1, oxlintOnly: 9, npathMissing: 0 }
+    })
+    const unread = render([], "json", { complexity: [unmeasured], oxlintUnavailable: "oxlint exited 101: panic" })
+    expect(keysOf(unread)).toEqual(["findings", "slack", "complexity", "oxlintUnavailable"])
+    expect(JSON.parse(unread).oxlintUnavailable).toBe("oxlint exited 101: panic")
   })
 
   it("json: no complexity key unless it's given", () => {

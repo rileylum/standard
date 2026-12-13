@@ -4,8 +4,9 @@ import { Console, Effect, Layer, Option, Ref, Schema } from "effect"
 import { TestConsole } from "effect/testing"
 import { BASELINE_FILE } from "../baseline/index.ts"
 import { EngineFailed } from "../findings/index.ts"
-import type { Finding, FunctionComplexity } from "../findings/index.ts"
+import type { ComplexityReading, Finding, FunctionComplexity } from "../findings/index.ts"
 import { Files } from "../platform/index.ts"
+import { ProcessCalls } from "../platform/testing/index.ts"
 import { pipeline, run } from "./index.ts"
 import type { RunDeps } from "./index.ts"
 import { finding, options, platform, ROOT, withEngine } from "./testing/index.ts"
@@ -19,19 +20,35 @@ const row = (file: string, name: string, cognitive: number): FunctionComplexity 
   col: 1,
   cognitive,
   cyclomatic: 1,
+  npath: 2,
   nesting: 0,
   lines: 3,
-  params: 0
+  params: 0,
+  fileFanIn: 4
 })
 
 const mild = row("src/app/index.ts", "mild", 2)
 const worst = row("src/b.ts", "worst", 9)
 const middling = row("src/app/index.ts", "middling", 5)
 
-/** The rows as the reading gives them: not in order. */
-const ROWS = [mild, worst, middling]
+/** The reading: its functions not in order, and a place in each of the two files where only oxlint has a function. */
+const READING: ComplexityReading = {
+  functions: [mild, worst, middling],
+  oxlintOnly: [{ file: "src/app/index.ts", line: 7, col: 3 }, { file: "src/b.ts", line: 8, col: 3 }]
+}
 
-const measuring = (d: RunDeps): RunDeps => ({ ...d, complexity: () => Effect.succeed(ROWS) })
+const measuring = (d: RunDeps): RunDeps => ({ ...d, complexity: () => Effect.succeed(READING) })
+
+/** A reading with fallow's functions alone, whose reason spans two lines as a tool's output can. */
+const withoutOxlint = (d: RunDeps): RunDeps => ({
+  ...d,
+  complexity: () =>
+    Effect.succeed({
+      functions: READING.functions.map((one) => ({ ...one, cyclomatic: null, npath: null })),
+      oxlintOnly: [],
+      oxlintUnavailable: "oxlint exited 101:\n  panic\n"
+    })
+})
 
 const failing = (d: RunDeps): RunDeps => ({
   ...d,
@@ -50,7 +67,9 @@ const runWith = (argv: ReadonlyArray<string>, findings: ReadonlyArray<Finding>, 
     })).pipe(Effect.provide(testLayer))
 
 const decodeOutput = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
-  complexity: Schema.Array(Schema.Struct({ name: Schema.String }))
+  complexity: Schema.Array(Schema.Struct({ name: Schema.String })),
+  unmatched: Schema.optionalKey(Schema.Record(Schema.String, Schema.Int)),
+  oxlintUnavailable: Schema.optionalKey(Schema.String)
 })))
 
 const listed = (stdout: string): ReadonlyArray<string> => decodeOutput(stdout).complexity.map(({ name }) => name)
@@ -67,6 +86,24 @@ describe("check without --complexity", () => {
       const json = yield* runWith(["--format", "json"], [], failing)
       expect(json).toEqual({ code: 0, stdout: "{\n  \"findings\": [],\n  \"slack\": []\n}", stderr: "" })
     }))
+
+  for (const argv of [[], ["--affected"], ["--format", "json"]]) {
+    it.effect(`${["check", ...argv].join(" ")} runs one process beside the engines, the edges pass, and never the reading`, () =>
+      withEngine([finding("error", "src/a.ts", 1)], (d) =>
+        Effect.gen(function*() {
+          const taken = yield* Ref.make(0)
+          const counting: RunDeps = { ...d, complexity: () => Ref.update(taken, (n) => n + 1).pipe(Effect.as(READING)) }
+          expect(yield* run(["--root", ROOT, ...argv], counting)).toBe(1)
+          expect(yield* Ref.get(taken)).toBe(0)
+          // As recorded before --complexity ran oxlint (fcce63d), for the same input.
+          expect(yield* Ref.get(yield* ProcessCalls)).toEqual([{
+            cmd: "fallow",
+            args: ["architecture", "-c", ".standard/fallow-edges.json", "--format", "json", "--quiet", "--no-cache"],
+            cwd: ROOT,
+            bin: { pkg: "fallow", bin: "fallow" }
+          }])
+        })).pipe(Effect.provide(testLayer)))
+  }
 
   it.effect("the outcome has no list", () =>
     withEngine([], (d) =>
@@ -85,29 +122,47 @@ describe("check --complexity", () => {
         "0 errors, 0 warnings",
         "",
         "Most complex functions (advice, not a gate; --format json lists all 3; see node_modules/@standard/rules/docs/complexity.md):",
-        "  src/b.ts:1 worst — cognitive 9, cyclomatic 1, nesting 0, 3 lines",
-        "  src/app/index.ts:1 middling — cognitive 5, cyclomatic 1, nesting 0, 3 lines",
-        "  src/app/index.ts:1 mild — cognitive 2, cyclomatic 1, nesting 0, 3 lines"
+        "  src/b.ts:1 worst — cognitive 9, cyclomatic 1, npath 2, nesting 0, 3 lines, file fan-in 4",
+        "  src/app/index.ts:1 middling — cognitive 5, cyclomatic 1, npath 2, nesting 0, 3 lines, file fan-in 4",
+        "  src/app/index.ts:1 mild — cognitive 2, cyclomatic 1, npath 2, nesting 0, 3 lines, file fan-in 4",
+        "Functions fallow and oxlint didn't match: 2 only in oxlint, not listed."
       ].join("\n"))
+      expect([json.stderr, human.stderr]).toEqual(["", ""])
     }))
 
-  it.effect("--affected keeps only the functions in the changed files", () =>
+  it.effect("json has every field of a function, and how many the two engines didn't match", () =>
+    Effect.gen(function*() {
+      const { stdout } = yield* runWith(["--complexity", "--format", "json"], [], measuring)
+      expect(JSON.parse(stdout)).toEqual({
+        findings: [],
+        slack: [],
+        complexity: [worst, middling, mild],
+        unmatched: { fallowOnly: 0, oxlintOnly: 2, npathMissing: 0 }
+      })
+    }))
+
+  it.effect("--affected keeps only the functions in the changed files, and counts only theirs", () =>
     Effect.gen(function*() {
       const { stdout } = yield* runWith(["--complexity", "--affected", "--format", "json"], [], measuring)
       expect(listed(stdout)).toEqual(["middling", "mild"])
+      expect(decodeOutput(stdout).unmatched).toEqual({ fallowOnly: 0, oxlintOnly: 1, npathMissing: 0 })
     }))
 
-  it.effect("the findings alone decide the exit code: an error → 1, none → 0", () =>
-    Effect.gen(function*() {
-      expect((yield* runWith(["--complexity"], [finding("error", "src/a.ts", 1)], measuring)).code).toBe(1)
-      expect((yield* runWith(["--complexity"], [], measuring)).code).toBe(0)
-    }))
+  for (const [reading, change] of [["is complete", measuring], ["lacks oxlint's numbers", withoutOxlint], ["fails", failing]] as const) {
+    it.effect(`the findings alone decide the exit code, as without the flag, when the reading ${reading}`, () =>
+      Effect.gen(function*() {
+        for (const [findings, code] of [[[finding("error", "src/a.ts", 1)], 1], [[finding("warning", "src/a.ts", 1)], 0], [[], 0]] as const) {
+          expect((yield* runWith([], findings, change)).code).toBe(code)
+          expect((yield* runWith(["--complexity"], findings, change)).code).toBe(code)
+        }
+      }))
+  }
 
   it.effect("--affected with no changed files → an empty list, without taking the reading", () =>
     withEngine([], (d) =>
       Effect.gen(function*() {
         const taken = yield* Ref.make(0)
-        const counting: RunDeps = { ...d, complexity: () => Ref.update(taken, (n) => n + 1).pipe(Effect.as(ROWS)) }
+        const counting: RunDeps = { ...d, complexity: () => Ref.update(taken, (n) => n + 1).pipe(Effect.as(READING)) }
         const printed = yield* TestConsole.make
         const code = yield* run(["--root", ROOT, "--complexity", "--affected"], counting).pipe(
           Effect.provideService(Console.Console, printed)
@@ -127,7 +182,7 @@ describe("check --complexity", () => {
             Effect.gen(function*() {
               const engineRuns = (yield* Ref.get(calls)).length
               yield* Ref.set(seen, [Object.keys(map.modules), root, packageRoots, worktrees, engineRuns])
-              return []
+              return READING
             })
         })
         expect(yield* Ref.get(seen)).toEqual([["app"], ROOT, ["apps/a"], ["wt"], 1])
@@ -136,6 +191,33 @@ describe("check --complexity", () => {
         untracked: ["apps/a/package.json"],
         files: { [`${ROOT}/apps/a/package.json`]: "{}\n", [`${ROOT}/pnpm-workspace.yaml`]: "packages:\n  - apps/*\n" }
       }))))
+})
+
+describe("check --complexity when oxlint's numbers can't be read", () => {
+  const REASON = "oxlint exited 101: panic"
+
+  it.effect("human output lists fallow's functions and says what wasn't measured; the reason is one line on stderr", () =>
+    Effect.gen(function*() {
+      const { stderr, stdout } = yield* runWith(["--complexity"], [], withoutOxlint)
+      expect(stderr).toBe(`cyclomatic and npath unavailable: ${REASON}`)
+      expect(stdout.split("\n").slice(3)).toEqual([
+        "  src/b.ts:1 worst — cognitive 9, cyclomatic not measured, npath not measured, nesting 0, 3 lines, file fan-in 4",
+        "  src/app/index.ts:1 middling — cognitive 5, cyclomatic not measured, npath not measured, nesting 0, 3 lines, file fan-in 4",
+        "  src/app/index.ts:1 mild — cognitive 2, cyclomatic not measured, npath not measured, nesting 0, 3 lines, file fan-in 4"
+      ])
+    }))
+
+  it.effect("json has the functions with null for both, and the reason on one line where the counts would be", () =>
+    Effect.gen(function*() {
+      const { stderr, stdout } = yield* runWith(["--complexity", "--format", "json"], [], withoutOxlint)
+      expect(JSON.parse(stdout)).toEqual({
+        findings: [],
+        slack: [],
+        complexity: [worst, middling, mild].map((one) => ({ ...one, cyclomatic: null, npath: null })),
+        oxlintUnavailable: REASON
+      })
+      expect(stderr).toBe(`cyclomatic and npath unavailable: ${REASON}`)
+    }))
 })
 
 describe("check --complexity when the reading fails", () => {

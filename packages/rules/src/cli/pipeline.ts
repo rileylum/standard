@@ -22,13 +22,14 @@ import type { AdrMissing, AdrRequired, Baseline, BaselineInvalid } from "../base
 import { load } from "../catalog/index.ts"
 import type { Catalog, CatalogInvalid, MissingCatalogEntry } from "../catalog/index.ts"
 import { check as checkEdges } from "../edges/index.ts"
-import { ruleId, Unsupported, worstFirst } from "../findings/index.ts"
+import { complexityList, ruleId, Unsupported } from "../findings/index.ts"
 import type {
+  ComplexityList,
+  ComplexityReading,
   Engine,
   EngineContext,
   EngineFailed,
   Finding,
-  FunctionComplexity,
   Slack,
   TsconfigInvalid,
   TsconfigMissing,
@@ -82,15 +83,15 @@ export interface Deps {
     root: string
   ) => Effect.Effect<TsconfigReport, EngineFailed | Unsupported | TsconfigMissing | TsconfigInvalid, Process | Files>
   /**
-   * Every function's complexity, in any order; run only with the complexity option, and only after the engines, since
-   * it writes the config file fallow's engine writes.
+   * Every function's complexity in the whole project, in any order; run only with the complexity option, and only after
+   * the engines, since it writes the config file fallow's engine writes.
    */
   readonly complexity: (
     map: StandardMap,
     root: string,
     packageRoots: ReadonlyArray<string>,
     worktrees: ReadonlyArray<string>
-  ) => Effect.Effect<ReadonlyArray<FunctionComplexity>, EngineFailed, Process | Files>
+  ) => Effect.Effect<ComplexityReading, EngineFailed, Process | Files>
   /** This package's docs folder, which the catalog reads. */
   readonly docsDir: string
   /** How doc and ADR paths are shown to the consumer. */
@@ -111,10 +112,11 @@ export interface Outcome {
   /** The pairs the applied baseline allows more of than this run found (R21); none under --affected. */
   readonly slack: ReadonlyArray<Slack>
   /**
-   * With the complexity option: the functions, worst first (under --affected, only those in the changed files), or why
-   * they couldn't be read, which is no failure of the run.
+   * With the complexity option: the functions, worst first, with how many the two engines didn't match or why oxlint's
+   * numbers are missing (under --affected, for the changed files only); or why there is no list. Neither reason is a
+   * failure of the run.
    */
-  readonly complexity: Option.Option<Result.Result<ReadonlyArray<FunctionComplexity>, EngineFailed>>
+  readonly complexity: Option.Option<Result.Result<ComplexityList, EngineFailed>>
 }
 
 /** The growth check has no merge-base to compare with: usually a shallow checkout or a base branch it doesn't have. */
@@ -372,9 +374,12 @@ const collect = (options: Options, deps: Deps) =>
     return { findings: stages.flat(), baseRef: Option.map(scope, (affected) => affected.baseRef), map, ctx }
   })
 
+/** What a project without functions gives. */
+const NO_FUNCTIONS: ComplexityReading = { functions: [], oxlintOnly: [] }
+
 /**
- * The functions the complexity option lists, worst first, or none without it. The list is advice, so a reading that
- * fails is part of the outcome and never stops the run. No changed files have no functions, so nothing is read.
+ * The list the complexity option asks for, or none without it. It is advice, so a reading that fails is part of the
+ * outcome and never stops the run. No changed files have no functions, so nothing is read.
  */
 const complexityOf = (
   options: Options,
@@ -386,10 +391,10 @@ const complexityOf = (
     return Effect.succeed(Option.none())
   }
   const reading = ctx.files?.length === 0
-    ? Effect.succeed([])
+    ? Effect.succeed(NO_FUNCTIONS)
     : deps.complexity(map, ctx.root, ctx.packageRoots ?? [], ctx.worktrees ?? [])
   return reading.pipe(
-    Effect.map((functions) => worstFirst(functions, ctx.files)),
+    Effect.map((project) => complexityList(project, ctx.files)),
     Effect.result,
     Effect.map(Option.some)
   )

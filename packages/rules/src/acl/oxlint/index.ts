@@ -1,65 +1,31 @@
-import { createRequire } from "node:module"
-import { dirname, join } from "node:path"
 import { Effect, Schema } from "effect"
-import { worktreeGlob } from "../../findings/index.ts"
 import type { Engine, EngineFailed, Finding } from "../../findings/index.ts"
 import type { ProcessResult } from "../../platform/index.ts"
 import { Process } from "../../platform/index.ts"
 import { ignorePath, presetPath } from "../../../oxlint/index.js"
-import { failure, relativeTo } from "../engine/index.ts"
+import { relativeTo } from "../engine/index.ts"
+import {
+  cyclomaticAndNpath,
+  decodeDiagnostics,
+  decodeNumbers,
+  ENGINE,
+  failed,
+  isString,
+  Output,
+  projectArgs,
+  resolveCommand,
+  runOxlint
+} from "./complexity.ts"
+import type { Diagnostic } from "./complexity.ts"
 
-const ENGINE = "oxlint"
-
-const require = createRequire(import.meta.url)
-
-export { ignorePath, presetPath }
-
-/**
- * How check runs oxlint: this package's oxlint, with OXLINT_TSGOLINT_PATH pointing at this package's
- * oxlint-tsgolint, because oxlint looks for tsgolint in the project and a consumer doesn't install it.
- * Process.run takes no environment, so the variable goes through `env`.
- */
-interface Command {
-  readonly cmd: string
-  readonly prefix: ReadonlyArray<string>
-}
-
-const BinField = Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])
-const decodeManifest = Schema.decodeUnknownSync(Schema.Struct({ bin: BinField }))
-const isString = Schema.is(Schema.String)
-
-/** The script a dependency of this package ships as `bin`, resolved through its package.json. */
-const binPath = (pkg: string, bin: string): string => {
-  const manifestPath = require.resolve(`${pkg}/package.json`)
-  const manifest = decodeManifest(require(manifestPath))
-  const entry = isString(manifest.bin) ? manifest.bin : manifest.bin[bin]
-  if (entry === undefined) {
-    throw new Error(`${pkg} has no bin named ${bin}`)
-  }
-  return join(dirname(manifestPath), entry)
-}
-
-/** Resolves the command from this package's own install; throws when a dependency is missing. */
-export const resolveCommand = (): Command => ({
-  cmd: "env",
-  prefix: [`OXLINT_TSGOLINT_PATH=${binPath("oxlint-tsgolint", "tsgolint")}`, process.execPath, binPath("oxlint", "oxlint")]
-})
+export { cyclomaticAndNpath, decodeNumbers, ignorePath, Output, presetPath, resolveCommand }
 
 /**
  * The arguments after the oxlint binary for a lint run; files left out lints the whole project. The file list comes
  * after `--`, so a committed file named like a flag (`--ignore-pattern=**.ts`) is linted as a path, not obeyed.
- * --ignore-path replaces the project's .eslintignore with the package's empty one, so a committed ignore file can't
- * take files out of the lint. Each worktree folder under the root (relative to it) gets an --ignore-pattern: a worktree
- * is another checkout, not part of the project.
  */
 export const lintArgs = (files?: ReadonlyArray<string>, worktrees: ReadonlyArray<string> = []): ReadonlyArray<string> => [
-  "-c",
-  presetPath,
-  "-f",
-  "json",
-  "--ignore-path",
-  ignorePath,
-  ...worktrees.flatMap((folder) => ["--ignore-pattern", worktreeGlob(folder)]),
+  ...projectArgs(presetPath, worktrees),
   ...(files === undefined ? [] : ["--", ...files])
 ]
 
@@ -68,28 +34,6 @@ export const printConfigArgs: ReadonlyArray<string> = ["-c", presetPath, "--prin
 
 /** The extensions oxlint lints; other changed files (Markdown, JSON) are not passed to it. */
 const LINTABLE = /\.(?:[cm]?[jt]sx?)$/u
-
-const Span = Schema.Struct({ line: Schema.Int, column: Schema.Int })
-
-const Diagnostic = Schema.Struct({
-  message: Schema.String,
-  /** `plugin(rule)`; absent for parse errors. */
-  code: Schema.optionalKey(Schema.String),
-  severity: Schema.Literals(["error", "warning"]),
-  url: Schema.optionalKey(Schema.String),
-  help: Schema.optionalKey(Schema.String),
-  filename: Schema.NonEmptyString,
-  labels: Schema.Array(Schema.Struct({ span: Span }))
-})
-type Diagnostic = typeof Diagnostic.Type
-
-/** The fields of `oxlint -f json` that check reads; others are ignored. */
-export const Output = Schema.Struct({ diagnostics: Schema.Array(Diagnostic) })
-type Output = typeof Output.Type
-
-const decodeOutput = Schema.decodeUnknownEffect(Schema.fromJsonString(Output))
-
-const failed = failure(ENGINE)
 
 const CODE = /^([^()\s]+)\(([^()\s]+)\)$/u
 
@@ -111,9 +55,6 @@ export const ruleOfCode = (code: string | undefined): string | undefined => {
   const [, plugin = "", rule = ""] = match
   return `${PLUGIN_OF_CODE.get(plugin) ?? plugin}/${rule}`
 }
-
-/** oxlint prints this instead of JSON when none of the given paths is lintable. */
-const NO_FILES = "No files found to lint."
 
 /**
  * oxlint's report of a disable comment that hid nothing (reportUnusedDisableDirectives, from the nkzw base). It has no
@@ -143,23 +84,13 @@ const toFinding = (diagnostic: Diagnostic, root: string): Effect.Effect<Finding,
 }
 
 /** Turns oxlint's JSON into oxlint:<plugin>/<rule> findings; anything else it prints is EngineFailed. */
-export const decode = (result: ProcessResult, root: string): Effect.Effect<ReadonlyArray<Finding>, EngineFailed> => {
-  if (result.code !== 0 && result.code !== 1) {
-    return Effect.fail(failed(`oxlint exited ${result.code}: ${result.stderr.trim() || result.stdout.trim()}`))
-  }
-  if (result.stdout.startsWith(NO_FILES)) {
-    return Effect.succeed([])
-  }
-  return decodeOutput(result.stdout).pipe(
-    Effect.mapError((error) =>
-      failed(`unreadable oxlint output (exit ${result.code}): ${result.stderr.trim() || result.stdout.trim() || error.message}`)
-    ),
-    Effect.flatMap((output) =>
-      Effect.forEach(output.diagnostics.filter((diagnostic) => !isUnusedDirective(diagnostic)), (diagnostic) =>
+export const decode = (result: ProcessResult, root: string): Effect.Effect<ReadonlyArray<Finding>, EngineFailed> =>
+  decodeDiagnostics(result).pipe(
+    Effect.flatMap((diagnostics) =>
+      Effect.forEach(diagnostics.filter((diagnostic) => !isUnusedDirective(diagnostic)), (diagnostic) =>
         toFinding(diagnostic, root))
     )
   )
-}
 
 /**
  * Runs the preset on the whole project, or on ctx.files when given; [] means nothing changed. Only JS and TS
@@ -174,12 +105,7 @@ export const make: Effect.Effect<Engine, never, Process> = Effect.gen(function*(
       if (files?.length === 0) {
         return Effect.succeed([])
       }
-      return Effect.try({ try: resolveCommand, catch: (error) => failed(`cannot resolve oxlint: ${String(error)}`) }).pipe(
-        Effect.flatMap((command) =>
-          process.run(command.cmd, [...command.prefix, ...lintArgs(files, ctx.worktrees)], ctx.root).pipe(
-            Effect.mapError((error) => failed(error.message))
-          )
-        ),
+      return runOxlint(process, lintArgs(files, ctx.worktrees), ctx.root).pipe(
         Effect.flatMap((result) => decode(result, ctx.root))
       )
     }

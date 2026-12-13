@@ -5,7 +5,7 @@ import { Config, Console, Effect, Layer, Option, Runtime, Schema } from "effect"
 import manifest from "../package.json" with { type: "json" }
 import { make as effectTsgo, severities as effectSeverities } from "./acl/effect-tsgo/index.ts"
 import { functionComplexity, make as fallow } from "./acl/fallow/index.ts"
-import { make as oxlint } from "./acl/oxlint/index.ts"
+import { cyclomaticAndNpath, make as oxlint } from "./acl/oxlint/index.ts"
 import { checkTsconfig, make as tsgo } from "./acl/tsgo/index.ts"
 import { run as runCheck } from "./cli/index.ts"
 import type { StandardMap } from "./map/index.ts"
@@ -34,7 +34,7 @@ const run = Effect.gen(function*() {
   return yield* runCheck(process.argv.slice(2), {
     engines,
     tsconfig: checkTsconfig,
-    complexity: functionComplexity,
+    complexity: functionComplexity(cyclomaticAndNpath),
     docsDir: `${packageDir}docs`,
     displayDir: "node_modules/@standard/rules/docs",
     version: manifest.version,
