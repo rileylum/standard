@@ -24,6 +24,8 @@ baseline file counts as an empty baseline.
 **How the base's version is read:** from the base ref's `package.json` and its pnpm overrides, as pnpm 10.32.1 applies
 them at the root:
 
+- A `peerDependencies` range counts only when no other field declares the standard, as pnpm installs the other field's
+  spec. The `declarations` reason below gives the one exception.
 - If `package.json` has any override, in `pnpm.overrides` or `resolutions`, pnpm ignores every override in
   `pnpm-workspace.yaml`. A key in both `pnpm.overrides` and `resolutions` takes its `pnpm.overrides` value. Both were
   seen in real pnpm 10.32.1 installs.
@@ -31,7 +33,7 @@ them at the root:
   matches the declared spec: it is the same text, or a range that holds the exact version declared. Beside a git spec,
   `workspace:*` or a tag such as `latest`, only the same text matches. A key with a parent
   (`<parent>>@standard/rules`) applies only when the parent is the root package, at a version in any range the key gives
-  it.
+  it. pnpm reads the root's version strictly: `v1.0.0` is 1.0.0, but `=1.0.0` or `1.0` is in no range.
 - Overrides with the root package as parent come first: when one applies, pnpm doesn't read the ones without a parent.
 - When every override that is left gives the same value, that is the version. When they give different values,
   pnpm 10.32.1 picks one by an order `check` doesn't guess.
@@ -56,7 +58,7 @@ when `check` finds it, its key and its value, or each field that declares the st
 | selector | `check` can't tell whether an override applies: the declared spec is a range, a prerelease, or one `check` can't read (`^=0.4.0`, a version with a 16-digit part, or a tag with a digit such as `next-11`), `check` can't read a range in the key (one over 256 characters, say), or the key gives the root package a range and the root's version is a prerelease. | Drop the selector from the key, or declare the standard as a git tag. When it is the root package's range, drop that range from the key instead (`app@^1>@standard/rules` becomes `app>@standard/rules`): the fix then names the root's version. |
 | reference | An override takes its spec from another package (`$<other>`) or a catalog (`catalog:`). | Write the version itself. |
 | removed | The overrides that apply remove the standard from the root (`-`). Another package or install may still run it there. | If the standard should be installed at the root, drop the `-` override. If the removal is on purpose, the warning stays while the base removes the standard, and growth is still checked with no rule counted as new. While the base removes the standard, an upgrade that adds a rule's counts can't pass, so restore the standard at the base first. |
-| declarations | `package.json` declares the standard in more than one field, with different specs. | Declare it once. |
+| declarations | `package.json` declares the standard in more than one field, with different specs. A `peerDependencies` range is one of them only when an override may turn it into a spec that isn't a range (a git tag, an `npm:` alias or a dist-tag, say), as pnpm can install that instead of the other field's: the fix then names the override too. | Declare it once. |
 
 A base whose `package.json` doesn't declare the standard at all is a first adoption: every rule is new, with no warning.
 
