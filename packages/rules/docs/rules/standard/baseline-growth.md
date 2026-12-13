@@ -28,9 +28,10 @@ them at the root:
   `pnpm-workspace.yaml`. A key in both `pnpm.overrides` and `resolutions` takes its `pnpm.overrides` value. Both were
   seen in real pnpm 10.32.1 installs.
 - An override applies to the standard when its key is `@standard/rules`, or `@standard/rules@<selector>` and the selector
-  matches the declared spec: it is the same text, or a range that holds the exact version declared. Beside a git spec or
-  `workspace:*`, only the same text matches. A key with a parent (`<parent>>@standard/rules`) applies only when the
-  parent is the root package, at a version in any range the key gives it.
+  matches the declared spec: it is the same text, or a range that holds the exact version declared. Beside a git spec,
+  `workspace:*` or a tag such as `latest`, only the same text matches. A key with a parent
+  (`<parent>>@standard/rules`) applies only when the parent is the root package, at a version in any range the key gives
+  it.
 - Overrides with the root package as parent come first: when one applies, pnpm doesn't read the ones without a parent.
 - When every override that is left gives the same value, that is the version. When they give different values,
   pnpm 10.32.1 picks one by an order `check` doesn't guess.
@@ -52,8 +53,8 @@ when `check` finds it, its key and its value, or each field that declares the st
 | Reason | At the base | Fix |
 | --- | --- | --- |
 | several | Overrides of `@standard/rules` that all apply have different values. | Give them one value, or keep one. |
-| selector | `check` can't tell whether an override applies: the declared spec is a range, a prerelease, or an exact version `check` can't read (one with a 16-digit part, say), `check` can't read a range in the key (one over 256 characters, say), or the key gives the root package a range and the root's version is a prerelease. | Drop the selector from the key, or declare the standard as a git tag. When it is the root package's range, drop that range from the key instead (`app@^1>@standard/rules` becomes `app>@standard/rules`): the fix then names the root's version. |
-| reference | An override takes another package's spec (`$<other>`). | Write the version itself. |
+| selector | `check` can't tell whether an override applies: the declared spec is a range, a prerelease, or one `check` can't read (`^=0.4.0`, a version with a 16-digit part, or a tag with a digit such as `next-11`), `check` can't read a range in the key (one over 256 characters, say), or the key gives the root package a range and the root's version is a prerelease. | Drop the selector from the key, or declare the standard as a git tag. When it is the root package's range, drop that range from the key instead (`app@^1>@standard/rules` becomes `app>@standard/rules`): the fix then names the root's version. |
+| reference | An override takes its spec from another package (`$<other>`) or a catalog (`catalog:`). | Write the version itself. |
 | removed | The overrides that apply remove the standard from the root (`-`). Another package or install may still run it there. | If the standard should be installed at the root, drop the `-` override. If the removal is on purpose, the warning stays while the base removes the standard, and growth is still checked with no rule counted as new. While the base removes the standard, an upgrade that adds a rule's counts can't pass, so restore the standard at the base first. |
 | declarations | `package.json` declares the standard in more than one field, with different specs. | Declare it once. |
 
