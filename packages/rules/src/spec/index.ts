@@ -77,6 +77,6 @@ export const isVersionTag = (ref: string): boolean => VERSION_TAG.test(ref)
 
 export { declarationsOf, describeOverride, effectiveOverrides, fromRecord, Installed, installed } from "./overrides.ts"
 export { overriddenName, peerOverrides, splitUnsure } from "./overrides.ts"
-export { workspace } from "./workspace.ts"
+export { aliasOffsets, workspace } from "./workspace.ts"
 export type { Declaration, Override } from "./overrides.ts"
 export type { UnreadableKind, Workspace } from "./workspace.ts"

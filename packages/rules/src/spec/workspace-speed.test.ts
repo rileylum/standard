@@ -1,0 +1,227 @@
+import { describe, expect, it } from "@effect/vitest"
+import { parseDocument } from "yaml"
+import { workspace } from "./index.ts"
+
+/** The workspace read from these lines. */
+const read = (...lines: ReadonlyArray<string>) => workspace(lines.join("\n"))
+
+/** The unreadable parts of a pnpm-workspace.yaml made of these lines: line, scope and kind. */
+const kindsAt = (...lines: ReadonlyArray<string>) =>
+  read(...lines).unreadable.map((entry) => [entry.line, entry.scope, entry.kind])
+
+/** A block list of the item so many times, one per line. */
+const listOf = (count: number, item: string) => Array.from({ length: count }, () => `  - ${item}`)
+
+/** The inside of a flow list of the item so many times. */
+const times = (count: number, item: string) => Array.from({ length: count }, () => item).join(", ")
+
+/** So many aliases to an empty mapping, from line 4. */
+const emptyRefs = (aliases: number) => ["packages: [apps/*]", "x-empty: &e {}", "x-refs:", ...listOf(aliases, "*e")]
+
+/** So many aliases, from line 4, to a list that holds aliases to an empty mapping itself. */
+const emptyLists = (inside: number, aliases: number) => [
+  "x-empty: &e {}",
+  `x-list: &l [${times(inside, "*e")}]`,
+  "x-refs:",
+  ...listOf(aliases, "*l")
+]
+
+/** Reads these lines, and how many ms of this thread's CPU time that took (Node 23.9 or later). */
+const timed = (lines: ReadonlyArray<string>) => {
+  const start = process.threadCpuUsage()
+  const found = read(...lines)
+  const { system, user } = process.threadCpuUsage(start)
+  return { found, took: (user + system) / 1000 }
+}
+
+/**
+ * Reads these lines, which has to take under 1 000 ms of CPU, whatever their shape. CPU time leaves out waiting for a
+ * core, and the faster of two reads counts, since the first can pay for compiling the code and growing the heap. Even so,
+ * a read in the whole suite, which runs on every core, takes up to twice what it takes alone. The smallest row that
+ * catches the reader of 0.4.0, whose cost grew with the square of the file, is the one of 10 000 anchors: that reader took
+ * 1 261 ms with this file run alone, over the budget of 1 000, and this one takes 178 to 195 ms in the whole suite.
+ */
+const readAtOnce = (...lines: ReadonlyArray<string>) => {
+  const [first, second] = [timed(lines), timed(lines)]
+  expect(Math.min(first.took, second.took)).toBeLessThan(1000)
+  return second.found
+}
+
+describe("spec.workspace: what counts towards the alias limit, and how fast it is said", () => {
+  it("10 001 aliases to an empty mapping are past the limit, at the last one, and said at once; 10 000 aren't", () => {
+    expect(readAtOnce(...emptyRefs(10_001)).unreadable).toEqual([
+      {
+        line: 10_004,
+        text: "- *e",
+        scope: "document",
+        reason: "its aliases and merge keys take more than 10 000 resolutions",
+        kind: "alias-limit"
+      }
+    ])
+    expect(readAtOnce(...emptyRefs(10_000))).toEqual({ packages: [{ glob: "apps/*", line: 1 }], overrides: [], unreadable: [] })
+  })
+
+  it("aliases to an empty mapping multiply like any other: a list of 98 is followed 100 times, not 101", () => {
+    // 98 in the list, and 99 each time it is named: 9 998, then 10 097.
+    expect(kindsAt(...emptyLists(98, 100))).toEqual([])
+    expect(kindsAt(...emptyLists(98, 101))).toEqual([[104, "document", "alias-limit"]])
+    // 800, then 801 each time, so the 12th. These 6 KB took the yaml package's count a minute.
+    expect(readAtOnce(...emptyLists(800, 800)).unreadable.map((entry) => [entry.line, entry.kind])).toEqual([[15, "alias-limit"]])
+  })
+
+  it("a merge key that names a list counts the list's entries: 4 999 are brought in twice, not three times", () => {
+    const list = `x-list: &l [${times(4999, "{}")}]`
+    expect(kindsAt(list, "x-maps:", ...listOf(2, "<<: *l"))).toEqual([])
+    // The third is past the limit, and the fourth isn't followed: the limit is the problem, not what the fourth brings in.
+    expect(kindsAt(list, "x-maps:", ...listOf(4, "<<: *l"))).toEqual([[5, "document", "alias-limit"]])
+    // Named anywhere else, the list is one alias like any other.
+    expect(kindsAt(list, `x-refs: [${times(3, "*l")}]`)).toEqual([])
+  })
+
+  it("mappings that each merge the one before are read, as pnpm reads them: 20 take 210 resolutions", () => {
+    const chain = Array.from({ length: 20 }, (_, n) => `m${n}: &m${n} { ${n === 0 ? "" : `<<: *m${n - 1}, `}k${n}: 1.0.${n} }`)
+    const { overrides, unreadable } = read(...chain, "overrides:", "  <<: *m19")
+    expect(unreadable).toEqual([])
+    expect(overrides.map((override) => [override.key, override.line])).toEqual(chain.map((_, n) => [`k${n}`, n + 1]))
+  })
+
+  it("a mapping that many merge keys bring in is worked out once, whatever it merges itself", () => {
+    const base = `x-base: &b { <<: [${times(6000, "{}")}], foo: 1.0.0 }`
+    expect(readAtOnce(base, `overrides: { <<: [${times(6000, "*b")}] }`)).toEqual({
+      packages: [],
+      overrides: [{ key: "foo", name: "foo", spec: "1.0.0", line: 1 }],
+      unreadable: []
+    })
+  })
+})
+
+/** One line for each number under count. */
+const linesOf = (count: number, line: (n: number) => string) => Array.from({ length: count }, (_, n) => line(n))
+
+/** The inside, so many levels deep. */
+const nest = (depth: number, [open, close]: readonly [string, string], inside: string) =>
+  `${open.repeat(depth)}${inside}${close.repeat(depth)}`
+
+const LIST = ["[", "]"] as const
+const MAPPING = ["{a: ", "}"] as const
+
+/** The line, kind and reason of each part that can't be read, read at once. */
+const refusedAtOnce = (...lines: ReadonlyArray<string>) =>
+  readAtOnce(...lines).unreadable.map(({ kind, line, reason }) => [line, kind, reason])
+
+const NOTHING = { packages: [], overrides: [], unreadable: [] }
+
+/** An anchor with a name so long, and so many aliases to it. */
+const named = (length: number, aliases: number) => {
+  const name = "n".repeat(length)
+  return [`x: &${name} v`, "y:", ...listOf(aliases, `*${name}`)]
+}
+
+describe("spec.workspace: wide files are read at once", () => {
+  const overrides = ["overrides:", ...linesOf(17_000, (n) => `  pkg-${n}: 1.0.0`)]
+
+  it("17 000 keys in one mapping, and one of them written twice", () => {
+    const found = readAtOnce(...overrides)
+    expect([found.overrides.length, found.unreadable]).toEqual([17_000, []])
+    expect(refusedAtOnce(...overrides, "  pkg-0: 1.0.0")).toEqual([[17_002, "duplicate-key", "Map keys must be unique"]])
+  })
+
+  it("5 000 mappings that each merge the one before are past the alias limit, at the 141st", () => {
+    const chain = linesOf(5000, (n) => `m${n + 1}: &m${n + 1}\n  <<: *m${n}\n  k${n}: 1`)
+    expect(refusedAtOnce("m0: &m0 {a: 1}", ...chain)).toEqual([
+      [423, "alias-limit", "its aliases and merge keys take more than 10 000 resolutions"]
+    ])
+  })
+
+  it("10 000 anchors, and aliases to half of them", () => {
+    const anchors = linesOf(10_000, (n) => `  k${n}: &n${n} v`)
+    expect(readAtOnce("x:", ...anchors, "y:", ...linesOf(5000, (n) => `  - *n${n}`))).toEqual(NOTHING)
+  })
+
+  it("long anchor names, named many times", () => {
+    expect(readAtOnce(...named(100_000, 8))).toEqual(NOTHING)
+    expect(readAtOnce(...named(100, 1500))).toEqual(NOTHING)
+    expect(readAtOnce(...named(100, 8000))).toEqual(NOTHING)
+  })
+
+  it("a flat flow list", () => {
+    expect(readAtOnce(`x: [${"1,".repeat(99_999)}1]`)).toEqual(NOTHING)
+  })
+})
+
+/** Lists nested so deep. */
+const textAt = (depth: number) => `x: ${nest(depth, LIST, "")}`
+
+describe("spec.workspace: deep files are read, or refused, at once", () => {
+  it("an anchor used again inside its own node 700 deep, then named 9 900 times 700 deep", () => {
+    expect(readAtOnce(`x: ${nest(700, ["&a [", "]"], "")}`, `y: ${nest(700, LIST, times(9900, "*a"))}`)).toEqual(NOTHING)
+  })
+
+  it("9 900 aliases to a plain anchor, 400 deep", () => {
+    expect(readAtOnce("a: &a 1", `x: ${nest(400, LIST, times(9900, "*a"))}`)).toEqual(NOTHING)
+  })
+
+  it("25 000 small mappings, 900 lists or 700 mappings deep", () => {
+    // Only a smoke row: the reader of 0.4.0 took about 900 ms for the lists, under the budget.
+    const wide = "{a: 1},".repeat(25_000)
+    expect(readAtOnce(`x: ${nest(900, LIST, wide)}`)).toEqual(NOTHING)
+    expect(readAtOnce(`x: ${nest(700, MAPPING, `[${wide}]`)}`)).toEqual(NOTHING)
+  })
+
+  it("about 5 000 levels are invalid YAML, as deep as the parser goes, in each style", () => {
+    for (const text of [nest(5000, LIST, ""), nest(5000, MAPPING, "1"), `\n  ${"- ".repeat(5000)}1`]) {
+      expect(readAtOnce(`x: ${text}`).unreadable.map(({ kind, scope }) => [scope, kind])).toEqual([["document", "parse"]])
+    }
+  })
+
+  it("the deepest nesting the parser takes is read or refused, and never throws", () => {
+    let [parses, fails] = [100, 5000]
+    while (fails - parses > 1) {
+      const depth = Math.floor((parses + fails) / 2)
+      if (parseDocument(textAt(depth)).errors.length === 0) {
+        parses = depth
+      } else {
+        fails = depth
+      }
+    }
+    expect(["", "parse"]).toContain(readAtOnce(textAt(parses)).unreadable.map(({ kind }) => kind).join(","))
+  })
+})
+
+describe("spec.workspace: ordered maps past 10 000 entries are refused, at the tag", () => {
+  const entries = linesOf(10_000, (n) => `  - k${n}: v`)
+  const refusal = [[2, "parse", "an ordered map (!!omap or !!pairs) here has more than 10 000 entries"]]
+
+  for (const tag of ["!!omap", "!!pairs"]) {
+    it(`${tag}: 10 000 are read, 10 001 aren't, in YAML 1.2 and 1.1`, () => {
+      expect(readAtOnce("a: 1", `x: ${tag}`, ...entries)).toEqual(NOTHING)
+      expect(refusedAtOnce("a: 1", `x: ${tag}`, ...entries, "  - last: v")).toEqual(refusal)
+      expect(refusedAtOnce("%YAML 1.1", "---", `x: ${tag}`, ...entries, "  - last: v").map(([line]) => line)).toEqual([3])
+    })
+  }
+})
+
+/** A mapping of 6 000 keys, and so many mappings that each merge it, all merged into overrides:. */
+const wrapped = (count: number) => [
+  "b: &b",
+  ...linesOf(6000, (n) => `  p${n}: 1.0.0`),
+  ...linesOf(count, (n) => `w${n + 1}: &w${n + 1} {<<: *b}`),
+  `overrides: {<<: [${linesOf(count, (n) => `*w${n + 1}`).join(", ")}]}`
+]
+
+describe("spec.workspace: merge keys that bring in many keys", () => {
+  it("are read up to 1 000 000 keys, counted each time one is brought in: each mapping here takes 12 000", () => {
+    const found = readAtOnce(...wrapped(80))
+    expect([found.overrides.length, found.unreadable]).toEqual([6000, []])
+    // 83 take 996 000, and the 84th's own merge key 6 000 more. It is on line 6 001 + 84.
+    expect(refusedAtOnce(...wrapped(90))).toEqual([
+      [6085, "alias-limit", "its merge keys bring in more than 1 000 000 keys"]
+    ])
+  })
+
+  it("bring a mapping in once, however often they name it", () => {
+    const base = ["b: &b", ...linesOf(10_000, (n) => `  p${n}: 1.0.0`)]
+    const found = readAtOnce(...base, "overrides:", `  <<: [${times(9900, "*b")}]`)
+    expect([found.overrides.length, found.unreadable]).toEqual([10_000, []])
+  })
+})
