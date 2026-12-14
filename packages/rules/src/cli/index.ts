@@ -136,7 +136,7 @@ const flags = {
   ),
   format: Flag.Literals("format", ["human", "json"]).pipe(
     Flag.withDefault("human"),
-    Flag.withDescription("human: one block per error, warnings one line per rule; json: { \"findings\": [...], \"slack\": [...] }, every finding; with --complexity also \"complexity\": [...] and \"unmatched\": {...}, how many functions fallow and oxlint didn't match, or \"oxlintUnavailable\": \"<reason>\" in its place when oxlint's numbers can't be read; or only \"complexityUnavailable\": \"<reason>\" when there is no list.")
+    Flag.withDescription("human: one block per error, warnings one line per rule; json: { \"findings\": [...], \"slack\": [...] }, every finding; with --complexity also \"complexity\": [...] and \"unmatched\": {...}, how many functions fallow and oxlint didn't match, or null beside \"oxlintUnavailable\": \"<reason>\" when oxlint's numbers can't be read; or only \"complexityUnavailable\": \"<reason>\" when there is no list.")
   ),
   warnings: Flag.Boolean("warnings").pipe(
     Flag.withDefault(false),
