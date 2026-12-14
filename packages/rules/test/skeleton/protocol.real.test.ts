@@ -175,9 +175,9 @@ const refusesItsOwnChunks = Effect.gen(function*() {
 
 /**
  * Get's own error is a union with another in it, through a suspend, so each member has a test, named by its place and
- * its class. Slow's would fail if it left out the inner union's check, which refuses most numbers. Auth's error has the
- * tag of Get's Denied, whose code is a number sent as a string, so it comes back as that one: the message shows the
- * fields of both.
+ * its identifier, here a class's tag. Slow's would fail if it left out the inner union's check, which refuses most
+ * numbers. Auth's error has the tag of Get's Denied, whose code is a number sent as a string, so it comes back as that
+ * one: the message shows the fields of both.
  */
 const testsEachMember = Effect.gen(function*() {
   const run = yield* runWireWith(
@@ -210,8 +210,59 @@ export const Get = Rpc.make("Get", { error: Schema.Union([Missing, Schema.suspen
 })
 
 /**
+ * Fail's error is a sound oneOf union: it takes any whole number but 0, which both of its members accept. A test of one
+ * member alone would try 0 and fail, so the union has one test, as a whole.
+ */
+const keepsOneOfWhole = Effect.gen(function*() {
+  const run = yield* runWireWith(
+    `const NonZero = Schema.Union([
+  Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  Schema.Int.check(Schema.isLessThanOrEqualTo(0))
+], { mode: "oneOf" })
+export const Fail = Rpc.make("Fail", { error: NonZero })
+`
+  )
+  // Fail's payload and success are the same Void: one test.
+  expect(run.rows).toEqual({
+    ...HELLO_PASSES,
+    [title("Fail.payload")]: "✓",
+    [title("Fail.error")]: "✓",
+    [title("Fail.exit")]: "✓",
+    [title("Fail.exit.error")]: "✓"
+  })
+  expect(run.code).toBe(0)
+})
+
+/**
+ * Gone and Late have one tag, so every Late comes back as a Gone, which only instanceof can tell. The tests of a Schema
+ * on its own don't look at the class: TwinUnion's passes, and so does that of Save's error. Those of an exit do.
+ */
+const tellsClassesApartInAnExit = Effect.gen(function*() {
+  const run = yield* runWireWith(
+    `class Gone extends Schema.TaggedError<Gone>()("Twin", {}) {}
+class Late extends Schema.TaggedError<Late>()("Twin", {}) {}
+export const TwinUnion = Schema.Union([Gone, Late])
+export const Save = Rpc.make("Save", { error: Schema.Union([Gone, Late]) })
+`
+  )
+  // Save's payload and success are the same Void: one test.
+  expect(run.rows).toEqual({
+    ...HELLO_PASSES,
+    [title("TwinUnion")]: "✓",
+    [title("Save.payload")]: "✓",
+    [title("Save.error")]: "✓",
+    [title("Save.exit")]: "✓",
+    [title("Save.exit.error[0] (Twin)")]: "✓",
+    [title("Save.exit.error[1] (Twin)")]: "×"
+  })
+  expect(run.output).toContain(`Twin({ "_tag": "Twin" }), an instance of Late, came back as one of another class, Gone`)
+  expect(run.code).toBe(1)
+})
+
+/**
  * effect validates Text asynchronously, which its own guards and a union's equivalence can't wait for. Nothing is wrong
- * with Text, nor with an RPC whose error has it: in the exit, that error is in a union.
+ * with Text, nor with MaybeNote, a union with Text in it, nor with an RPC whose error has Text: in the exit, that error
+ * is in a union too.
  */
 const waitsForAsyncSchemas = Effect.gen(function*() {
   const run = yield* runWireWith(
@@ -221,6 +272,7 @@ export const Text = Schema.declareConstructor<string>()(
   () => (u) => Effect.andThen(Effect.promise(() => Promise.resolve()), SchemaParser.decodeUnknownEffect(Schema.String)(u)),
   { toCodec: () => Schema.link<string>()(Schema.String, SchemaTransformation.passthrough<string>()) }
 )
+export const MaybeNote = Schema.NullOr(Schema.Struct({ text: Text }))
 export const Send = Rpc.make("Send", { error: Schema.Struct({ text: Text }) })
 `
   )
@@ -228,6 +280,7 @@ export const Send = Rpc.make("Send", { error: Schema.Struct({ text: Text }) })
   expect(run.rows).toEqual({
     ...HELLO_PASSES,
     [title("Text")]: "✓",
+    [title("MaybeNote")]: "✓",
     [title("Send.payload")]: "✓",
     [title("Send.error")]: "✓",
     [title("Send.exit")]: "✓",
@@ -372,9 +425,13 @@ export const Ping = Rpc.make("Ping", { payload: Schema.Struct({ at: Schema.Date 
 
   it.effect("an RPC that refuses its own stream's chunks → the chunks' test under its parse options fails", () => refusesItsOwnChunks, 120_000)
 
-  it.effect("an RPC's error that is a union → a test for each member, by place and class; a failure prints both errors' fields", () => testsEachMember, 120_000)
+  it.effect("an RPC's error that is a union → a test for each member, by place and identifier; a failure prints both errors' fields", () => testsEachMember, 120_000)
 
-  it.effect("a Schema effect validates asynchronously, also in an RPC's error → passing tests", () => waitsForAsyncSchemas, 120_000)
+  it.effect("an RPC's error that is a oneOf union → one test of the whole union, which passes", () => keepsOneOfWhole, 120_000)
+
+  it.effect("two classes with one tag → a union of them passes on its own; in an exit the second's test fails and names both", () => tellsClassesApartInAnExit, 120_000)
+
+  it.effect("a Schema effect validates asynchronously, also in a union and in an RPC's error → passing tests", () => waitsForAsyncSchemas, 120_000)
 
   it.effect("an error effect can't generate, of an RPC, its stream or its middleware → its test and the exit's say which it is", () => namesWhatToAnnotate, 120_000)
 

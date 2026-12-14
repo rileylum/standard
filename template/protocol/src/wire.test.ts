@@ -18,8 +18,8 @@ import { Rpc, RpcMiddleware, RpcSchema } from "effect/rpc"
  * Every Schema index.ts exports, and every payload, success and error of the RPCs it exports, survives the wire for
  * generated values. So does each RPC's whole response, its exit: the success, the errors, its middleware's errors and
  * the defects, as one Schema. Each of those errors also has a test of its own, sent in that exit; one that is a union
- * has a test for each member instead. Schemas and RPCs are found at run time, so a new one is covered as soon as it is
- * exported.
+ * has a test for each member instead, unless it is a oneOf union. Schemas and RPCs are found at run time, so a new one
+ * is covered as soon as it is exported.
  */
 
 /**
@@ -77,7 +77,7 @@ const found = (name: string, schema: Schema.Top, called = "it"): ReadonlyArray<F
   return isWireSchema(schema) && !SchemaAST.isNever(schema.ast) ? [{ name, schema, parts: [{ called, schema }] }] : []
 }
 
-/** A Schema that is no union, and its place in the one it was taken from: "" if that is itself, or [1], or [1][0]. */
+/** A Schema that isn't split, and its place in the one it was taken from: "" if that is itself, or [1], or [1][0]. */
 interface Member {
   readonly place: string
   readonly schema: Schema.Top
@@ -85,13 +85,15 @@ interface Member {
 
 /**
  * A union's members, each union among them split in turn; any other Schema is its own only member. A member's place
- * ends with its class's name, if it has one. The union's checks go with each member, so none has a value they refuse.
+ * ends with its identifier, if it has one: for a Schema.TaggedError, its tag. The union's checks go with each member,
+ * so none has a value they refuse. A oneOf union stays whole, and so does a union in it: it refuses a value that two of
+ * its members accept, and each of those would make it. effect compares any other by the one member that accepts it.
  */
 const membersOf = (ast: SchemaAST.AST, place = ""): ReadonlyArray<Member> => {
   if (SchemaAST.isSuspend(ast)) {
     return membersOf(ast.thunk(), place)
   }
-  if (!SchemaAST.isUnion(ast)) {
+  if (!SchemaAST.isUnion(ast) || ast.options?.mode === "oneOf") {
     const identifier = SchemaAST.resolveIdentifier(ast)
     const named = place === "" || identifier === undefined ? place : `${place} (${identifier})`
     return [{ place: named, schema: Schema.make<Schema.Top>(ast) }]
@@ -103,7 +105,7 @@ const membersOf = (ast: SchemaAST.AST, place = ""): ReadonlyArray<Member> => {
     : members.map((member) => ({ ...member, schema: member.schema.check(...checks) }))
 }
 
-/** An error that an exit can carry, under its name; if it is a union, each member, under that name and its place. */
+/** An error that an exit can carry, under its name; if it is split, each member, under that name and its place. */
 const errorOf = (name: string, error: Schema.Top, called: string): ReadonlyArray<Found> =>
   membersOf(error.ast).flatMap(({ place, schema }) =>
     found(`${name}${place}`, schema, place === "" ? called : `member ${place} of ${called}`)
@@ -206,9 +208,9 @@ const comesBackAs = <A>({ exit, options, schema }: Found, value: A) =>
       Effect.map((back) => Option.getOrElse(Exit.findErrorOption(back), () => back))
     )
 
-/** The Schema class that a value is an instance of, such as a Schema.TaggedError; undefined if it is of none. */
+/** The class that a value is an instance of, such as a Schema.TaggedError; Object if it is of none. */
 const classOf = <A>(value: A) =>
-  Predicate.hasProperty(value, "constructor") && Schema.isSchema(value.constructor) ? value.constructor : undefined
+  Predicate.hasProperty(value, "constructor") && Predicate.isFunction(value.constructor) ? value.constructor : Object
 
 /**
  * What a Schema's own equivalence or formatter gives, or what effect's general one does if it throws. Both look for a
@@ -223,8 +225,9 @@ const printed = <A>(schema: Schema.Constraint, value: A): string =>
 /**
  * The property every test here checks, the calibration's too: a value comes back from the wire as it was. What came
  * back must also be a value of the Schema, because toEquivalence takes that for granted: it finds a value equal to the
- * same one without a required field. And an instance of a class must come back as one of the same class, because effect
- * takes two classes with one identifier (a Schema.TaggedError's is its tag) for the same.
+ * same one without a required field. And an error sent in an exit must come back as an instance of the same Schema
+ * class, if it is of one, because effect takes two classes with one identifier (a Schema.TaggedError's is its tag) for
+ * the same. Only an exit's errors are held to that: on its own, a union of two such classes passes.
  */
 const survives = <A>(sent: Found, value: A) =>
   Effect.gen(function*() {
@@ -232,12 +235,17 @@ const survives = <A>(sent: Found, value: A) =>
     const valid = yield* Effect.isSuccess(Schema.decodeUnknownEffect(Schema.toType(sent.schema), sent.options)(back))
     const equal = valid &&
       bySchema(() => Schema.toEquivalence(sent.schema)(value, back), () => Equal.equals(value, back))
-    const ofClass = classOf(value)
-    if (equal && (ofClass === undefined || classOf(back) === ofClass)) {
+    const sentClass = classOf(value)
+    const backClass = classOf(back)
+    if (equal && (sent.exit === undefined || !Schema.isSchema(sentClass) || backClass === sentClass)) {
       return true
     }
-    const changed = `${printed(sent.schema, value)} came back as ${printed(sent.exit?.error ?? sent.schema, back)}`
-    return yield* Effect.fail(equal ? `${changed}, an instance of another class` : changed)
+    const before = printed(sent.schema, value)
+    return yield* Effect.fail(
+      equal
+        ? `${before}, an instance of ${sentClass.name}, came back as one of another class, ${backClass.name}`
+        : `${before} came back as ${printed(sent.exit?.error ?? sent.schema, back)}`
+    )
   })
 
 const roundTrips = (sent: Found): void => {
@@ -289,15 +297,16 @@ const checkExit = (rpc: Rpc.Any) =>
 /**
  * Proves that the tests of an exit can fail, on four RPCs that only this file has. Three are broken on purpose.
  * Shadowed's own error is a number sent as a string and its middleware's is a string, so the middleware's "403" comes
- * back as the number 403. Overlap's own error is also a member of its middleware's, whose other member has a reason
- * too: that one goes out as Overlap's own, and the reason is lost. Twins' errors are two classes with one tag, so its
- * middleware's comes back as its own. Sound's two errors can't be taken for one another.
+ * back as the number 403. Overlap's own error is also a member of its middleware's, beside one that has a reason too:
+ * that one goes out as Overlap's own, and the reason is lost. The two are a union in a union, so it shows only if both
+ * are split. Twins' errors are two classes with one tag, so its middleware's comes back as its own. Sound's two errors
+ * can't be taken for one another.
  */
 describe("the wire test's calibration", () => {
   class Auth extends RpcMiddleware.Service<Auth>()("Auth", { error: Schema.String }) {}
   const Short = Schema.Struct({ code: Schema.String })
   const Long = Schema.Struct({ code: Schema.String, reason: Schema.String })
-  class Quota extends RpcMiddleware.Service<Quota>()("Quota", { error: Schema.Union([Long, Short]) }) {}
+  class Quota extends RpcMiddleware.Service<Quota>()("Quota", { error: Schema.NullOr(Schema.Union([Long, Short])) }) {}
   class Refused extends Schema.TaggedError<Refused>()("Refused", {}) {}
   class Expired extends Schema.TaggedError<Expired>()("Refused", {}) {}
   class Session extends RpcMiddleware.Service<Session>()("Session", { error: Expired }) {}
@@ -311,7 +320,7 @@ describe("the wire test's calibration", () => {
   /** Printed with a failure below: nothing in the protocol can cause one. */
   const ownRpc = "only wire.test.ts has this RPC: if an effect update changed its result, fix the RPC, not the protocol"
   const changed = expect.stringContaining("came back as")
-  const ofAnotherClass = expect.stringContaining("an instance of another class")
+  const ofAnotherClass = expect.stringContaining("an instance of Expired, came back as one of another class, Refused")
 
   it.effect("an RPC whose errors survive the wire passes", () =>
     Effect.gen(function*() {
@@ -333,7 +342,7 @@ describe("the wire test's calibration", () => {
 
   it.effect("an RPC whose error union drops a field of one member fails", () =>
     Effect.gen(function*() {
-      expect(yield* checkExit(Overlap), ownRpc).toMatchObject({ "Overlap.exit.middleware.Quota[0]": changed })
+      expect(yield* checkExit(Overlap), ownRpc).toMatchObject({ "Overlap.exit.middleware.Quota[0][0]": changed })
     }))
 
   it.effect("an RPC with two error classes of one tag fails", () =>

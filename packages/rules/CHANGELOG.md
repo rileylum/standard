@@ -53,8 +53,9 @@ any Node 24 would do before. The other changes are to the template: a test, and 
   - `<rpc>.exit`: the whole response;
   - `<rpc>.exit.error`, `<rpc>.exit.streamError` and `<rpc>.exit.middleware.<key>`: each error it can carry, sent in
     that response. The key is the one the middleware's class gives `RpcMiddleware.Service`, such as `Auth`. An error
-    that is a union has a test for each member instead, named by its place in the union and its class, if it has one:
-    `<rpc>.exit.error[0] (NotFound)`, or `<rpc>.exit.error[1][0]` for a member of a union in that union;
+    that is a union has a test for each member instead, named by its place in the union and by its identifier, if it has
+    one (a `Schema.TaggedError`'s is its tag): `<rpc>.exit.error[0] (NotFound)`, or `<rpc>.exit.error[1][0]` for a
+    member of a union in that union. A union made with `{ mode: "oneOf" }` keeps one test, as a whole;
   - `<rpc>.payload under its parse options` and, for a stream's chunks, `<rpc>.success.stream under its parse options`,
     only if the RPC sets `Rpc.ParseOptions`. The tests from 0.3.9 use effect's defaults.
 - **After `copier update`, `pnpm test` can go red on your own RPCs.** That is no new rule: the test shows a bug the RPC
@@ -64,19 +65,18 @@ any Node 24 would do before. The other changes are to the template: a test, and 
     and one can be taken for another there. Say the RPC's error is `Schema.FiniteFromString` and its middleware's is
     `Schema.String`: the middleware's `"403"` arrives as the number 403. Or say both are structs, and the middleware's
     has the fields of the RPC's and one more: the client never gets that field. Or say both are a `Schema.TaggedError`
-    with the same tag: the middleware's arrives as the RPC's class, so `catchTag` still finds it but `instanceof`
-    doesn't, and the message ends with `an instance of another class`. Change the errors so that none can be taken for
-    another, by giving each its own `_tag`, say. Fix the Schemas, not the test.
+    with the same tag. Their tests can now fail, when one class's value also decodes as the other: the middleware's then
+    arrives as an instance of the RPC's class, so `catchTag` still finds it but `instanceof` doesn't. The message names
+    both: `…, an instance of Expired, came back as one of another class, Refused`. Change the errors so that none can be
+    taken for another, by giving each its own `_tag`, say. Fix the Schemas, not the test.
   - `Property falsified`, with `Failure: SchemaError: …`: a value fails to encode or decode, under the RPC's
     `Rpc.ParseOptions` if it has them. With `onExcessProperty: "error"`, say, an RPC refuses its own payload, or its
     client a stream's chunks, if their Schema sends a field that it doesn't declare.
   - `… can't generate values for its round trip`, or `Property exhausted`: as for a Schema in 0.3.9. The first now names
     what to annotate, such as `the error of the RPC's middleware Auth` or `member [1] of the RPC's error`. Until now, a
     middleware's error had a test only if `index.ts` exports it.
-- Template: the tests of your Schemas, from 0.3.9, change in three ways:
+- Template: the tests of your Schemas, from 0.3.9, change in two ways:
   - A failing one prints the value and what it came back as, with the fields of an error, not `returned false`.
-  - An instance of a class, such as a `Schema.TaggedError`, must come back as one of the same class. So an exported
-    union of two classes with one tag now fails.
   - A Schema that effect validates asynchronously now passes in a union too, such as `Schema.NullOr` makes. It could
     fail with `Type guard adapter can only return false for schema issues`.
 - Template: the same file has four new tests of its own, under `the wire test's calibration`, on four RPCs that only it
