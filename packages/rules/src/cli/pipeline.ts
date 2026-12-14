@@ -4,6 +4,7 @@ import { asNotAGitRepo, changedFiles, mergeBaseOf } from "../affected/index.ts"
 import type { NotAGitRepo } from "../affected/index.ts"
 import {
   apply,
+  BASELINE_FILE,
   baselinable,
   empty,
   read as readBaseline,
@@ -437,17 +438,33 @@ const unexplainedOf = (root: string, baseline: Baseline, catalog: Catalog) =>
     return unexplained(baseline, (adr) => found.includes(adr), (rule) => catalog.entries.has(rule))
   })
 
+/** The release that removed a rule, where the refusal below can name it. */
+const REMOVED_IN: ReadonlyMap<string, string> = new Map([["fallow:high-cyclomatic-complexity", "0.6.0"]])
+
+/**
+ * What --save-baseline --rule says of an id the catalog doesn't have: the rule was removed when the baseline still counts
+ * it, and no rule has the id when it doesn't, or when the baseline can't be read.
+ */
+const unknownRuleMessage = (rule: string, root: string) =>
+  Effect.gen(function*() {
+    const { counts } = yield* readBaseline(root).pipe(Effect.orElseSucceed(() => empty))
+    if (!Object.hasOwn(counts, rule)) {
+      return `--rule ${rule}: no rule has that id. Give the id as a finding prints it (e.g. oxlint:eslint/max-lines); ` +
+        "each rule's doc and the package's CHANGELOG.md list the ids."
+    }
+    const release = REMOVED_IN.get(rule)
+    return `--rule ${rule}: this rule was removed${release === undefined ? "" : ` in ${release}`}, so there is nothing to save. ` +
+      `Delete its entries from ${BASELINE_FILE} by hand.`
+  })
+
 /**
  * --save-baseline --rule <id> is refused when the catalog has no such rule (a typo would quietly save nothing) or when
  * the rule can't be baselined: ts:*, standard:* and Effect rules at error severity.
  */
-const refuseRule = (rule: string, catalog: Catalog, deps: Deps) =>
+const refuseRule = (rule: string, root: string, catalog: Catalog, deps: Deps) =>
   Effect.gen(function*() {
     if (!catalog.entries.has(rule)) {
-      return yield* new SaveRefused({
-        message: `--rule ${rule}: no rule has that id. Give the id as a finding prints it (e.g. oxlint:eslint/max-lines); ` +
-          "each rule's doc and the package's CHANGELOG.md list the ids."
-      })
+      return yield* new SaveRefused({ message: yield* unknownRuleMessage(rule, root) })
     }
     const engine = rule.slice(0, rule.indexOf(":"))
     const severity = engine === "effect" && (yield* deps.effectSeverities).get(rule) === "error" ? "error" : "warning"
@@ -505,7 +522,7 @@ export const pipeline = (
     }
     const catalog = yield* load(deps.docsDir, { displayDir: deps.displayDir })
     if (options.saveBaseline && Option.isSome(options.rule)) {
-      yield* refuseRule(options.rule.value, catalog, deps)
+      yield* refuseRule(options.rule.value, options.root, catalog, deps)
       // The ADR too: a missing --adr, or one that names no file, stops the run before any engine does.
       yield* save([], { ...saveOptions(options), previous: empty })
     }
@@ -523,6 +540,6 @@ export const pipeline = (
       yield* writeBaseline(options.root, saved.value)
     }
     // A scoped run finds nothing in the files it skips, so only a whole run can tell slack from skipped files.
-    const slack = options.affected ? [] : slackOf(enriched, baseline)
+    const slack = options.affected ? [] : slackOf(enriched, baseline, (rule) => catalog.entries.has(rule))
     return { findings: sorted([...left, ...explained, ...growth]), saved, slack, complexity }
   })

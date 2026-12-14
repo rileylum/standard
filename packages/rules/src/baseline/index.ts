@@ -123,16 +123,16 @@ const tally = (findings: ReadonlyArray<Finding>): Counts => {
 
 /**
  * The pairs the baseline allows more of than the findings have (R21), by file then rule: each could be tightened by
- * saving the baseline again. Only a run over the whole project can tell: a scoped run finds nothing in the files it
- * skips.
+ * saving the baseline again, or by deleting its entries when the catalog doesn't have the rule (isKnown). Only a run
+ * over the whole project can tell: a scoped run finds nothing in the files it skips.
  */
-export const slack = (findings: ReadonlyArray<Finding>, baseline: Baseline): ReadonlyArray<Slack> => {
+export const slack = (findings: ReadonlyArray<Finding>, baseline: Baseline, isKnown: Has = () => true): ReadonlyArray<Slack> => {
   const found = tally(findings)
   return Object.entries(baseline.counts)
     .flatMap(([rule, byFile]) =>
-      Object.entries(byFile).flatMap(([file, allowed]) => {
-        const count = countOf(found, rule, file)
-        return count < allowed ? [{ rule, file, allowed, found: count }] : []
+      Object.entries(byFile).flatMap(([file, allowed]): ReadonlyArray<Slack> => {
+        const pair = { rule, file, allowed, found: countOf(found, rule, file) }
+        return pair.found >= allowed ? [] : [isKnown(rule) ? pair : { ...pair, ruleRemoved: true }]
       })
     )
     .sort((a, b) => a.file.localeCompare(b.file) || a.rule.localeCompare(b.rule))

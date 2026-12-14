@@ -85,11 +85,14 @@ check joins the two engines' numbers by place: a function fallow lists and one o
 they start at the same file, line and column. What doesn't match is counted, so nothing goes missing unsaid: the JSON
 has the counts under `"unmatched"`, and human output has a line for them when one isn't 0.
 
-| Count | Functions |
-| --- | --- |
-| `fallowOnly` | in the list, with `null` for `cyclomatic` and `npath`. A disable comment for oxlint's `complexity` does this |
-| `oxlintOnly` | not in the list. oxlint reports the value of a class field and a static block, which fallow doesn't list |
-| `npathMissing` | in the list, with `null` for `npath` alone |
+| Count | In the list | What it counts |
+| --- | --- | --- |
+| `fallowOnly` | yes, with `null` for `cyclomatic` and `npath` | a function with a disable comment for oxlint's `complexity`; one that starts on line 1 of a file with a UTF-8 byte order mark; one in a file oxlint can't parse |
+| `oxlintOnly` | no | the value of a class field, unless it is a function; a static block; a function without a body, such as a `declare function`, an overload signature or an abstract method; a function in a file fallow skips, such as one in most folders whose name starts with a dot |
+| `npathMissing` | yes, with `null` for `npath` alone | a function with a disable comment for `standard/npath` |
+
+A byte order mark puts oxlint's column on line 1 three higher than fallow's. So a function that starts there is counted
+twice, under `fallowOnly` and under `oxlintOnly`.
 
 ## With --affected
 
@@ -122,8 +125,9 @@ without the flag. The JSON and one line on stderr say what is missing, and why:
 | | In the JSON | On stderr |
 | --- | --- | --- |
 | both engines ran | `"complexity"` and `"unmatched"` | |
-| oxlint's run failed | `"complexity"`, with `null` for every `cyclomatic` and `npath`, and `"oxlintUnavailable": "<reason>"` | `cyclomatic and npath unavailable: <reason>` |
+| oxlint's run failed | `"complexity"`, with `null` for every `cyclomatic` and `npath`, `"unmatched": null`, and `"oxlintUnavailable": "<reason>"` | `cyclomatic and npath unavailable: <reason>` |
 | `fallow health` failed | only `"complexityUnavailable": "<reason>"` | `complexity list unavailable: <reason>` |
 
-Human output says `not measured` for a `null`. `"unmatched"` is left out when oxlint's run failed, because nothing was
-matched. A missing `"complexity"` means not available, and an empty one means there was no function to list.
+Human output says `not measured` for a `null` in a row. `"unmatched"` comes with every list, and is `null` when oxlint's
+run failed, because nothing was matched. A missing `"complexity"` means not available, and an empty one means there was
+no function to list.

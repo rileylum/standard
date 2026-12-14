@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { BASELINE_FILE, decode, unexplained } from "./index.ts"
+import { BASELINE_FILE, decode, slack, unexplained } from "./index.ts"
 
 /** A rule check had until 0.6.0: the catalog has no entry for it, so --save-baseline --rule refuses its id. */
 const REMOVED = "fallow:high-cyclomatic-complexity"
@@ -54,5 +54,17 @@ describe("a baselined rule with no ADR", () => {
         "oxlint:eslint/complexity has 1 baselined finding, but its ADR docs/adr/legacy-scoring.md doesn't exist.",
         fix
       )])
+    }))
+})
+
+describe("a baselined rule with fewer findings than its count", () => {
+  it.effect("that check no longer has: its pair says so, and the pair of a rule check has is the one it always was", () =>
+    Effect.gen(function*() {
+      const counts = { [REMOVED]: { [SCORE]: 2 }, [COMPLEXITY]: { [SCORE]: 1 } }
+      const baseline = yield* decode(BASELINE_FILE, JSON.stringify({ version: 1, counts }))
+      expect(slack([], baseline, isKnown)).toStrictEqual([
+        { rule: REMOVED, file: SCORE, allowed: 2, found: 0, ruleRemoved: true },
+        { rule: COMPLEXITY, file: SCORE, allowed: 1, found: 0 }
+      ])
     }))
 })

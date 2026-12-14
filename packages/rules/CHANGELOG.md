@@ -27,17 +27,21 @@ The release script (`pnpm release`) refuses an engine bump with neither.
 Since 0.5.0. One rule is removed: `fallow:high-cyclomatic-complexity`. No rule is new or stricter and no engine moved,
 so there is nothing to baseline. The version is a minor: what `check --complexity` prints changes, and in 0.x a change
 to the CLI is one, as 0.4.0's was. Without that flag, `check` runs and prints what it did before, less the removed rule
-and with one message changed (below).
+and with three messages changed, all about a rule `check` no longer has (below).
 
 - Removed: `fallow:high-cyclomatic-complexity`, fallow's limit of 20. oxlint's `complexity`, at 12, is now the only
-  limit on cyclomatic complexity. A function over 20 was reported by both; now oxlint's finding is the only one.
+  limit on cyclomatic complexity. A function over 20 was nearly always reported by both; now oxlint's finding is the
+  only one.
 - **What that loses:** a function whose `oxlint:eslint/complexity` finding is in the baseline can now grow past 20 with
   no new finding, where fallow's rule used to report it. The baseline counts findings, not how far each is over its
   limit, so every other baselined rule already works this way. `check --complexity` still shows the function's number.
+  And a function with a class inside it can now be over fallow's 20 with no finding at all: fallow counts the class's
+  field initialisers and static blocks toward the function, while oxlint measures each of them on its own. Each one is
+  still held to 12.
 - **If `.standard/baseline.json` counts the removed rule**, delete its entries by hand, under `counts` and `adrs`:
-  `--save-baseline --rule` refuses an id no rule has. Left in, they do no harm: `check` notes that they allow more than
-  it found, and the growth check passes. Don't run a full `check --save-baseline` to drop them. It also baselines every
-  other finding of the run, and the growth check fails on those.
+  `--save-baseline --rule` refuses the rule's id. Left in, they do no harm: a full `check` notes after its summary that
+  the rule no longer exists, and the growth check passes. Don't run a full `check --save-baseline` to drop them. It also
+  baselines every other finding of the run, and the growth check fails on those.
 - Check: `cyclomatic` in `check --complexity` is now oxlint's count, the one the limit is about, and no longer fallow's.
   It is 1 to 4 higher than in 0.5.0's report for 2–3% of functions, because oxlint also counts default values and each
   `?.`. So don't compare a report from 0.5.0 with one from 0.6.0.
@@ -49,11 +53,16 @@ and with one message changed (below).
   - `fileFanIn`, how many files import the function's file, tests and type-only imports included, as fallow counts them.
 - Check: **a script that reads the JSON must accept `null`** for `cyclomatic`, `npath` and `fileFanIn`: the engine gave
   no number. The JSON also has `unmatched`, how many functions only one engine has or have no `npath`. If oxlint's part
-  can't be read, the list is still there, `oxlintUnavailable` gives the reason in place of `unmatched`, and so does
-  stderr. Neither changes the exit code.
-- Changed message: `standard:baseline-unexplained`, for a baselined rule `check` no longer has, says that the rule no
-  longer exists and that its entries can be deleted. It used to give a `--save-baseline --rule` command that `check`
-  refuses. For every other rule the warning is unchanged.
+  can't be read, the list is still there, `unmatched` is `null` too, and `oxlintUnavailable` gives the reason, as stderr
+  does. None of this changes the exit code.
+- Changed messages, for a baselined rule `check` no longer has (for every other rule they are as they were):
+  - `standard:baseline-unexplained`, reported only when the rule's ADR isn't recorded or is gone, says that the rule no
+    longer exists and that its entries can be deleted. It used to give a `--save-baseline --rule` command that `check`
+    refuses.
+  - The note after the summary, which comes with or without an ADR, says the same. It used to say to run
+    `check --save-baseline`. In the JSON, the rule's pairs under `slack` have `"ruleRemoved": true`.
+  - `--save-baseline --rule` says that the rule was removed, and that its entries can be deleted. It used to say that no
+    rule has that id, as it still does for a typo.
 - Docs: `docs/complexity.md` defines `npath` and explains the new fields. The size-limits ADR says why cyclomatic
   complexity has one limit.
 

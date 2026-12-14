@@ -202,7 +202,9 @@ const Slack = Schema.Struct({
   rule: Schema.String,
   file: Schema.String,
   allowed: Schema.Int,
-  found: Schema.Int
+  found: Schema.Int,
+  /** Check no longer has the rule, so its entries are to be deleted, not tightened. */
+  ruleRemoved: Schema.optionalKey(Schema.Literal(true))
 })
 export type Slack = typeof Slack.Type
 
@@ -363,9 +365,13 @@ interface RenderOptions extends ComplexityAdvice {
   readonly affected?: boolean
 }
 
-const slackLine = ({ allowed, file, found, rule }: Slack): string =>
-  `baseline allows ${allowed} ${printable(rule, false)} in ${printable(file, false)}, found ${found} — run check ` +
-  "--save-baseline to tighten it"
+/** Saving again also baselines every other finding of the run, so a removed rule's note gives no command. */
+const slackLine = ({ allowed, file, found, rule, ruleRemoved }: Slack): string => {
+  const advice = ruleRemoved === true
+    ? "but the rule no longer exists — delete its entries from .standard/baseline.json"
+    : `found ${found} — run check --save-baseline to tighten it`
+  return `baseline allows ${allowed} ${printable(rule, false)} in ${printable(file, false)}, ${advice}`
+}
 
 /** How many functions human output lists; json has them all. */
 const MOST_COMPLEX = 10

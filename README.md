@@ -188,7 +188,7 @@ pnpm exec check --complexity       # also list every function's complexity, wors
 | Flag | Meaning |
 | --- | --- |
 | `--root <dir>` | the project to check (default `.`) |
-| `--format human\|json` | `human`: one block per error, then the warnings as one line per rule with its count and fix; `json`: `{ "findings": [...], "slack": [...] }` with every finding and the baseline's slack, and with `--complexity` also `"complexity": [...]` and `"unmatched": {...}`, or `"oxlintUnavailable": "<reason>"` in place of `unmatched` when oxlint's numbers can't be read, or only `"complexityUnavailable": "<reason>"` when there is no list (default `human`) |
+| `--format human\|json` | `human`: one block per error, then the warnings as one line per rule with its count and fix; `json`: `{ "findings": [...], "slack": [...] }` with every finding and the baseline's slack, and with `--complexity` also `"complexity": [...]` and `"unmatched": {...}`, which is `null` beside `"oxlintUnavailable": "<reason>"` when oxlint's numbers can't be read, or only `"complexityUnavailable": "<reason>"` when there is no list (default `human`) |
 | `--warnings` | with human output: list each warning in full, as errors are |
 | `--affected` | oxlint gets only the files changed since the merge-base with `--base`, plus untracked files, and fallow gets `--changed-since` (the whole project when `standard.json` or a `package.json` changed, or a file was deleted). tsc, effect-tsgo, unused edges, pins and suppressions always cover the whole project. |
 | `--complexity` | also list every function's complexity (cognitive, cyclomatic, NPath, nesting, lines, and how many files import its file), worst first: the 10 worst in human output, all of them under `complexity` in JSON; with `--affected`, only those in the changed files. Advice: never a finding, never baselined, and it never changes the exit code: if the list or oxlint's part of it can't be read, stderr says why and the findings decide as usual (`docs/complexity.md` in the package explains the fields). |
@@ -210,10 +210,12 @@ without fixing everything first. A run subtracts the counts. If a file has more 
 all of them are reported. If it has fewer, the count has slack: after the summary, `check` prints one note per
 (rule, file) pair, such as `baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 —
 run check --save-baseline to tighten it` (`--format json` lists them under `slack`). Slack isn't an error and doesn't
-change the exit code, but until the baseline is saved again it lets that many new findings in unseen. `--affected`
-doesn't report slack, since it doesn't look at every file. In CI the growth check fails if any count rises. A rule's count may grow only in the
-change that upgrades the standard past that rule's `since`. The package's changelog
-(`node_modules/@standard/rules/CHANGELOG.md`) gives the command for each new rule.
+change the exit code, but until the baseline is saved again it lets that many new findings in unseen. For a rule the
+standard has since removed, the note says to delete the rule's entries from the file instead, and its pairs under
+`slack` have `"ruleRemoved": true`. `--affected` doesn't report slack, since it doesn't look at every file. In CI the
+growth check fails if any count rises. A rule's count may grow only in the change that upgrades the standard past that
+rule's `since`. The package's changelog (`node_modules/@standard/rules/CHANGELOG.md`) gives the command for each new
+rule.
 
 TypeScript errors, Effect errors and `standard:*` findings can't be baselined. Inline suppression comments
 (`oxlint-disable`, `@ts-expect-error`, `fallow-ignore`, `@effect-diagnostics` and the rest) are findings
