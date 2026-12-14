@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "@effect/vitest"
 import { Effect, FileSystem, Schema } from "effect"
+import { withOxlint } from "../../findings/index.ts"
 import { decode as decodeMap, renderConfig, toFallowConfig } from "../../map/index.ts"
 import { Files, Process } from "../../platform/index.ts"
 import { copyFixture, realLayer, recording, saveRecording } from "../../../test/support/index.ts"
@@ -17,6 +18,9 @@ afterEach(() => {
   vi.unstubAllEnvs()
 })
 
+/** fallow's part of the reading, with no number from oxlint. */
+const withoutOxlint = functionComplexity(() => Effect.succeed([]))
+
 describe("real fallow health on fixture copies", () => {
   for (const fixture of Object.keys(complexityRecordings)) {
     it.effect(`${fixture} gives the recorded functions`, () =>
@@ -33,7 +37,8 @@ describe("real fallow health on fixture copies", () => {
           yield* saveRecording(file, fixture, result, root)
         }
         const recorded = yield* Schema.decodeUnknownEffect(Recording)(yield* fs.readFileString(file))
-        expect(yield* functionComplexity(map, root)).toEqual(yield* decodeComplexity(recorded))
+        const { functions } = yield* withoutOxlint(map, root)
+        expect(functions).toEqual(withOxlint(yield* decodeComplexity(recorded), []).functions)
       }).pipe(Effect.provide(realLayer)))
   }
 
@@ -44,7 +49,7 @@ describe("real fallow health on fixture copies", () => {
       const map = yield* decodeMap(yield* files.read(`${root}/standard.json`))
       yield* files.write(`${root}/src/billing/score.test.ts`, "export const inTest = (n: number): number => (n > 1 ? n : 1)\n")
       vi.stubEnv("FALLOW_PRODUCTION_HEALTH", "true")
-      const functions = yield* functionComplexity(map, root)
+      const { functions } = yield* withoutOxlint(map, root)
       expect(functions.map(({ file, name }) => `${file} ${name}`)).toContain("src/billing/score.test.ts inTest")
     }).pipe(Effect.provide(realLayer)))
 })

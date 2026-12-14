@@ -68,7 +68,7 @@ export const tsconfigReport: TsconfigReport = {
 export const deps = (engine: Engine, tsconfig: TsconfigReport = tsconfigReport): RunDeps => ({
   engines: () => Effect.succeed([engine]),
   tsconfig: () => Effect.succeed(tsconfig),
-  complexity: () => Effect.succeed([]),
+  complexity: () => Effect.succeed({ functions: [], oxlintOnly: [] }),
   docsDir: DOCS,
   displayDir: "node_modules/@standard/rules/docs",
   version: "0.1.0",

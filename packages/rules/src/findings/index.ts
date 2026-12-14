@@ -206,9 +206,21 @@ const Slack = Schema.Struct({
 })
 export type Slack = typeof Slack.Type
 
+/** Where a function starts: its file, relative to the consumer root, and its line and column, both 1-based. */
+interface Place {
+  readonly file: string
+  readonly line: number
+  readonly col: number
+}
+
+/** A place as one string, which two places share only when they are the same. */
+export const placeOf = ({ col, file, line }: Place): string => `${file}:${line}:${col}`
+
 /**
  * One function's complexity, as `--complexity` lists it: advice, never a finding. file is relative to the consumer
- * root, and line and col (both 1-based) are where the function starts. nesting is its deepest decision point's depth.
+ * root, and line and col (both 1-based) are where the function starts. cyclomatic and npath are oxlint's numbers, null
+ * when it gives none for the function. nesting is its deepest decision point's depth. fileFanIn is how many files
+ * import the function's file, null when fallow doesn't score the file.
  */
 const FunctionComplexity = Schema.Struct({
   file: Schema.NonEmptyString,
@@ -216,45 +228,137 @@ const FunctionComplexity = Schema.Struct({
   line: Schema.Int,
   col: Schema.Int,
   cognitive: Schema.Int,
-  cyclomatic: Schema.Int,
+  cyclomatic: Schema.NullOr(Schema.Int),
+  npath: Schema.NullOr(Schema.Int),
   nesting: Schema.Int,
   lines: Schema.Int,
-  params: Schema.Int
+  params: Schema.Int,
+  fileFanIn: Schema.NullOr(Schema.Int)
 })
 export type FunctionComplexity = typeof FunctionComplexity.Type
 
-const byWorst = (a: FunctionComplexity, b: FunctionComplexity): number =>
-  b.cognitive - a.cognitive || b.cyclomatic - a.cyclomatic || b.lines - a.lines ||
-  a.file.localeCompare(b.file) || a.line - b.line || a.col - b.col
+/** A function as fallow lists it: everything but oxlint's two numbers. */
+export type FallowFunction = Omit<FunctionComplexity, "cyclomatic" | "npath">
+
+/** A function as oxlint reports it; npath is null when only its complexity rule reports one there. */
+export interface OxlintFunction extends Place {
+  readonly cyclomatic: number
+  readonly npath: number | null
+}
+
+/** Every function's complexity in the whole project, in any order. */
+export interface ComplexityReading {
+  readonly functions: ReadonlyArray<FunctionComplexity>
+  /** Where oxlint reports a function and fallow lists none: a class field's initialiser, say. */
+  readonly oxlintOnly: ReadonlyArray<Place>
+  /** Why oxlint's numbers couldn't be read: every function's cyclomatic and npath are then null. */
+  readonly oxlintUnavailable?: string
+}
 
 /**
- * The functions by cognitive complexity, then cyclomatic, then lines, all descending; ties by position, so two runs
- * give the same order. With files, only the functions in them.
+ * fallow's functions with oxlint's numbers. The engines mean the same function when both say it starts at the same
+ * place; one that only fallow lists stays, without the numbers, and one that only oxlint reports is set apart.
+ */
+export const withOxlint = (
+  listed: ReadonlyArray<FallowFunction>,
+  reported: ReadonlyArray<OxlintFunction>
+): ComplexityReading => {
+  const numbers = new Map(reported.map((one) => [placeOf(one), one]))
+  const places = new Set(listed.map(placeOf))
+  return {
+    functions: listed.map((one) => {
+      const { cyclomatic, npath } = numbers.get(placeOf(one)) ?? { cyclomatic: null, npath: null }
+      return { ...one, cyclomatic, npath }
+    }),
+    oxlintOnly: reported.filter((one) => !places.has(placeOf(one)))
+  }
+}
+
+/** Highest first, and null after every number. */
+const descending = (a: number | null, b: number | null): number => (b ?? -1) - (a ?? -1)
+
+const byWorst = (a: FunctionComplexity, b: FunctionComplexity): number =>
+  b.cognitive - a.cognitive || descending(a.cyclomatic, b.cyclomatic) || b.lines - a.lines ||
+  a.file.localeCompare(b.file) || a.line - b.line || a.col - b.col
+
+/** Those in the given files, or all of them when files is left out. */
+const within = <A extends { readonly file: string }>(
+  all: ReadonlyArray<A>,
+  files: ReadonlyArray<string> | undefined
+): ReadonlyArray<A> => {
+  const wanted = files === undefined ? undefined : new Set(files)
+  return all.filter(({ file }) => wanted === undefined || wanted.has(file))
+}
+
+/**
+ * The functions by cognitive complexity, then cyclomatic, then lines, all descending, with a null cyclomatic last in
+ * its cognitive tier; ties by position, so two runs give the same order. With files, only the functions in them.
  */
 export const worstFirst = (
   functions: ReadonlyArray<FunctionComplexity>,
   files?: ReadonlyArray<string>
-): ReadonlyArray<FunctionComplexity> => {
-  const wanted = files === undefined ? undefined : new Set(files)
-  return functions.filter((row) => wanted === undefined || wanted.has(row.file)).sort(byWorst)
+): ReadonlyArray<FunctionComplexity> => [...within(functions, files)].sort(byWorst)
+
+/** How many functions the two engines didn't match. */
+const Unmatched = Schema.Struct({
+  /** Only fallow has it: listed, with null for cyclomatic and npath. */
+  fallowOnly: Schema.Int,
+  /** Only oxlint has it: not listed. */
+  oxlintOnly: Schema.Int,
+  /** Both have it, but oxlint gave no npath: listed, with null for that. */
+  npathMissing: Schema.Int
+})
+type Unmatched = typeof Unmatched.Type
+
+/** What --complexity prints when the functions could be listed. */
+export interface ComplexityList {
+  /** The functions, worst first. */
+  readonly complexity: ReadonlyArray<FunctionComplexity>
+  /** Null when oxlint's numbers couldn't be read, since nothing was matched. */
+  readonly unmatched: Unmatched | null
+  /** Why oxlint's numbers couldn't be read. */
+  readonly oxlintUnavailable?: string
+}
+
+/** The list --complexity prints from a reading. With files, the functions and the counts are those files' alone. */
+export const complexityList = (reading: ComplexityReading, files?: ReadonlyArray<string>): ComplexityList => {
+  const complexity = worstFirst(reading.functions, files)
+  if (reading.oxlintUnavailable !== undefined) {
+    return { complexity, unmatched: null, oxlintUnavailable: reading.oxlintUnavailable }
+  }
+  const matched = complexity.filter(({ cyclomatic }) => cyclomatic !== null)
+  return {
+    complexity,
+    unmatched: {
+      fallowOnly: complexity.length - matched.length,
+      oxlintOnly: within(reading.oxlintOnly, files).length,
+      npathMissing: matched.filter(({ npath }) => npath === null).length
+    }
+  }
+}
+
+/**
+ * What --complexity adds to the output: the list, or why there is none (json says it in the list's place; human output
+ * leaves every reason to stderr). Empty when it wasn't asked for, which prints nothing.
+ */
+export interface ComplexityAdvice extends Partial<ComplexityList> {
+  readonly complexityUnavailable?: string
 }
 
 const encodeOutput = Schema.encodeSync(Schema.Struct({
   findings: Schema.Array(Finding),
   slack: Schema.Array(Slack),
   complexity: Schema.optionalKey(Schema.Array(FunctionComplexity)),
+  unmatched: Schema.optionalKey(Schema.NullOr(Unmatched)),
+  oxlintUnavailable: Schema.optionalKey(Schema.String),
   complexityUnavailable: Schema.optionalKey(Schema.String)
 }))
 
-interface RenderOptions {
+interface RenderOptions extends ComplexityAdvice {
   /** Human output: list each warning in full, as errors are. Without it, warnings are one line per rule (R14). */
   readonly warnings?: boolean
   /** The baseline's slack, printed after the summary as one note per pair. */
   readonly slack?: ReadonlyArray<Slack>
-  /** The functions --complexity lists, worst first; left out when it wasn't asked for, which prints nothing. */
-  readonly complexity?: ReadonlyArray<FunctionComplexity>
-  /** Why --complexity has no list to give: json says it in the list's place; human output leaves it to stderr. */
-  readonly complexityUnavailable?: string
   /** The run covers only the changed files (--affected), so an empty complexity list says that of them alone. */
   readonly affected?: boolean
 }
@@ -269,23 +373,36 @@ const MOST_COMPLEX = 10
 /** The doc that explains the list's numbers, as a consumer's install has it. */
 const COMPLEXITY_DOC = "node_modules/@standard/rules/docs/complexity.md"
 
-const complexityLine = ({ cognitive, cyclomatic, file, line, lines, name, nesting }: FunctionComplexity): string =>
-  `  ${printable(file, false)}:${line} ${printable(name, false)} — cognitive ${cognitive}, cyclomatic ${cyclomatic}, ` +
-  `nesting ${nesting}, ${lines} lines`
+const measured = (value: number | null): string => (value === null ? "not measured" : `${value}`)
 
-const complexityBlock = (functions: ReadonlyArray<FunctionComplexity>, affected: boolean): string =>
+const complexityLine = (row: FunctionComplexity): string =>
+  `  ${printable(row.file, false)}:${row.line} ${printable(row.name, false)} — cognitive ${row.cognitive}, ` +
+  `cyclomatic ${measured(row.cyclomatic)}, npath ${measured(row.npath)}, nesting ${row.nesting}, ${row.lines} lines, ` +
+  `file fan-in ${measured(row.fileFanIn)}`
+
+/** The functions the engines didn't match, as one line; none when they matched them all. */
+const unmatchedLines = ({ fallowOnly, npathMissing, oxlintOnly }: Unmatched): ReadonlyArray<string> => {
+  const parts = [
+    { count: fallowOnly, what: "only in fallow, listed without cyclomatic and npath" },
+    { count: oxlintOnly, what: "only in oxlint, not listed" },
+    { count: npathMissing, what: "listed without npath" }
+  ].flatMap(({ count, what }) => (count === 0 ? [] : [`${count} ${what}`]))
+  return parts.length === 0 ? [] : [`Functions fallow and oxlint didn't match: ${parts.join("; ")}.`]
+}
+
+const complexityLines = (functions: ReadonlyArray<FunctionComplexity>, affected: boolean): ReadonlyArray<string> =>
   functions.length === 0
-    ? affected ? "No functions in the changed files." : "No functions to measure."
+    ? [affected ? "No functions in the changed files." : "No functions to measure."]
     : [
       `Most complex functions (advice, not a gate; --format json lists all ${functions.length}; see ${COMPLEXITY_DOC}):`,
       ...functions.slice(0, MOST_COMPLEX).map(complexityLine)
-    ].join("\n")
+    ]
 
-const humanBlocks = (findings: ReadonlyArray<Finding>, options: RenderOptions): ReadonlyArray<string> => {
+const humanBlocks = (findings: ReadonlyArray<Finding>, inFull: boolean): ReadonlyArray<string> => {
   const errors = findings.filter((finding) => finding.severity === "error")
   const warnings = findings.filter((finding) => finding.severity === "warning")
   const summary = `${plural(errors.length, "error")}, ${plural(warnings.length, "warning")}`
-  if (options.warnings === true || warnings.length === 0) {
+  if (inFull || warnings.length === 0) {
     return [...findings.map(renderOne), summary]
   }
   const grouped = ["Warnings, by rule (--warnings lists each one):", ...warningLines(warnings)].join("\n")
@@ -294,19 +411,20 @@ const humanBlocks = (findings: ReadonlyArray<Finding>, options: RenderOptions): 
 
 /**
  * Human output is one block per error, then the warnings as one line per rule (or one block each, with warnings),
- * then a count, then a note per pair of baseline slack, then the most complex functions when complexity is given; json
- * is `{ "findings": [...], "slack": [...] }`, every finding in full, with every function under "complexity" when given,
- * or the reason there is no list under "complexityUnavailable".
+ * then a count, then a note per pair of baseline slack, then the most complex functions when complexity is given, with
+ * a line for those the engines didn't match; json is `{ "findings": [...], "slack": [...] }`, every finding in full,
+ * with every function under "complexity" when given, then "unmatched", which is null when "oxlintUnavailable" says why
+ * nothing was matched; or the reason there is no list under "complexityUnavailable".
  */
 export const render = (findings: ReadonlyArray<Finding>, format: "human" | "json", options: RenderOptions = {}): string => {
-  const slack = options.slack ?? []
-  const { complexity, complexityUnavailable } = options
+  const { affected = false, slack = [], warnings = false, ...advice } = options
   if (format === "json") {
-    const list = complexity === undefined ? {} : { complexity }
-    const unavailable = complexityUnavailable === undefined ? {} : { complexityUnavailable }
-    return `${JSON.stringify(encodeOutput({ findings, slack, ...list, ...unavailable }), null, 2)}\n`
+    return `${JSON.stringify(encodeOutput({ findings, slack, ...advice }), null, 2)}\n`
   }
   const notes = slack.length === 0 ? [] : [slack.map(slackLine).join("\n")]
-  const advice = complexity === undefined ? [] : [complexityBlock(complexity, options.affected === true)]
-  return [...humanBlocks(findings, options), ...notes, ...advice].join("\n\n") + "\n"
+  const { complexity, unmatched = null } = advice
+  const list = complexity === undefined
+    ? []
+    : [[...complexityLines(complexity, affected), ...(unmatched === null ? [] : unmatchedLines(unmatched))].join("\n")]
+  return [...humanBlocks(findings, warnings), ...notes, ...list].join("\n\n") + "\n"
 }

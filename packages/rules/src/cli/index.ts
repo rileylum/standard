@@ -4,7 +4,7 @@ import { Command, Flag } from "effect/cli"
 import { BASELINE_FILE } from "../baseline/index.ts"
 import type { Baseline } from "../baseline/index.ts"
 import { exitCode, render } from "../findings/index.ts"
-import type { EngineFailed, FunctionComplexity } from "../findings/index.ts"
+import type { ComplexityAdvice } from "../findings/index.ts"
 import type { Files, Git, Process } from "../platform/index.ts"
 import { pipeline } from "./pipeline.ts"
 import type { Deps, Options, Outcome, PipelineFailure } from "./pipeline.ts"
@@ -136,7 +136,7 @@ const flags = {
   ),
   format: Flag.Literals("format", ["human", "json"]).pipe(
     Flag.withDefault("human"),
-    Flag.withDescription("human: one block per error, warnings one line per rule; json: { \"findings\": [...], \"slack\": [...] }, every finding; with --complexity also \"complexity\": [...], or \"complexityUnavailable\": \"<reason>\" when it can't be read.")
+    Flag.withDescription("human: one block per error, warnings one line per rule; json: { \"findings\": [...], \"slack\": [...] }, every finding; with --complexity also \"complexity\": [...] and \"unmatched\": {...}, how many functions fallow and oxlint didn't match, or null beside \"oxlintUnavailable\": \"<reason>\" when oxlint's numbers can't be read; or only \"complexityUnavailable\": \"<reason>\" when there is no list.")
   ),
   warnings: Flag.Boolean("warnings").pipe(
     Flag.withDefault(false),
@@ -207,23 +207,25 @@ const toOptions = (parsed: Parsed, ci: boolean): Effect.Effect<Options, UsageErr
   })
 }
 
-/** The reason there is no complexity list, on one line: a tool's message can span several. */
-const unavailable = (error: EngineFailed): string => error.message.trim().replaceAll(/\s*\n\s*/gu, " ")
+/** Why something couldn't be read, on one line: a tool's message can span several. */
+const onOneLine = (reason: string): string => reason.trim().replaceAll(/\s*\n\s*/gu, " ")
 
-/** The list as render takes it: neither field without the complexity option, else the one that applies. */
-interface Advice {
-  readonly complexity?: ReadonlyArray<FunctionComplexity>
-  readonly complexityUnavailable?: string
-}
-
-const adviceOf = (complexity: Outcome["complexity"]): Advice =>
+/** The outcome's list as render takes it, or why there is none; nothing without the complexity option. */
+const adviceOf = (complexity: Outcome["complexity"]): ComplexityAdvice =>
   Option.match(complexity, {
     onNone: () => ({}),
     onSome: Result.match({
-      onFailure: (error): Advice => ({ complexityUnavailable: unavailable(error) }),
-      onSuccess: (functions): Advice => ({ complexity: functions })
+      onFailure: ({ message }): ComplexityAdvice => ({ complexityUnavailable: onOneLine(message) }),
+      onSuccess: (list): ComplexityAdvice =>
+        list.oxlintUnavailable === undefined ? list : { ...list, oxlintUnavailable: onOneLine(list.oxlintUnavailable) }
     })
   })
+
+/** What the complexity option asked for and couldn't be read, and why: one line each, for stderr. */
+const missingFrom = ({ complexityUnavailable, oxlintUnavailable }: ComplexityAdvice): ReadonlyArray<string> => [
+  ...(complexityUnavailable === undefined ? [] : [`complexity list unavailable: ${complexityUnavailable}`]),
+  ...(oxlintUnavailable === undefined ? [] : [`cyclomatic and npath unavailable: ${oxlintUnavailable}`])
+]
 
 /** Runs one check: prints the findings (stdout) or the failure (stderr) and gives the exit code. */
 const checkOnce = (parsed: Parsed, deps: RunDeps): Effect.Effect<ExitCode, never, Process | Files | Git> =>
@@ -237,11 +239,7 @@ const checkOnce = (parsed: Parsed, deps: RunDeps): Effect.Effect<ExitCode, never
         slack,
         ...advice
       }).trimEnd()).pipe(
-        Effect.andThen(
-          advice.complexityUnavailable === undefined
-            ? Effect.void
-            : Console.error(`complexity list unavailable: ${advice.complexityUnavailable}`)
-        ),
+        Effect.andThen(Effect.forEach(missingFrom(advice), (line) => Console.error(line), { discard: true })),
         Effect.andThen(Option.match(saved, {
           onNone: () => Effect.void,
           onSome: (baseline) => Console.error(describeSave(baseline, parsed.rule))
