@@ -22,6 +22,43 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.8.1 — 2026-12-15
+
+Since 0.8.0. No rule is new or stricter and no engine moved. The version is a patch: template tests only. Projects
+get it with `copier update`, then `pnpm install` (commit the updated `pnpm-lock.yaml`), `pnpm check` and `pnpm test`.
+
+- Template: `protocol/src/wire.test.ts` now also round-trips the whole response of every RPC `protocol/src/index.ts`
+  exports, its exit: the success, the RPC's errors, its middleware's errors and the defects, as the one Schema the
+  server encodes and the client decodes, under the RPC's own parse options. It finds the RPCs at run time, so a new one
+  is covered with no list to edit.
+- **After `copier update`, `pnpm test` can go red on your own RPCs.** That is no new rule: the test shows a bug the RPC
+  already has. Each failing test, `<rpc>.exit round-trips over the wire`, names its RPC, and its message says what is
+  wrong:
+  - `Property falsified`, with `Failure: returned false`: a response reaches the client as a different one. Each of its
+    Schemas may pass on its own, because the errors of an RPC and of its middleware are one union in the exit, and the
+    client can decode one as another. Say the RPC's error is `Schema.FiniteFromString` and its middleware's is
+    `Schema.String`: the middleware's `"403"` arrives as the number 403, and the message has
+    `Shrunk input: {"value":Failure(Cause([Fail("")]))}`. Change the errors so that none can be taken for another, by
+    giving each its own `_tag`, say. Fix the Schemas, not the test.
+  - `Property falsified`, with `Failure: SchemaError`: a response fails to encode or decode, under the RPC's
+    `Rpc.ParseOptions` if it has them.
+  - `<rpc>.exit can't generate values for its round trip`: as for a Schema in 0.3.9. The Schema to annotate may be a
+    middleware's error, which until now had a test only if `index.ts` exports it.
+- Template: the same file has two new tests of its own, under `the wire test's calibration`, on two RPCs that only it
+  has. They prove that an exit's test passes a sound RPC, and fails one whose errors can be taken for one another.
+- Template: a bug in Node's own `JSON.parse`, fixed in Node 24.22.1, no longer fails a test in that file, the Schemas'
+  tests from 0.3.9 included. With the bug, Node can take an object key that JSON escapes (one with a quote, a backslash
+  or a control character in it) for another that it read in the same place before. On Node 24.13.0, in one process:
+
+  ```js
+  JSON.parse(String.raw`{"a":0,"\\":1}`)
+  JSON.parse(String.raw`{"a":0,"\t":1}`) // the key "\t" comes back as "\\"
+  ```
+
+  On a Node with the bug, a value now passes if it comes back with only such keys changed, each into another such key.
+  What that loses, there: a Schema whose only fault is that it does the same. On a Node with the fix, nothing is
+  excused. **On Node 24, update to 24.22.1 or later**: until then, your server has the bug too.
+
 ## 0.8.0 — 2026-12-14
 
 Since 0.7.0. No rule is new or stricter, no engine moved, and there is nothing to baseline. The version is a minor

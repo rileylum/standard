@@ -9,11 +9,12 @@ stable API instead or to record the dependency in an ADR. This project's server 
 have no stable alternative in the `effect` version it pins:
 
 - `effect/rpc`: the RPCs between the apps (`Rpc`, `RpcGroup`, `RpcServer`, `RpcClient`, `RpcClientError`, `RpcSerialization`,
-  `RpcTest`);
+  `RpcTest`), and what the protocol's wire test reads or makes of them (`RpcSchema`, `RpcMiddleware`);
 - `effect/ui`: the UI (`Html`, `BrowserHost`, `Component`, `Command`, `UiSchema`, `View` and their testing modules);
 - `effect/http`: the HTTP server and client under the RPCs (`HttpRouter`, `HttpServer`, `HttpServerRequest`,
   `HttpServerResponse`, `HttpIncomingMessage`, `HttpClient`, `FetchHttpClient`);
 - `effect/ByteSize`: the server's 1 MiB body limit;
+- `effect/Arbitrary`: the calibration in the protocol's wire test, which checks a property itself (`checkEffect`, `schema`);
 - `@effect/platform-node`: Node's HTTP server and runtime (`NodeHttpServer`, `NodeRuntime`);
 - `@effect/vitest`: the tests (`it`, `layer`).
 

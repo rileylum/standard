@@ -119,7 +119,8 @@ What happens:
 
 - `protocol/src/index.ts` declares the `Hello` RPC (Schema only), and `protocol/src/hello.test.ts` round-trips it.
 - `protocol/src/wire.test.ts` round-trips every Schema `protocol/src/index.ts` exports, RPC payloads, successes and
-  errors included, through the JSON wire. A new Schema needs nothing added to it.
+  errors included, and each RPC's whole response (its exit: success, errors, middleware errors and defects), under the
+  RPC's parse options, through the JSON wire. A new Schema or RPC needs nothing added to it.
 - `apps/server/src/hello/` handles it (`HelloLive`), tested through its `index.ts`.
 - `apps/ui/src/hello/` calls it through `HelloClient` in `apps/ui/src/platform/` and renders the greeting with
   the kit in `apps/ui/src/shared/ui/`. Its test uses `HelloClientTest` from `apps/ui/src/platform/testing/`.

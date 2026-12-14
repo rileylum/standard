@@ -21,7 +21,18 @@ const rowsOf = (stdout: string): Readonly<Record<string, string>> =>
     [...stdout.matchAll(/^ *([✓×↓]) .* > (.+?)(?: \d+ms)?$/gmu)].map(([, mark = "", name = ""]) => [name, mark] as const)
   )
 
-const HELLO_PASSES = { [title("HelloPayload")]: "✓", [title("HelloSuccess")]: "✓" }
+/** The file's two tests of its own, which prove that an exit's test can fail. They pass whatever the protocol exports. */
+const CALIBRATED = {
+  "an RPC whose errors survive the wire passes": "✓",
+  "an RPC whose error union decodes one member as another fails": "✓"
+}
+
+const HELLO_PASSES = {
+  [title("HelloPayload")]: "✓",
+  [title("HelloSuccess")]: "✓",
+  [title("Hello.exit")]: "✓",
+  ...CALIBRATED
+}
 
 /** Runs wire.test.ts alone; the verbose reporter names each test when the output is piped. */
 const runWire = Effect.gen(function*() {
@@ -54,7 +65,12 @@ const coversRpcError = Effect.gen(function*() {
 `
   )
   // Fail's payload and success are the same Void: one test.
-  expect(run.rows).toEqual({ ...HELLO_PASSES, [title("FailRpcs.Fail.payload")]: "✓", [title("FailRpcs.Fail.error")]: "✓" })
+  expect(run.rows).toEqual({
+    ...HELLO_PASSES,
+    [title("FailRpcs.Fail.payload")]: "✓",
+    [title("FailRpcs.Fail.error")]: "✓",
+    [title("FailRpcs.Fail.exit")]: "✓"
+  })
   expect(run.code).toBe(0)
 })
 
@@ -70,9 +86,32 @@ const coversStreamError = Effect.gen(function*() {
     ...HELLO_PASSES,
     [title("WatchRpcs.Watch.payload")]: "✓",
     [title("WatchRpcs.Watch.success.stream")]: "✓",
-    [title("WatchRpcs.Watch.success.streamError")]: "✓"
+    [title("WatchRpcs.Watch.success.streamError")]: "✓",
+    [title("WatchRpcs.Watch.exit")]: "✓"
   })
   expect(run.code).toBe(0)
+})
+
+/**
+ * Shadowed's own error is a number sent as a string and its middleware's is a string, so "403" from the middleware comes
+ * back as the number 403. Each Schema passes on its own; only the exit, where the two are one union, shows it.
+ */
+const decodesOneErrorAsAnother = Effect.gen(function*() {
+  const run = yield* runWireWith(
+    `import { RpcMiddleware } from "effect/rpc"
+class Auth extends RpcMiddleware.Service<Auth>()("Auth", { error: Schema.String }) {}
+export const Shadowed = Rpc.make("Shadowed", { error: Schema.FiniteFromString }).middleware(Auth)
+`
+  )
+  // Shadowed's payload and success are the same Void: one test.
+  expect(run.rows).toEqual({
+    ...HELLO_PASSES,
+    [title("Shadowed.payload")]: "✓",
+    [title("Shadowed.error")]: "✓",
+    [title("Shadowed.exit")]: "×"
+  })
+  expect(run.output).toContain("Property falsified")
+  expect(run.code).toBe(1)
 })
 
 /** Shouted decodes with a ! its encode never takes off, so every generated value comes back different. */
@@ -98,7 +137,7 @@ export const Shouted = Schema.String.pipe(
 })
 
 layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excludeTestServices: true })("the template's wire test", (it) => {
-  it.effect("as rendered → one passing test for each of Hello's two Schemas", () =>
+  it.effect("as rendered → a passing test for each of Hello's two Schemas and for its exit, and the calibration passes", () =>
     Effect.gen(function*() {
       const run = yield* runWire
       expect(run.rows).toEqual(HELLO_PASSES)
@@ -124,7 +163,9 @@ export const Ping = Rpc.make("Ping", { payload: Schema.Struct({ at: Schema.Date 
         ...HELLO_PASSES,
         [title("ExtraRpcs.Extra.payload")]: "✓",
         [title("ExtraRpcs.Extra.success")]: "✓",
-        [title("Ping.payload")]: "✓"
+        [title("Ping.payload")]: "✓",
+        [title("ExtraRpcs.Extra.exit")]: "✓",
+        [title("Ping.exit")]: "✓"
       })
       expect(run.code).toBe(0)
     }), 120_000)
@@ -141,14 +182,16 @@ export const Ping = Rpc.make("Ping", { payload: Schema.Struct({ at: Schema.Date 
 
   it.effect("a Schema that loses its value on the way → its own test fails", () => losesItsValue, 120_000)
 
-  it.effect("a protocol that exports nothing (hello deleted) → one skipped test, exit 0", () =>
+  it.effect("an RPC whose error union decodes one member as another → its exit test fails; the others pass", () => decodesOneErrorAsAnother, 120_000)
+
+  it.effect("a protocol that exports nothing (hello deleted) → one skipped test beside the calibration, exit 0", () =>
     Effect.gen(function*() {
       const root = yield* restoresProtocol
       const fs = yield* FileSystem.FileSystem
       yield* write(root, INDEX, "export {}\n")
       yield* fs.remove(`${root}/protocol/src/hello.test.ts`)
       const run = yield* runWire
-      expect(run.rows).toEqual({ "no Schema exported yet": "↓" })
+      expect(run.rows).toEqual({ "no Schema exported yet": "↓", ...CALIBRATED })
       expect(run.output).toContain("1 skipped")
       expect(run.code).toBe(0)
     }), 120_000)
@@ -159,7 +202,11 @@ export const Ping = Rpc.make("Ping", { payload: Schema.Struct({ at: Schema.Date 
         `export class StreamRpcs extends RpcGroup.make(Rpc.make("Count", { success: Schema.Number, stream: true })) {}
 `
       )
-      expect(run.rows).toMatchObject({ ...HELLO_PASSES, [title("StreamRpcs.Count.success.stream")]: "✓" })
+      expect(run.rows).toMatchObject({
+        ...HELLO_PASSES,
+        [title("StreamRpcs.Count.success.stream")]: "✓",
+        [title("StreamRpcs.Count.exit")]: "✓"
+      })
       expect(run.rows).not.toHaveProperty([title("StreamRpcs.Count.success")])
       expect(run.code).toBe(0)
     }), 120_000)
