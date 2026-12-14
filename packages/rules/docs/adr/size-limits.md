@@ -22,8 +22,13 @@ The oxlint preset sets, at error:
 `complexity` is the only limit on cyclomatic complexity. fallow counts it too, with a limit of 20, but `check` doesn't
 report that one (`fallow:high-cyclomatic-complexity`): one metric gets one limit. In the code we measured, fallow's
 count is never higher than oxlint's, which also counts default values and every `?.`, so a function over 20 in fallow
-is already over 12 in oxlint. fallow keeps the limit on cognitive complexity, which oxlint doesn't measure
-(`fallow:high-cognitive-complexity`, 15).
+is already over 12 in oxlint.
+
+The exception is a function with a class inside it. fallow counts the class's field initialisers and static blocks
+toward the function, while oxlint measures each of them on its own. So such a function can be over 20 in fallow with no
+finding, but each initialiser and each block is still held to oxlint's 12.
+
+fallow keeps the limit on cognitive complexity, which oxlint doesn't measure (`fallow:high-cognitive-complexity`, 15).
 
 ## Consequences
 
