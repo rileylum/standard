@@ -14,7 +14,8 @@ have no stable alternative in the `effect` version it pins:
 - `effect/http`: the HTTP server and client under the RPCs (`HttpRouter`, `HttpServer`, `HttpServerRequest`,
   `HttpServerResponse`, `HttpIncomingMessage`, `HttpClient`, `FetchHttpClient`);
 - `effect/ByteSize`: the server's 1 MiB body limit;
-- `effect/Arbitrary`: the calibration in the protocol's wire test, which checks a property itself (`checkEffect`, `schema`);
+- `effect/Arbitrary`: the protocol's wire test, which asks whether a Schema can generate values (`schema`), and whose
+  calibration checks its properties itself (`checkEffect`, `formatCheckFailure`);
 - `@effect/platform-node`: Node's HTTP server and runtime (`NodeHttpServer`, `NodeRuntime`);
 - `@effect/vitest`: the tests (`it`, `layer`).
 

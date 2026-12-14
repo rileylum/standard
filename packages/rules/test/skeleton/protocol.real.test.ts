@@ -21,10 +21,11 @@ const rowsOf = (stdout: string): Readonly<Record<string, string>> =>
     [...stdout.matchAll(/^ *([✓×↓]) .* > (.+?)(?: \d+ms)?$/gmu)].map(([, mark = "", name = ""]) => [name, mark] as const)
   )
 
-/** The file's two tests of its own, which prove that an exit's test can fail. They pass whatever the protocol exports. */
+/** The file's three tests of its own, which prove that an exit's tests can fail. They pass whatever the protocol exports. */
 const CALIBRATED = {
   "an RPC whose errors survive the wire passes": "✓",
-  "an RPC whose error union decodes one member as another fails": "✓"
+  "an RPC whose error union decodes one member as another fails": "✓",
+  "an RPC whose error union drops a field of one member fails": "✓"
 }
 
 const HELLO_PASSES = {
@@ -58,7 +59,7 @@ const runWireWith = (source: string) =>
     return yield* runWire
   })
 
-/** An RPC's inline error Schema gets a row: nothing else here has an error that isn't Never or a stream's. */
+/** An RPC's inline error Schema gets a row, and one more as the error of the RPC's exit. */
 const coversRpcError = Effect.gen(function*() {
   const run = yield* runWireWith(
     `export class FailRpcs extends RpcGroup.make(Rpc.make("Fail", { error: Schema.Struct({ code: Schema.BigInt }) })) {}
@@ -69,7 +70,8 @@ const coversRpcError = Effect.gen(function*() {
     ...HELLO_PASSES,
     [title("FailRpcs.Fail.payload")]: "✓",
     [title("FailRpcs.Fail.error")]: "✓",
-    [title("FailRpcs.Fail.exit")]: "✓"
+    [title("FailRpcs.Fail.exit")]: "✓",
+    [title("FailRpcs.Fail.exit.error")]: "✓"
   })
   expect(run.code).toBe(0)
 })
@@ -87,14 +89,16 @@ const coversStreamError = Effect.gen(function*() {
     [title("WatchRpcs.Watch.payload")]: "✓",
     [title("WatchRpcs.Watch.success.stream")]: "✓",
     [title("WatchRpcs.Watch.success.streamError")]: "✓",
-    [title("WatchRpcs.Watch.exit")]: "✓"
+    [title("WatchRpcs.Watch.exit")]: "✓",
+    [title("WatchRpcs.Watch.exit.streamError")]: "✓"
   })
   expect(run.code).toBe(0)
 })
 
 /**
  * Shadowed's own error is a number sent as a string and its middleware's is a string, so "403" from the middleware comes
- * back as the number 403. Each Schema passes on its own; only the exit, where the two are one union, shows it.
+ * back as the number 403, and "" as 0. Each Schema passes on its own; only in the exit, where the two are one union, does
+ * it show, and the row that fails beside the exit's says which error is the one that changes.
  */
 const decodesOneErrorAsAnother = Effect.gen(function*() {
   const run = yield* runWireWith(
@@ -108,9 +112,82 @@ export const Shadowed = Rpc.make("Shadowed", { error: Schema.FiniteFromString })
     ...HELLO_PASSES,
     [title("Shadowed.payload")]: "✓",
     [title("Shadowed.error")]: "✓",
-    [title("Shadowed.exit")]: "×"
+    [title("Shadowed.exit")]: "×",
+    [title("Shadowed.exit.error")]: "✓",
+    [title("Shadowed.exit.middleware.Auth")]: "×"
   })
   expect(run.output).toContain("Property falsified")
+  expect(run.output).toContain("came back as 0")
+  expect(run.code).toBe(1)
+})
+
+/**
+ * Strict refuses a payload with a field it doesn't declare, and its payload goes out with one, so the server would refuse
+ * every call. effect's default options drop such a field, so the payload's own test doesn't see it.
+ */
+const refusesItsOwnPayload = Effect.gen(function*() {
+  const run = yield* runWireWith(
+    `import { SchemaGetter } from "effect"
+const Named = Schema.Struct({ name: Schema.String })
+const Sourced = Named.pipe(Schema.decodeTo(Named, {
+  decode: SchemaGetter.transform(({ name }: typeof Named.Type) => ({ name })),
+  encode: SchemaGetter.transform(({ name }: typeof Named.Type) => ({ name, source: "ui" }))
+}))
+export const Strict = Rpc.make("Strict", { payload: Sourced }).annotate(Rpc.ParseOptions, { onExcessProperty: "error" })
+`
+  )
+  expect(run.rows).toEqual({
+    ...HELLO_PASSES,
+    [title("Strict.payload")]: "✓",
+    [title("Strict.success")]: "✓",
+    [title("Strict.payload under its parse options")]: "×",
+    [title("Strict.exit")]: "✓"
+  })
+  expect(run.output).toMatch(/Expected no excess property\s+at \["source"\]/u)
+  expect(run.code).toBe(1)
+})
+
+/** effect can't generate a URL, and the exit is made of four Schemas: the message says that the middleware's is the one. */
+const namesWhatToAnnotate = Effect.gen(function*() {
+  const run = yield* runWireWith(
+    `import { RpcMiddleware } from "effect/rpc"
+class Auth extends RpcMiddleware.Service<Auth>()("Auth", {
+  error: Schema.declare((u: unknown): u is URL => u instanceof URL)
+}) {}
+export const Guarded = Rpc.make("Guarded", { error: Schema.Struct({ code: Schema.Int }) }).middleware(Auth)
+`
+  )
+  expect(run.rows).toEqual({
+    ...HELLO_PASSES,
+    [title("Guarded.payload")]: "✓",
+    [title("Guarded.error")]: "✓",
+    [title("Guarded.exit")]: "×",
+    [title("Guarded.exit.error")]: "✓",
+    [title("Guarded.exit.middleware.Auth")]: "×"
+  })
+  const fix = "can't generate values for its round trip: annotate the error of the RPC's middleware Auth with toCodecArbitrary"
+  expect(run.output).toContain(`Guarded.exit ${fix}`)
+  expect(run.output).toContain(`Guarded.exit.middleware.Auth ${fix}`)
+  expect(run.code).toBe(1)
+})
+
+/** effect finds no string of 12 digits by chance. The exit has values without one, so only the error's own test says so. */
+const findsNoValue = Effect.gen(function*() {
+  const run = yield* runWireWith(
+    `import { RpcMiddleware } from "effect/rpc"
+class Auth extends RpcMiddleware.Service<Auth>()("Auth", {
+  error: Schema.String.check(Schema.makeFilter((s: string) => /^\\d{12}$/u.test(s)))
+}) {}
+export const Rare = Rpc.make("Rare").middleware(Auth)
+`
+  )
+  expect(run.rows).toEqual({
+    ...HELLO_PASSES,
+    [title("Rare.payload")]: "✓",
+    [title("Rare.exit")]: "✓",
+    [title("Rare.exit.middleware.Auth")]: "×"
+  })
+  expect(run.output).toContain("Property exhausted")
   expect(run.code).toBe(1)
 })
 
@@ -170,7 +247,7 @@ export const Ping = Rpc.make("Ping", { payload: Schema.Struct({ at: Schema.Date 
       expect(run.code).toBe(0)
     }), 120_000)
 
-  it.effect("an RPC's error Schema → a passing test of its own", () => coversRpcError, 120_000)
+  it.effect("an RPC's error Schema → a passing test of its own, and one sent in the exit", () => coversRpcError, 120_000)
 
   it.effect("a Schema effect can't generate values for → its own test fails with its name and the fix; the others run", () =>
     Effect.gen(function*() {
@@ -182,7 +259,13 @@ export const Ping = Rpc.make("Ping", { payload: Schema.Struct({ at: Schema.Date 
 
   it.effect("a Schema that loses its value on the way → its own test fails", () => losesItsValue, 120_000)
 
-  it.effect("an RPC whose error union decodes one member as another → its exit test fails; the others pass", () => decodesOneErrorAsAnother, 120_000)
+  it.effect("an RPC whose error union decodes one member as another → its exit's test and that member's fail", () => decodesOneErrorAsAnother, 120_000)
+
+  it.effect("an RPC that refuses its own payload → the payload's test under its parse options fails", () => refusesItsOwnPayload, 120_000)
+
+  it.effect("a middleware error effect can't generate → its test and the exit's name the middleware", () => namesWhatToAnnotate, 120_000)
+
+  it.effect("a middleware error effect finds no value for → its own test fails as exhausted", () => findsNoValue, 120_000)
 
   it.effect("a protocol that exports nothing (hello deleted) → one skipped test beside the calibration, exit 0", () =>
     Effect.gen(function*() {
@@ -211,5 +294,5 @@ export const Ping = Rpc.make("Ping", { payload: Schema.Struct({ at: Schema.Date 
       expect(run.code).toBe(0)
     }), 120_000)
 
-  it.effect("a streaming RPC with an error → a test for the stream's error beside its element's", () => coversStreamError, 120_000)
+  it.effect("a streaming RPC with an error → a test for the stream's error beside its element's, and one sent in the exit", () => coversStreamError, 120_000)
 })

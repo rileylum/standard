@@ -120,7 +120,9 @@ What happens:
 - `protocol/src/index.ts` declares the `Hello` RPC (Schema only), and `protocol/src/hello.test.ts` round-trips it.
 - `protocol/src/wire.test.ts` round-trips every Schema `protocol/src/index.ts` exports, RPC payloads, successes and
   errors included, and each RPC's whole response (its exit: success, errors, middleware errors and defects), under the
-  RPC's parse options, through the JSON wire. A new Schema or RPC needs nothing added to it.
+  RPC's parse options, through the JSON wire. Each error an RPC's response can carry also has a test of its own, sent in
+  that response: `<rpc>.exit.error`, `<rpc>.exit.streamError` and `<rpc>.exit.middleware.<key>`. An RPC that sets
+  `Rpc.ParseOptions` has one more test, of its payload under them. A new Schema or RPC needs nothing added to it.
 - `apps/server/src/hello/` handles it (`HelloLive`), tested through its `index.ts`.
 - `apps/ui/src/hello/` calls it through `HelloClient` in `apps/ui/src/platform/` and renders the greeting with
   the kit in `apps/ui/src/shared/ui/`. Its test uses `HelloClientTest` from `apps/ui/src/platform/testing/`.
