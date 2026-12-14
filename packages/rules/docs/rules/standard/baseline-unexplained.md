@@ -29,6 +29,17 @@ to exist inside the project root; any name or extension will do. One ADR explain
 `check --save-baseline` without `--rule` keeps the ADRs already recorded for the rules that remain. If the findings
 can be fixed instead, fix them and run `check --save-baseline`, and the rule leaves the baseline with its ADR.
 
+**A rule that isn't in this version of the standard:** `--save-baseline --rule` refuses its id, so the fix is another
+one. `check` can't tell a rule that a newer standard added from one that was removed, so the message covers both:
+
+- If a newer standard saved the baseline, run `pnpm install`, which brings in the version that has the rule.
+- Otherwise the rule was removed, as 0.6.0 removed `fallow:high-cyclomatic-complexity`. Delete its entries from
+  `.standard/baseline.json` by hand: the one under `counts`, and the one under `adrs` if it has one. Delete its ADR file
+  too, if nothing else cites it. No finding has that rule, so nothing else changes.
+
+The warning comes only when the rule's ADR isn't recorded or is gone. With the ADR in place, the note that a full
+`check` prints after its summary says the same.
+
 **Baselinable:** No: `standard:*` rules are never baselined.
 
 **Why:** [baselines](../../adr/baselines.md).

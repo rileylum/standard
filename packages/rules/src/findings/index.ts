@@ -198,13 +198,28 @@ const warningLines = (warnings: ReadonlyArray<Finding>): ReadonlyArray<string> =
  * A (rule, file) pair the baseline allows more of than check found (R21): a count that could be tightened. It isn't
  * a finding and doesn't change the exit code, but left alone it lets that many new findings in unseen.
  */
-const Slack = Schema.Struct({
+const SlackPair = Schema.Struct({
   rule: Schema.String,
   file: Schema.String,
   allowed: Schema.Int,
   found: Schema.Int
 })
-export type Slack = typeof Slack.Type
+type SlackPair = typeof SlackPair.Type
+
+/** A pair, with what only human output says of it: json prints the pair's four keys, whatever the rule. */
+export interface Slack extends SlackPair {
+  /** The rule isn't in this version of the standard, so its note gives UNKNOWN_RULE_FIX, not how to tighten the count. */
+  readonly unknownRule?: true
+}
+
+/**
+ * What to do about a rule the baseline counts and this version of the standard doesn't have. check can't tell one that a
+ * newer version added from one that was removed, so it says what to do in both cases. It gives no command to delete the
+ * entries: saving the baseline again also baselines every other finding of the run.
+ */
+export const UNKNOWN_RULE_FIX =
+  "If a newer standard saved the baseline, run pnpm install; otherwise delete the rule's counts and adrs entries from " +
+  ".standard/baseline.json, and its ADR file if nothing else cites it."
 
 /** Where a function starts: its file, relative to the consumer root, and its line and column, both 1-based. */
 interface Place {
@@ -347,7 +362,7 @@ export interface ComplexityAdvice extends Partial<ComplexityList> {
 
 const encodeOutput = Schema.encodeSync(Schema.Struct({
   findings: Schema.Array(Finding),
-  slack: Schema.Array(Slack),
+  slack: Schema.Array(SlackPair),
   complexity: Schema.optionalKey(Schema.Array(FunctionComplexity)),
   unmatched: Schema.optionalKey(Schema.NullOr(Unmatched)),
   oxlintUnavailable: Schema.optionalKey(Schema.String),
@@ -363,9 +378,12 @@ interface RenderOptions extends ComplexityAdvice {
   readonly affected?: boolean
 }
 
-const slackLine = ({ allowed, file, found, rule }: Slack): string =>
-  `baseline allows ${allowed} ${printable(rule, false)} in ${printable(file, false)}, found ${found} — run check ` +
-  "--save-baseline to tighten it"
+const slackLine = ({ allowed, file, found, rule, unknownRule }: Slack): string => {
+  const advice = unknownRule === true
+    ? `but the rule isn't in this version of the standard. ${UNKNOWN_RULE_FIX}`
+    : `found ${found} — run check --save-baseline to tighten it`
+  return `baseline allows ${allowed} ${printable(rule, false)} in ${printable(file, false)}, ${advice}`
+}
 
 /** How many functions human output lists; json has them all. */
 const MOST_COMPLEX = 10

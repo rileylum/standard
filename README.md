@@ -188,10 +188,10 @@ pnpm exec check --complexity       # also list every function's complexity, wors
 | Flag | Meaning |
 | --- | --- |
 | `--root <dir>` | the project to check (default `.`) |
-| `--format human\|json` | `human`: one block per error, then the warnings as one line per rule with its count and fix; `json`: `{ "findings": [...], "slack": [...] }` with every finding and the baseline's slack, and with `--complexity` also `"complexity": [...]`, or `"complexityUnavailable": "<reason>"` when the list can't be read (default `human`) |
+| `--format human\|json` | `human`: one block per error, then the warnings as one line per rule with its count and fix; `json`: `{ "findings": [...], "slack": [...] }` with every finding and the baseline's slack, and with `--complexity` also `"complexity": [...]` and `"unmatched": {...}`, which is `null` beside `"oxlintUnavailable": "<reason>"` when oxlint's numbers can't be read, or only `"complexityUnavailable": "<reason>"` when there is no list (default `human`) |
 | `--warnings` | with human output: list each warning in full, as errors are |
 | `--affected` | oxlint gets only the files changed since the merge-base with `--base`, plus untracked files, and fallow gets `--changed-since` (the whole project when `standard.json` or a `package.json` changed, or a file was deleted). tsc, effect-tsgo, unused edges, pins and suppressions always cover the whole project. |
-| `--complexity` | also list every function's complexity, worst first: the 10 worst in human output, all of them under `complexity` in JSON; with `--affected`, only those in the changed files. Advice: never a finding, never baselined, and it never changes the exit code: if the list can't be read, stderr says why and the findings decide as usual (`docs/complexity.md` in the package explains the fields). |
+| `--complexity` | also list every function's complexity (cognitive, cyclomatic, NPath, nesting, lines, and how many files import its file), worst first: the 10 worst in human output, all of them under `complexity` in JSON; with `--affected`, only those in the changed files. Advice: never a finding, never baselined, and it never changes the exit code: if the list or oxlint's part of it can't be read, stderr says why and the findings decide as usual (`docs/complexity.md` in the package explains the fields). |
 | `--base <ref>` | the branch `--affected` and the growth check measure from (default `main`) |
 | `--save-baseline` | write `.standard/baseline.json` from this run's baselinable findings, and say on stderr what it allows. Refused with `--affected`. Nothing is written when the run stops (exit 2). |
 | `--rule <id>` | with `--save-baseline`: replace only this rule's counts. Refused (exit 2) for an id no rule has, or a rule that can't be baselined, and without `--adr`. |
@@ -210,10 +210,12 @@ without fixing everything first. A run subtracts the counts. If a file has more 
 all of them are reported. If it has fewer, the count has slack: after the summary, `check` prints one note per
 (rule, file) pair, such as `baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 —
 run check --save-baseline to tighten it` (`--format json` lists them under `slack`). Slack isn't an error and doesn't
-change the exit code, but until the baseline is saved again it lets that many new findings in unseen. `--affected`
-doesn't report slack, since it doesn't look at every file. In CI the growth check fails if any count rises. A rule's count may grow only in the
-change that upgrades the standard past that rule's `since`. The package's changelog
-(`node_modules/@standard/rules/CHANGELOG.md`) gives the command for each new rule.
+change the exit code, but until the baseline is saved again it lets that many new findings in unseen. For a rule that
+isn't in the installed version of the standard, the note says what to do instead: if a newer standard saved the
+baseline, run `pnpm install`; otherwise delete the rule's `counts` and `adrs` entries from the file, and its ADR file if
+nothing else cites it. `--affected` doesn't report slack, since it doesn't look at every file. In CI the growth check
+fails if any count rises. A rule's count may grow only in the change that upgrades the standard past that rule's
+`since`. The package's changelog (`node_modules/@standard/rules/CHANGELOG.md`) gives the command for each new rule.
 
 TypeScript errors, Effect errors and `standard:*` findings can't be baselined. Inline suppression comments
 (`oxlint-disable`, `@ts-expect-error`, `fallow-ignore`, `@effect-diagnostics` and the rest) are findings
@@ -238,6 +240,8 @@ The baseline records the link per rule, next to the counts:
 
 One ADR explains why a rule is tolerated, and the counts say exactly where. A rule with counts but no ADR, or one
 whose ADR is gone, gets a `standard:baseline-unexplained` warning, whose fix is the command above.
+`check` refuses that command for a rule that isn't in the installed version of the standard. The warning for such a rule
+gives the same fix as its slack note, above.
 `--save-baseline` without `--rule` (adopting a whole project) keeps the ADRs of the rules that remain.
 This repo's own baseline links each rule to `docs/adr/vendored-code.md`.
 

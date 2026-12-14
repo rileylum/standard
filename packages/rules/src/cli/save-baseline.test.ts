@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Option, Ref } from "effect"
 import { BASELINE_FILE, encode } from "../baseline/index.ts"
 import type { Baseline } from "../baseline/index.ts"
-import { exitCode as exitCodeOf } from "../findings/index.ts"
+import { exitCode as exitCodeOf, render } from "../findings/index.ts"
 import { Files } from "../platform/index.ts"
 import { describeFailure, describeSave, pipeline } from "./index.ts"
 import { ADR, finding, options, platform, ROOT, withEngine } from "./testing/index.ts"
@@ -92,6 +92,94 @@ describe("pipeline: baseline", () => {
         expect(outcome.saved).toEqual(Option.some(expected))
         expect(yield* (yield* Files).read(`${ROOT}/${BASELINE_FILE}`)).toBe(encode(expected))
       })).pipe(Effect.provide(platform())))
+})
+
+/** What every message about a baselined rule the catalog doesn't have says to do. */
+const WHAT_TO_DO = "If a newer standard saved the baseline, run pnpm install; otherwise delete the rule's counts and adrs entries " +
+  `from ${BASELINE_FILE}, and its ADR file if nothing else cites it.`
+
+describe("pipeline: a baselined rule the catalog doesn't have", () => {
+  it.effect("with no ADR, the warning says what to do: saving it again, as another rule's says to, is refused", () =>
+    withEngine([], (d) =>
+      Effect.gen(function*() {
+        const { findings } = yield* pipeline(options(), d)
+        expect(findings.map(({ fix, message }) => [message, fix])).toEqual([[
+          "fake:unknown has 1 baselined finding, but the rule isn't in this version of the standard.",
+          `fake:unknown isn't in this version of the standard. ${WHAT_TO_DO}`
+        ]])
+        const again = options({ saveBaseline: true, rule: Option.some("fake:unknown"), adr: Option.some(ADR) })
+        expect((yield* Effect.flip(pipeline(again, d)))._tag).toBe("SaveRefused")
+      })).pipe(
+        Effect.provide(platform({
+          files: {
+            [`${ROOT}/${ADR}`]: "# why\n",
+            [`${ROOT}/${BASELINE_FILE}`]: encode({ version: 1, counts: { "fake:unknown": { "src/a.ts": 1 } } })
+          }
+        }))
+      ))
+
+  it.effect("with its ADR in place, the slack note alone says what to do, with no check command; another rule's is as it was", () =>
+    withEngine([], (d) =>
+      Effect.gen(function*() {
+        const { findings, slack } = yield* pipeline(options(), d)
+        expect(render(findings, "human", { slack })).toBe(
+          "0 errors, 0 warnings\n\n" +
+            `baseline allows 1 fake:unknown in src/a.ts, but the rule isn't in this version of the standard. ${WHAT_TO_DO}\n` +
+            "baseline allows 2 fake:warning in src/a.ts, found 0 — run check --save-baseline to tighten it\n"
+        )
+      })).pipe(
+        Effect.provide(platform({
+          files: {
+            [`${ROOT}/${ADR}`]: "# why\n",
+            [`${ROOT}/${BASELINE_FILE}`]: encode({
+              version: 1,
+              counts: { "fake:unknown": { "src/a.ts": 1 }, "fake:warning": { "src/a.ts": 2 } },
+              adrs: { "fake:unknown": ADR, "fake:warning": ADR }
+            })
+          }
+        }))
+      ))
+})
+
+/** What --save-baseline --rule says when it refuses rule over a project with this baseline, having run and written nothing. */
+const refusal = (rule: string, baseline: string) =>
+  withEngine([], (d, calls) =>
+    Effect.gen(function*() {
+      const saving = options({ saveBaseline: true, rule: Option.some(rule), adr: Option.some(ADR) })
+      const error = yield* Effect.flip(pipeline(saving, d))
+      expect(error._tag).toBe("SaveRefused")
+      expect(yield* Ref.get(calls)).toEqual([])
+      expect(yield* (yield* Files).read(`${ROOT}/${BASELINE_FILE}`)).toBe(baseline)
+      return describeFailure(error)
+    })).pipe(
+      Effect.provide(platform({ files: { [`${ROOT}/${ADR}`]: "# why\n", [`${ROOT}/${BASELINE_FILE}`]: baseline } }))
+    )
+
+/** A baseline file that counts one finding of rule. */
+const counting = (rule: string): string => encode({ version: 1, counts: { [rule]: { "src/a.ts": 1 } } })
+
+describe("pipeline: --save-baseline --rule with an id the catalog doesn't have", () => {
+  const TYPO = "--rule oxlint:nosuch/rule: no rule has that id. Give the id as a finding prints it (e.g. oxlint:eslint/max-lines); " +
+    "each rule's doc and the package's CHANGELOG.md list the ids."
+
+  it.effect("the baseline counts it: the rule isn't in this version (0.6.0 removed fallow's cyclomatic limit), and what to do", () =>
+    Effect.gen(function*() {
+      const limit = "fallow:high-cyclomatic-complexity"
+      expect(yield* refusal(limit, counting(limit))).toBe(
+        "--rule fallow:high-cyclomatic-complexity: the rule isn't in this version of the standard (it was removed in 0.6.0), " +
+          `so there is nothing to save. ${WHAT_TO_DO}`
+      )
+      expect(yield* refusal("fake:unknown", counting("fake:unknown"))).toBe(
+        `--rule fake:unknown: the rule isn't in this version of the standard, so there is nothing to save. ${WHAT_TO_DO}`
+      )
+    }))
+
+  it.effect("the baseline doesn't count it, or can't be read: no rule has that id, as it always said", () =>
+    Effect.gen(function*() {
+      for (const baseline of [counting("fake:unknown"), "not json"]) {
+        expect(yield* refusal("oxlint:nosuch/rule", baseline)).toBe(TYPO)
+      }
+    }))
 })
 
 describe("pipeline: --save-baseline", () => {

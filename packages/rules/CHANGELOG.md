@@ -22,6 +22,56 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.6.0 — 2026-12-14
+
+Since 0.5.0. One rule is removed: `fallow:high-cyclomatic-complexity`. No rule is new or stricter and no engine moved,
+so there is nothing to baseline. The version is a minor: what `check --complexity` prints changes, and in 0.x a change
+to the CLI is one, as 0.4.0's was. Without that flag, `check` runs and prints what it did before, less the removed rule
+and with three messages changed, all about a baselined rule that the installed standard doesn't have (below).
+
+- Removed: `fallow:high-cyclomatic-complexity`, fallow's limit of 20. oxlint's `complexity`, at 12, is now the only
+  limit on cyclomatic complexity. A function over 20 was nearly always reported by both; now oxlint's finding is the
+  only one.
+- **What that loses:**
+  - A function whose `oxlint:eslint/complexity` finding is in the baseline can now grow past 20 with no new finding,
+    where fallow's rule used to report it. The baseline counts findings, not how far each is over its limit, so every
+    other baselined rule already works this way. `check --complexity` still shows the function's number.
+  - A function with a class inside it can now be over fallow's 20 with no finding at all: fallow counts the class's
+    field initialisers and static blocks toward the function, while oxlint measures each of them on its own. Each one
+    is still held to 12.
+  - A component's template has no limit on cyclomatic complexity any more: the markup of a `.vue` or `.svelte` file, and
+    likewise of an `.astro` file or an Angular component. fallow measures it as a unit of its own, `<template>`, and
+    oxlint doesn't measure it at all. So a long `&&` chain in a `v-if` gives no finding, because it adds little to the
+    template's cognitive complexity, which fallow still limits.
+- **If `.standard/baseline.json` counts the removed rule**, delete its entries by hand, under `counts` and `adrs`, and
+  its ADR file if nothing else cites it: `--save-baseline --rule` refuses the rule's id. Left in, the entries do no
+  harm: a full `check` notes after its summary that the rule isn't in this version of the standard, and the growth check
+  passes. Don't run a full `check --save-baseline` to drop them. It also baselines every other finding of the run, and
+  the growth check fails on those.
+- Check: `cyclomatic` in `check --complexity` is now oxlint's count, the one the limit is about, and no longer fallow's.
+  It is 1 to 4 higher than in 0.5.0's report for 2–3% of functions, because oxlint also counts default values and each
+  `?.`. So don't compare a report from 0.5.0 with one from 0.6.0.
+- Check: each function in that list has two new numbers, as advice with no limit:
+  - `npath` (NPath), how many ways there are through it from start to end. Statements in a row multiply; the branches
+    of an `if`, a `switch`, a loop or a `try` add up; each `&&`, `||`, `??` and `?:` adds 1 to its statement, and `?.`
+    adds nothing. It stops at 1 000 000 000, which means at least that many. It comes from a new rule in the package's
+    oxlint plugin, `standard/npath`, which the preset leaves out.
+  - `fileFanIn`, how many files import the function's file, tests and type-only imports included, as fallow counts them.
+- Check: **a script that reads the JSON must accept `null`** for `cyclomatic`, `npath` and `fileFanIn`: the engine gave
+  no number. The JSON also has `unmatched`, how many functions only one engine has or have no `npath`. If oxlint's part
+  can't be read, the list is still there, `unmatched` is `null` too, and `oxlintUnavailable` gives the reason, as stderr
+  does. None of this changes the exit code.
+- Changed messages, for a baselined rule that isn't in the installed version of the standard (for every other rule they
+  are as they were). Each now says so, and what to do: if a newer standard saved the baseline, run `pnpm install`;
+  otherwise delete the rule's `counts` and `adrs` entries, and its ADR file if nothing else cites it.
+  - `standard:baseline-unexplained`, reported only when the rule's ADR isn't recorded or is gone, used to give a
+    `--save-baseline --rule` command that `check` refuses.
+  - The note after the summary, which comes with or without an ADR, used to say to run `check --save-baseline`.
+  - The refusal of `--save-baseline --rule` used to say that no rule has that id, as it still does for a typo. For
+    `fallow:high-cyclomatic-complexity` it also says that 0.6.0 removed the rule.
+- Docs: `docs/complexity.md` defines `npath` and explains the new fields. The size-limits ADR says why cyclomatic
+  complexity has one limit.
+
 ## 0.5.0 — 2026-12-14
 
 Since 0.4.2. No rule is new, no engine moved, and there is nothing to baseline; `standard:unreadable-workspace` is
