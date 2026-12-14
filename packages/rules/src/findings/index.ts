@@ -208,9 +208,18 @@ type SlackPair = typeof SlackPair.Type
 
 /** A pair, with what only human output says of it: json prints the pair's four keys, whatever the rule. */
 export interface Slack extends SlackPair {
-  /** Check no longer has the rule, so its entries are to be deleted, not tightened. */
-  readonly ruleRemoved?: true
+  /** The rule isn't in this version of the standard, so its note gives UNKNOWN_RULE_FIX, not how to tighten the count. */
+  readonly unknownRule?: true
 }
+
+/**
+ * What to do about a rule the baseline counts and this version of the standard doesn't have. check can't tell one that a
+ * newer version added from one that was removed, so it says what to do in both cases. It gives no command to delete the
+ * entries: saving the baseline again also baselines every other finding of the run.
+ */
+export const UNKNOWN_RULE_FIX =
+  "If a newer standard saved the baseline, run pnpm install; otherwise delete the rule's counts and adrs entries from " +
+  ".standard/baseline.json, and its ADR file if nothing else cites it."
 
 /** Where a function starts: its file, relative to the consumer root, and its line and column, both 1-based. */
 interface Place {
@@ -369,10 +378,9 @@ interface RenderOptions extends ComplexityAdvice {
   readonly affected?: boolean
 }
 
-/** Saving again also baselines every other finding of the run, so a removed rule's note gives no command. */
-const slackLine = ({ allowed, file, found, rule, ruleRemoved }: Slack): string => {
-  const advice = ruleRemoved === true
-    ? "but the rule no longer exists — delete its entries from .standard/baseline.json"
+const slackLine = ({ allowed, file, found, rule, unknownRule }: Slack): string => {
+  const advice = unknownRule === true
+    ? `but the rule isn't in this version of the standard. ${UNKNOWN_RULE_FIX}`
     : `found ${found} — run check --save-baseline to tighten it`
   return `baseline allows ${allowed} ${printable(rule, false)} in ${printable(file, false)}, ${advice}`
 }

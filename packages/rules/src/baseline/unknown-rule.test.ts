@@ -4,6 +4,8 @@ import { BASELINE_FILE, decode, slack, unexplained } from "./index.ts"
 
 /** A rule check had until 0.6.0: the catalog has no entry for it, so --save-baseline --rule refuses its id. */
 const REMOVED = "fallow:high-cyclomatic-complexity"
+/** A rule only a newer standard has. The catalog has no entry for it either, so check can't tell the two apart. */
+const NEWER = "oxlint:eslint/no-later-rule"
 const COMPLEXITY = "oxlint:eslint/complexity"
 const SCORE = "src/billing/score.ts"
 const ADR = "docs/adr/legacy-scoring.md"
@@ -26,18 +28,21 @@ const warning = (message: string, fix: string) => ({
 })
 
 describe("a baselined rule with no ADR", () => {
-  it.effect("that check no longer has: the warning says so and what to delete, and gives no command check would refuse", () =>
+  it.effect("that isn't in this version of the standard: the warning says so and what to do, with no command check would refuse", () =>
     Effect.gen(function*() {
-      const found = yield* warningsFor({ counts: { [REMOVED]: { [SCORE]: 2 } } })
-      expect(found).toEqual([warning(
-        "fallow:high-cyclomatic-complexity has 2 baselined findings, but the rule no longer exists.",
-        "delete every fallow:high-cyclomatic-complexity entry from .standard/baseline.json: check no longer has that rule, " +
-          "so they cover nothing"
-      )])
-      expect(JSON.stringify(found)).not.toContain("--save-baseline")
+      for (const rule of [REMOVED, NEWER]) {
+        const found = yield* warningsFor({ counts: { [rule]: { [SCORE]: 2 } } })
+        expect(found).toEqual([warning(
+          `${rule} has 2 baselined findings, but the rule isn't in this version of the standard.`,
+          `${rule} isn't in this version of the standard. If a newer standard saved the baseline, run pnpm install; ` +
+            "otherwise delete the rule's counts and adrs entries from .standard/baseline.json, and its ADR file if nothing " +
+            "else cites it."
+        )])
+        expect(JSON.stringify(found)).not.toContain("--save-baseline")
+      }
     }))
 
-  it.effect("that check no longer has, its ADR recorded but gone: the same warning", () =>
+  it.effect("that isn't in this version of the standard, its ADR recorded but gone: the same warning", () =>
     Effect.gen(function*() {
       const counts = { [REMOVED]: { [SCORE]: 2 } }
       expect(yield* warningsFor({ counts, adrs: { [REMOVED]: ADR } })).toEqual(yield* warningsFor({ counts }))
@@ -58,12 +63,12 @@ describe("a baselined rule with no ADR", () => {
 })
 
 describe("a baselined rule with fewer findings than its count", () => {
-  it.effect("that check no longer has: its pair says so, and the pair of a rule check has is the one it always was", () =>
+  it.effect("that isn't in this version of the standard: its pair says so, and the pair of a rule check has is the one it always was", () =>
     Effect.gen(function*() {
       const counts = { [REMOVED]: { [SCORE]: 2 }, [COMPLEXITY]: { [SCORE]: 1 } }
       const baseline = yield* decode(BASELINE_FILE, JSON.stringify({ version: 1, counts }))
       expect(slack([], baseline, isKnown)).toStrictEqual([
-        { rule: REMOVED, file: SCORE, allowed: 2, found: 0, ruleRemoved: true },
+        { rule: REMOVED, file: SCORE, allowed: 2, found: 0, unknownRule: true },
         { rule: COMPLEXITY, file: SCORE, allowed: 1, found: 0 }
       ])
     }))

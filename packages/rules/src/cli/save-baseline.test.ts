@@ -94,31 +94,37 @@ describe("pipeline: baseline", () => {
       })).pipe(Effect.provide(platform())))
 })
 
+/** What every message about a baselined rule the catalog doesn't have says to do. */
+const WHAT_TO_DO = "If a newer standard saved the baseline, run pnpm install; otherwise delete the rule's counts and adrs entries " +
+  `from ${BASELINE_FILE}, and its ADR file if nothing else cites it.`
+
 describe("pipeline: a baselined rule the catalog doesn't have", () => {
-  it.effect("with no ADR, the warning says to delete it: saving it again, as another rule's says to, is refused", () =>
+  it.effect("with no ADR, the warning says what to do: saving it again, as another rule's says to, is refused", () =>
     withEngine([], (d) =>
       Effect.gen(function*() {
         const { findings } = yield* pipeline(options(), d)
-        expect(findings.map(({ message }) => message)).toEqual(["fake:removed has 1 baselined finding, but the rule no longer exists."])
-        expect(findings[0]?.fix).toContain("delete every fake:removed entry from .standard/baseline.json")
-        const again = options({ saveBaseline: true, rule: Option.some("fake:removed"), adr: Option.some(ADR) })
+        expect(findings.map(({ fix, message }) => [message, fix])).toEqual([[
+          "fake:unknown has 1 baselined finding, but the rule isn't in this version of the standard.",
+          `fake:unknown isn't in this version of the standard. ${WHAT_TO_DO}`
+        ]])
+        const again = options({ saveBaseline: true, rule: Option.some("fake:unknown"), adr: Option.some(ADR) })
         expect((yield* Effect.flip(pipeline(again, d)))._tag).toBe("SaveRefused")
       })).pipe(
         Effect.provide(platform({
           files: {
             [`${ROOT}/${ADR}`]: "# why\n",
-            [`${ROOT}/${BASELINE_FILE}`]: encode({ version: 1, counts: { "fake:removed": { "src/a.ts": 1 } } })
+            [`${ROOT}/${BASELINE_FILE}`]: encode({ version: 1, counts: { "fake:unknown": { "src/a.ts": 1 } } })
           }
         }))
       ))
 
-  it.effect("with its ADR in place, the slack note alone says to delete it, and gives no command; another rule's is as it was", () =>
+  it.effect("with its ADR in place, the slack note alone says what to do, with no check command; another rule's is as it was", () =>
     withEngine([], (d) =>
       Effect.gen(function*() {
         const { findings, slack } = yield* pipeline(options(), d)
         expect(render(findings, "human", { slack })).toBe(
           "0 errors, 0 warnings\n\n" +
-            `baseline allows 1 fake:removed in src/a.ts, but the rule no longer exists — delete its entries from ${BASELINE_FILE}\n` +
+            `baseline allows 1 fake:unknown in src/a.ts, but the rule isn't in this version of the standard. ${WHAT_TO_DO}\n` +
             "baseline allows 2 fake:warning in src/a.ts, found 0 — run check --save-baseline to tighten it\n"
         )
       })).pipe(
@@ -127,8 +133,8 @@ describe("pipeline: a baselined rule the catalog doesn't have", () => {
             [`${ROOT}/${ADR}`]: "# why\n",
             [`${ROOT}/${BASELINE_FILE}`]: encode({
               version: 1,
-              counts: { "fake:removed": { "src/a.ts": 1 }, "fake:warning": { "src/a.ts": 2 } },
-              adrs: { "fake:removed": ADR, "fake:warning": ADR }
+              counts: { "fake:unknown": { "src/a.ts": 1 }, "fake:warning": { "src/a.ts": 2 } },
+              adrs: { "fake:unknown": ADR, "fake:warning": ADR }
             })
           }
         }))
@@ -156,22 +162,21 @@ describe("pipeline: --save-baseline --rule with an id the catalog doesn't have",
   const TYPO = "--rule oxlint:nosuch/rule: no rule has that id. Give the id as a finding prints it (e.g. oxlint:eslint/max-lines); " +
     "each rule's doc and the package's CHANGELOG.md list the ids."
 
-  it.effect("the baseline counts it: the rule was removed, in 0.6.0 for fallow's cyclomatic limit, and what to delete", () =>
+  it.effect("the baseline counts it: the rule isn't in this version (0.6.0 removed fallow's cyclomatic limit), and what to do", () =>
     Effect.gen(function*() {
       const limit = "fallow:high-cyclomatic-complexity"
       expect(yield* refusal(limit, counting(limit))).toBe(
-        "--rule fallow:high-cyclomatic-complexity: this rule was removed in 0.6.0, so there is nothing to save. " +
-          "Delete its entries from .standard/baseline.json by hand."
+        "--rule fallow:high-cyclomatic-complexity: the rule isn't in this version of the standard (it was removed in 0.6.0), " +
+          `so there is nothing to save. ${WHAT_TO_DO}`
       )
-      expect(yield* refusal("fake:removed", counting("fake:removed"))).toBe(
-        "--rule fake:removed: this rule was removed, so there is nothing to save. " +
-          "Delete its entries from .standard/baseline.json by hand."
+      expect(yield* refusal("fake:unknown", counting("fake:unknown"))).toBe(
+        `--rule fake:unknown: the rule isn't in this version of the standard, so there is nothing to save. ${WHAT_TO_DO}`
       )
     }))
 
   it.effect("the baseline doesn't count it, or can't be read: no rule has that id, as it always said", () =>
     Effect.gen(function*() {
-      for (const baseline of [counting("fake:removed"), "not json"]) {
+      for (const baseline of [counting("fake:unknown"), "not json"]) {
         expect(yield* refusal("oxlint:nosuch/rule", baseline)).toBe(TYPO)
       }
     }))

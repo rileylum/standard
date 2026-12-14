@@ -210,11 +210,12 @@ without fixing everything first. A run subtracts the counts. If a file has more 
 all of them are reported. If it has fewer, the count has slack: after the summary, `check` prints one note per
 (rule, file) pair, such as `baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 —
 run check --save-baseline to tighten it` (`--format json` lists them under `slack`). Slack isn't an error and doesn't
-change the exit code, but until the baseline is saved again it lets that many new findings in unseen. For a rule the
-standard has since removed, the note says to delete the rule's entries from the file instead. `--affected` doesn't
-report slack, since it doesn't look at every file. In CI the growth check fails if any count rises. A rule's count may
-grow only in the change that upgrades the standard past that rule's `since`. The package's changelog
-(`node_modules/@standard/rules/CHANGELOG.md`) gives the command for each new rule.
+change the exit code, but until the baseline is saved again it lets that many new findings in unseen. For a rule that
+isn't in the installed version of the standard, the note says what to do instead: if a newer standard saved the
+baseline, run `pnpm install`; otherwise delete the rule's `counts` and `adrs` entries from the file, and its ADR file if
+nothing else cites it. `--affected` doesn't report slack, since it doesn't look at every file. In CI the growth check
+fails if any count rises. A rule's count may grow only in the change that upgrades the standard past that rule's
+`since`. The package's changelog (`node_modules/@standard/rules/CHANGELOG.md`) gives the command for each new rule.
 
 TypeScript errors, Effect errors and `standard:*` findings can't be baselined. Inline suppression comments
 (`oxlint-disable`, `@ts-expect-error`, `fallow-ignore`, `@effect-diagnostics` and the rest) are findings
@@ -239,8 +240,8 @@ The baseline records the link per rule, next to the counts:
 
 One ADR explains why a rule is tolerated, and the counts say exactly where. A rule with counts but no ADR, or one
 whose ADR is gone, gets a `standard:baseline-unexplained` warning, whose fix is the command above.
-`check` refuses that command for a rule the standard has since removed; the fix there is to delete the rule's entries
-from the file by hand.
+`check` refuses that command for a rule that isn't in the installed version of the standard. The warning for such a rule
+gives the same fix as its slack note, above.
 `--save-baseline` without `--rule` (adopting a whole project) keeps the ADRs of the rules that remain.
 This repo's own baseline links each rule to `docs/adr/vendored-code.md`.
 

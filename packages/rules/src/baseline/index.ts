@@ -1,6 +1,6 @@
 import { isAbsolute, relative, resolve } from "node:path"
 import { Effect, Option, Predicate, Schema } from "effect"
-import { ruleId } from "../findings/index.ts"
+import { ruleId, UNKNOWN_RULE_FIX } from "../findings/index.ts"
 import type { Finding, Slack } from "../findings/index.ts"
 import { Files, Git } from "../platform/index.ts"
 import type { FileError, GitFailed } from "../platform/index.ts"
@@ -123,7 +123,7 @@ const tally = (findings: ReadonlyArray<Finding>): Counts => {
 
 /**
  * The pairs the baseline allows more of than the findings have (R21), by file then rule: each could be tightened by
- * saving the baseline again, or by deleting its entries when the catalog doesn't have the rule (isKnown). Only a run
+ * saving the baseline again, unless the catalog doesn't have its rule (isKnown), which the pair then says. Only a run
  * over the whole project can tell: a scoped run finds nothing in the files it skips.
  */
 export const slack = (findings: ReadonlyArray<Finding>, baseline: Baseline, isKnown: Has = () => true): ReadonlyArray<Slack> => {
@@ -132,7 +132,7 @@ export const slack = (findings: ReadonlyArray<Finding>, baseline: Baseline, isKn
     .flatMap(([rule, byFile]) =>
       Object.entries(byFile).flatMap(([file, allowed]): ReadonlyArray<Slack> => {
         const pair = { rule, file, allowed, found: countOf(found, rule, file) }
-        return pair.found >= allowed ? [] : [isKnown(rule) ? pair : { ...pair, ruleRemoved: true }]
+        return pair.found >= allowed ? [] : [isKnown(rule) ? pair : { ...pair, unknownRule: true }]
       })
     )
     .sort((a, b) => a.file.localeCompare(b.file) || a.rule.localeCompare(b.rule))
@@ -261,7 +261,8 @@ type Has = (name: string) => boolean
 /**
  * standard:baseline-unexplained warnings, one per rule with counts whose ADR is unrecorded, or recorded but
  * missing (exists says whether a recorded path names a file in the project). --save-baseline --rule refuses a rule the
- * catalog doesn't have (isKnown), so the fix for one is to delete its counts, not to save them again.
+ * catalog doesn't have (isKnown), so the fix for one is UNKNOWN_RULE_FIX. It says why first, because the default output
+ * prints a warning's fix without its message.
  */
 export const unexplained = (baseline: Baseline, exists: Has, isKnown: Has = () => true): ReadonlyArray<Finding> =>
   Object.entries(normalise(baseline.counts)).flatMap(([rule, byFile]): ReadonlyArray<Finding> => {
@@ -276,10 +277,10 @@ export const unexplained = (baseline: Baseline, exists: Has, isKnown: Has = () =
       rule: "baseline-unexplained",
       file: BASELINE_FILE,
       severity: "warning",
-      message: `${rule} has ${count}${isKnown(rule) ? noAdr : ", but the rule no longer exists"}.`,
+      message: `${rule} has ${count}${isKnown(rule) ? noAdr : ", but the rule isn't in this version of the standard"}.`,
       fix: isKnown(rule)
         ? `re-save it with --save-baseline --rule ${rule} --adr ${ADR_EXAMPLE}`
-        : `delete every ${rule} entry from ${BASELINE_FILE}: check no longer has that rule, so they cover nothing`
+        : `${rule} isn't in this version of the standard. ${UNKNOWN_RULE_FIX}`
     }]
   })
 

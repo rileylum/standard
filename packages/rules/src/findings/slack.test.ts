@@ -7,21 +7,22 @@ const removed = {
   file: "src/billing/score.ts",
   allowed: 3,
   found: 0,
-  ruleRemoved: true
+  unknownRule: true
 } as const
 const known = { rule: "oxlint:eslint/complexity", file: "src/billing/score.ts", allowed: 2, found: 1 }
 
-describe("render: slack for a rule check no longer has", () => {
-  it("human: the note says the rule no longer exists and what to delete, with no command; another rule's is as it was", () => {
+describe("render: slack for a rule that isn't in this version of the standard", () => {
+  it("human: the note says so and what to do, with no check command; another rule's is as it was", () => {
     expect(render([], "human", { slack: [removed, known] })).toBe(
       "0 errors, 0 warnings\n\n" +
-        "baseline allows 3 fallow:high-cyclomatic-complexity in src/billing/score.ts, but the rule no longer exists — " +
-        "delete its entries from .standard/baseline.json\n" +
+        "baseline allows 3 fallow:high-cyclomatic-complexity in src/billing/score.ts, but the rule isn't in this version of " +
+        "the standard. If a newer standard saved the baseline, run pnpm install; otherwise delete the rule's counts and adrs " +
+        "entries from .standard/baseline.json, and its ADR file if nothing else cites it.\n" +
         "baseline allows 2 oxlint:eslint/complexity in src/billing/score.ts, found 1 — run check --save-baseline to tighten it\n"
     )
   })
 
-  it("json: its pair has the four keys every pair has, and doesn't say that the rule was removed", () => {
+  it("json: its pair has the four keys every pair has, and doesn't say so", () => {
     expect(render([], "json", { slack: [removed, known] })).toBe(`{
   "findings": [],
   "slack": [

@@ -87,9 +87,9 @@ has the counts under `"unmatched"`, and human output has a line for them when on
 
 | Count | In the list | What it counts |
 | --- | --- | --- |
-| `fallowOnly` | yes, with `null` for `cyclomatic` and `npath` | a function with a disable comment for oxlint's `complexity`; one that starts on line 1 of a file with a UTF-8 byte order mark; one in a file oxlint can't parse |
+| `fallowOnly` | yes, with `null` for `cyclomatic` and `npath` | a function with a disable comment for oxlint's `complexity`; one that starts on line 1 of a file with a UTF-8 byte order mark; one in a file oxlint can't parse; a component's template, which fallow lists as `<template>`: the markup of a `.vue`, `.svelte` or `.astro` file, or of an Angular component |
 | `oxlintOnly` | no | the value of a class field, unless it is a function; a static block; a function without a body, such as a `declare function`, an overload signature or an abstract method; a function in a file fallow skips, such as one in most folders whose name starts with a dot |
-| `npathMissing` | yes, with `null` for `npath` alone | a function with a disable comment for `standard/npath` |
+| `npathMissing` | yes, with `null` for `npath` alone | a function with a disable comment for `standard/npath`; every function in a file on which the `standard/npath` plugin fails, which oxlint reports as `Error running JS plugin.`, with no rule code |
 
 A byte order mark puts oxlint's column on line 1 three higher than fallow's. So a function that starts there is counted
 twice, under `fallowOnly` and under `oxlintOnly`.

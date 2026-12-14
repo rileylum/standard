@@ -4,7 +4,6 @@ import { asNotAGitRepo, changedFiles, mergeBaseOf } from "../affected/index.ts"
 import type { NotAGitRepo } from "../affected/index.ts"
 import {
   apply,
-  BASELINE_FILE,
   baselinable,
   empty,
   read as readBaseline,
@@ -23,7 +22,7 @@ import type { AdrMissing, AdrRequired, Baseline, BaselineInvalid } from "../base
 import { load } from "../catalog/index.ts"
 import type { Catalog, CatalogInvalid, MissingCatalogEntry } from "../catalog/index.ts"
 import { check as checkEdges } from "../edges/index.ts"
-import { complexityList, ruleId, Unsupported } from "../findings/index.ts"
+import { complexityList, ruleId, UNKNOWN_RULE_FIX, Unsupported } from "../findings/index.ts"
 import type {
   ComplexityList,
   ComplexityReading,
@@ -442,8 +441,8 @@ const unexplainedOf = (root: string, baseline: Baseline, catalog: Catalog) =>
 const REMOVED_IN: ReadonlyMap<string, string> = new Map([["fallow:high-cyclomatic-complexity", "0.6.0"]])
 
 /**
- * What --save-baseline --rule says of an id the catalog doesn't have: the rule was removed when the baseline still counts
- * it, and no rule has the id when it doesn't, or when the baseline can't be read.
+ * What --save-baseline --rule says of an id the catalog doesn't have: what to do about the rule when the baseline counts
+ * it, and that no rule has the id when it doesn't, or when the baseline can't be read.
  */
 const unknownRuleMessage = (rule: string, root: string) =>
   Effect.gen(function*() {
@@ -453,8 +452,8 @@ const unknownRuleMessage = (rule: string, root: string) =>
         "each rule's doc and the package's CHANGELOG.md list the ids."
     }
     const release = REMOVED_IN.get(rule)
-    return `--rule ${rule}: this rule was removed${release === undefined ? "" : ` in ${release}`}, so there is nothing to save. ` +
-      `Delete its entries from ${BASELINE_FILE} by hand.`
+    const removed = release === undefined ? "" : ` (it was removed in ${release})`
+    return `--rule ${rule}: the rule isn't in this version of the standard${removed}, so there is nothing to save. ${UNKNOWN_RULE_FIX}`
   })
 
 /**
