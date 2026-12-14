@@ -129,7 +129,8 @@ describe("functionComplexity", () => {
   it.effect("writes the engine's config, with the package roots and worktrees, then runs fallow health on it", () =>
     Effect.gen(function*() {
       const { functions } = yield* functionComplexity(() => Effect.succeed([]))(map, "/fixture", ["apps/web"], ["wt"])
-      expect(functions).toHaveLength(6)
+      const listed = yield* decodeComplexity(recorded)
+      expect(functions).toEqual(listed.map((one) => ({ ...one, cyclomatic: null, npath: null })))
       expect(yield* Ref.get(yield* ProcessCalls)).toEqual([{
         cmd: "fallow",
         args: [
