@@ -22,6 +22,24 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.7.0 — 2026-12-14
+
+Since 0.6.0. No rule is new, no engine moved, and there is nothing to baseline. `standard:unreadable-workspace` is
+stricter in one case, so the version is a minor: it refuses a `pnpm-workspace.yaml` longer than 1 000 000 characters,
+which 0.6.0 read and pnpm reads. That is far more than a project writes. If `check` refuses yours, shorten it to
+1 000 000 characters at most.
+
+- Check: a `pnpm-workspace.yaml` full of YAML errors no longer takes gigabytes of memory or crashes `check`. The parser
+  makes an error for each thing wrong in the file, up to one for every character, and each carried a stack trace that
+  nothing reads. Now none does: 1 MB of `]` takes about 500 MB of memory and 2 s of CPU, where it took 1.4 GB and over
+  5 s. 1.75 MB of it ran Node out of memory, and is now past the limit, so it is refused before it is parsed. What
+  `check` reports for a file within the limit is the same as before.
+- Check: the same goes for the base ref's `pnpm-workspace.yaml`, which `--fail-on-baseline-growth` can read. When that
+  one is past the limit, the growth check does what it does for any it can't read: no rule counts as new, every count
+  that rose is an error, and one `standard:baseline-growth` warning says so.
+- Docs: the rule's doc gives the limit, and what reading a file that isn't valid YAML costs at most: about 2 s of CPU and
+  1 GB of memory.
+
 ## 0.6.0 — 2026-12-14
 
 Since 0.5.0. One rule is removed: `fallow:high-cyclomatic-complexity`. No rule is new or stricter and no engine moved,

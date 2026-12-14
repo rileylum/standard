@@ -15,6 +15,7 @@ const fixesOf = (text: string) =>
 /** So many lines, from the number of each. */
 const linesOf = (count: number, line: (n: number) => string) => Array.from({ length: count }, (_, n) => line(n))
 
+const LONG = `x: ${"a".repeat(1_000_000)}`
 const DEEP = `x: ${"[".repeat(5000)}${"]".repeat(5000)}`
 const ORDERED = ["x: !!omap", ...linesOf(10_001, (n) => `  - k${n}: v`)].join("\n")
 const ALIASES = ["a: &a 1", "x:", ...linesOf(10_001, () => "  - *a")].join("\n")
@@ -40,6 +41,7 @@ describe("standard:unreadable-workspace's fixes", () => {
       "- apps/*",
       "packages: []\n---\noverrides: {}",
       "overrides: {}\noverrides: {}",
+      LONG,
       "a: &x\n  <<: *x",
       MERGED,
       ORDERED,
@@ -48,7 +50,7 @@ describe("standard:unreadable-workspace's fixes", () => {
       "packages: apps/*",
       "packages: [5]"
     ].flatMap(fixesOf)
-    expect(new Set(fixes).size).toBe(11)
+    expect(new Set(fixes).size).toBe(12)
     expect(documentedFixes().slice(0, -1)).toEqual(fixes)
   })
 
@@ -56,6 +58,12 @@ describe("standard:unreadable-workspace's fixes", () => {
     for (const text of [MERGED, ORDERED, ALIASES]) {
       expect(fixesOf(text)).toEqual([expect.stringMatching(/; pnpm reads the file, but check refuses it( as too costly to read)?\.$/u)])
     }
+  })
+
+  it("nor is one that is too long: pnpm reads longer files, and check refuses them", () => {
+    expect(fixesOf(LONG)).toEqual([
+      "Keep pnpm-workspace.yaml to 1 000 000 characters at most; pnpm reads longer files, but check refuses them as too costly to read."
+    ])
   })
 
   it("a file nested too deep ran check out of stack, which isn't a cost or a fixed depth, and does the same to pnpm", () => {

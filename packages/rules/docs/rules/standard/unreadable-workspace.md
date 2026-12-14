@@ -19,11 +19,11 @@ read the file, it can tell neither, so it says so instead of passing the file un
 - **error**: the file isn't valid YAML (the message gives the parser's error), an alias names no anchor before it or
   an item of an ordered map (`!!omap`, `!!pairs`), a merge key brings in something other than mappings (`<<: foo`);
   the file holds a second document (`---`); its top level isn't a mapping; a key is written twice, at the top level or
-  in `overrides:` (`1` and `"1"` are one key, as pnpm reads them); a top-level key is a list or mapping; its aliases
-  and merge keys take more than 10 000 resolutions (each alias is one, the aliases inside an aliased value count again
-  each time it is named, and so do the entries of a list a merge key names; a mapping merged into itself never ends),
-  its merge keys bring in more than 1 000 000 keys, its ordered maps have more than 10 000 entries in total, or it is
-  nested too deep to read;
+  in `overrides:` (`1` and `"1"` are one key, as pnpm reads them); a top-level key is a list or mapping; it is longer
+  than 1 000 000 characters, its aliases and merge keys take more than 10 000 resolutions (each alias is one, the
+  aliases inside an aliased value count again each time it is named, and so do the entries of a list a merge key names;
+  a mapping merged into itself never ends), its merge keys bring in more than 1 000 000 keys, its ordered maps have more
+  than 10 000 entries in total, or it is nested too deep to read;
   or `packages:` isn't a list (`packages: apps/*`, `packages: false`), or an entry of it isn't a non-empty string,
   reported at the entry's line.
   pnpm refuses most of these too. It reads a list or mapping as a key (it turns it into text), an alias to an ordered
@@ -41,10 +41,14 @@ key is a list or mapping or whose value isn't a string, or an `overrides:` that 
 `standard:unpinned-dependency` at its line, not this rule.
 
 **Limits:** reading takes time in proportion to the file's size, whatever its shape. A 1 MB file of dense YAML takes
-about 1 to 1.5 s of CPU per read, nearly all of it in the parser. `check` reads the file once a run, and
-`--fail-on-baseline-growth` can read the base ref's copy too. There is no limit on the file's size or its number of
-keys, but there are three on what would take longer than that, and one on depth:
+about 1 to 1.5 s of CPU per read, nearly all of it in the parser. One that isn't valid YAML can take about 2 s, and up
+to about 1 GB of memory: the parser reads on past the first error, and the worst files have an error or an open bracket
+at nearly every character. `check` reads the file once a run, and `--fail-on-baseline-growth` can read the base ref's
+copy too. There is no limit on the number of keys, but there is one on the file's length, which bounds all of this,
+three on what would take longer than that, and one on depth:
 
+- **1 000 000 characters** (UTF-16 code units, not bytes). A longer file isn't parsed at all: it is refused on line 1,
+  whatever it holds. pnpm has no such limit.
 - **10 000 alias resolutions**, counted as above.
 - **1 000 000 keys brought in by merge keys**, across the mappings `check` reads (the top level, `overrides:` and what
   they merge). A key counts each time a merge key brings it in, even if the mapping already holds it; a mapping merged
@@ -72,6 +76,7 @@ file overrides: Map keys must be unique`.
 | `the top level isn't a mapping` | Make `pnpm-workspace.yaml` one YAML mapping, with keys such as `packages:` and `overrides:`; pnpm refuses the file as it is too. |
 | `a second document starts here` | Keep `pnpm-workspace.yaml` to one YAML document: remove this `---` and move what follows into the first; pnpm refuses the file as it is too. |
 | `Map keys must be unique` | Write each key once in `pnpm-workspace.yaml` (`1` and `"1"` are the same key); pnpm refuses the file as it is too. |
+| `it is longer than 1 000 000 characters` | Keep `pnpm-workspace.yaml` to 1 000 000 characters at most; pnpm reads longer files, but check refuses them as too costly to read. |
 | `its aliases and merge keys take more than 10 000 resolutions` | Use fewer aliases and merge keys in `pnpm-workspace.yaml`, writing repeated values out (check follows at most 10 000, and nested ones multiply), and never merge a mapping into itself; pnpm reads the file, but check refuses it. |
 | `its merge keys bring in more than 1 000 000 keys` | Merge smaller mappings in `pnpm-workspace.yaml`, or merge them in fewer places, so merge keys bring in at most 1 000 000 keys; pnpm reads the file, but check refuses it as too costly to read. |
 | `its ordered maps (!!omap and !!pairs) have more than 10 000 entries in total` | Keep the ordered maps in `pnpm-workspace.yaml` to 10 000 entries in total, or write them as plain mappings; pnpm reads the file, but check refuses it as too costly to read. |

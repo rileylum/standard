@@ -1,8 +1,9 @@
 import { Schema } from "effect"
-import { Document, isAlias, isCollection, isDocument, isMap, isNode, isPair, isScalar, isSeq, LineCounter, parseDocument } from "yaml"
-import type { Alias, CollectionTag, CST, Node, Pair, YAMLMap, YAMLParseError, YAMLSeq } from "yaml"
+import { isAlias, isCollection, isDocument, isMap, isNode, isPair, isScalar, isSeq, LineCounter } from "yaml"
+import type { Alias, CST, Document, Node, Pair, YAMLMap, YAMLParseError, YAMLSeq } from "yaml"
 import { overriddenName } from "./overrides.ts"
 import type { Override } from "./overrides.ts"
+import { documentOf } from "./workspace-parse.ts"
 
 /**
  * What check reads from a pnpm-workspace.yaml: its packages: globs and its overrides, with the lines they are written
@@ -104,10 +105,14 @@ const MAX_BROUGHT_KEYS = 1_000_000
 export const TOO_MANY_MERGED = "its merge keys bring in more than 1 000 000 keys"
 
 /**
- * The entries of a file's ordered maps (!!omap and !!pairs) taken together: the yaml package compares each key of an
- * !!omap with every one before it, so one map of 10 000 can take it over a second.
+ * The longest file check parses, in characters (UTF-16 code units, as a string's length counts them). A parse's time and
+ * memory grow with the text, so this bounds them, whatever the file holds: the worst files measured take about 2 s of CPU
+ * and 1 GB at this length. It is far more than a project writes; pnpm has no such limit.
  */
-const MAX_ORDERED_ENTRIES = 10_000
+const MAX_WORKSPACE_LENGTH = 1_000_000
+
+/** The reason a file past MAX_WORKSPACE_LENGTH is refused. */
+export const TOO_LONG = "it is longer than 1 000 000 characters"
 
 const lineAt = (source: Text, offset: number | undefined): number =>
   offset === undefined ? 1 : source.counter.linePos(offset).line
@@ -500,9 +505,6 @@ const mergeProblem = (source: Source, pair: Pair): Problem | undefined => {
   return brought.every((node) => isMap(node)) ? undefined : { offset, reason: "Merge sources must be maps or map aliases", kind: "parse" }
 }
 
-/** The reason a file past MAX_ORDERED_ENTRIES is refused. */
-export const TOO_MANY_ORDERED = "its ordered maps (!!omap and !!pairs) have more than 10 000 entries in total"
-
 /** The tag of an ordered map: a list of pairs, no key twice. */
 const ORDERED_MAP = "tag:yaml.org,2002:omap"
 
@@ -571,32 +573,9 @@ const topLevel = (source: Source, top: YAMLMap): ReadonlyMap<string, Pair> | Pro
   return new Map(read.map((entry) => [entry.key ?? "", entry.pair]))
 }
 
-/** The yaml package's tags for ordered maps (!!omap and !!pairs). */
-const ORDERED_TAGS = Object.values(new Document().schema.knownTags).flatMap((tag) => (tag.collection === "seq" ? [tag] : []))
-
-/**
- * Those tags for one file: they refuse the list that takes its ordered maps past MAX_ORDERED_ENTRIES, at its tag, before
- * its keys are compared.
- */
-const orderedTags = (): ReadonlyArray<CollectionTag> => {
-  let entries = 0
-  return ORDERED_TAGS.map((tag) => ({
-    ...tag,
-    resolve: (list, onError, options) => {
-      entries += list.items.length
-      return entries > MAX_ORDERED_ENTRIES ? onError(TOO_MANY_ORDERED) : tag.resolve?.(list, onError, options)
-    }
-  }))
-}
-
-/**
- * The source: the document as the yaml package parses it, and what the walk finds. The parser's own check that no key is
- * written twice is off, since the walk makes it.
- */
+/** The source: the document as the yaml package parses it, and what the walk finds. */
 const sourceOf = (text: string, read: Text): Source => {
-  const options = { merge: true, lineCounter: read.counter, prettyErrors: false, keepSourceTokens: true, uniqueKeys: false }
-  const ordered = orderedTags()
-  const doc = parseDocument(text, { ...options, customTags: (tags) => [...ordered, ...tags] })
+  const doc = documentOf(text, read.counter)
   return { ...read, doc, entries: new Map(), brought: 0, ...find(doc) }
 }
 
@@ -642,9 +621,14 @@ const contentsOf = (text: string, read: Text): Workspace => {
  * and overrides are still read; overrides: that isn't a mapping, or an override whose key isn't a name or whose value
  * isn't a string, is an unreadable entry. An empty packages: (null or "") or an empty or falsy overrides: is absent, as
  * pnpm reads it. A lone CR ends a line, as pnpm reads it. Reading takes time in line with the file's size, whatever its
- * shape.
+ * shape. A file over MAX_WORKSPACE_LENGTH characters isn't parsed: it is the whole document unreadable, on line 1. Under
+ * that, the parser's errors carry no stack traces, so a file full of them costs not much more than a valid one.
  */
 export const workspace = (written: string): Workspace => {
+  if (written.length > MAX_WORKSPACE_LENGTH) {
+    const firstLine: Text = { lines: written.split(/[\r\n]/u, 1), counter: new LineCounter() }
+    return documentUnreadable(firstLine, { offset: undefined, reason: TOO_LONG, kind: "parse" })
+  }
   const text = written.replaceAll(/\r(?!\n)/gu, "\n")
   const read: Text = { lines: text.replace(/^﻿/u, "").split(/\r?\n/u), counter: new LineCounter() }
   try {

@@ -276,3 +276,25 @@ describe("spec.workspace: merge keys that bring in many keys", () => {
     expect([found.overrides.length, found.unreadable]).toEqual([10_000, []])
   })
 })
+
+describe("spec.workspace: 1 000 000 characters, the most check parses, each of them an error", () => {
+  const files = [
+    { name: "]", text: `a: ${"]".repeat(999_997)}`, reason: "Unexpected flow-seq-end token in YAML stream: \"]\"" },
+    { name: ", in a flow mapping", text: `a: {${",".repeat(999_995)}}`, reason: "Unexpected , in flow map" }
+  ]
+
+  // These come last in this file, not in one of their own: each read fills hundreds of megabytes, which slows whatever runs
+  // beside it, and that took a row above over its budget. They take under 2 000 ms alone. With stack traces it was 4 000 to
+  // 6 500, which can pass too, so workspace-length.test.ts is what shows there are none.
+  for (const { name, reason, text } of files) {
+    // The timeout is wall time, and two reads can take more than Vitest's 5 s of it.
+    it(`${name}: gives the first one, in under 5 000 ms of CPU`, { timeout: 60_000 }, () => {
+      expect(text).toHaveLength(1_000_000)
+      const first = timed([text])
+      // The faster of two reads counts, so there is a second only if the first is over.
+      const faster = first.took < 5000 ? first : timed([text])
+      expect(refusals(faster.found)).toEqual([[1, "parse", reason]])
+      expect(faster.took).toBeLessThan(5000)
+    })
+  }
+})
