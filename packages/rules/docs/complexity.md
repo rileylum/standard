@@ -112,9 +112,19 @@ A row is identified by `file`, `name`, `line` and `col` together. The position m
 the same function can have another `line` after a change that didn't touch it. Its name stays, so match rows by `file`
 and `name` before you call one new.
 
-Rows can still share both: two callbacks passed to the same function from the same place, such as two `xs.map(…)` in one
-function, or two tests with the same title. Match those by their order in the file. That gives the wrong pairs when the
-change swapped two of them, or added or removed one, so read the code at each row's `line` when a pair looks wrong.
+Rows can still share both:
+
+- two callbacks passed to the same function from the same place, such as two `xs.map(…)` in one function;
+- two tests with the same title, or with titles that start with the same 40 characters;
+- the getter and the setter of one property;
+- functions whose names were cut at 300 characters.
+
+Match those by their order in the file. That gives the wrong pairs when the change swapped two of them, or added or
+removed one, so read the code at each row's `line` when a pair looks wrong.
+
+A name can also go to another function when the expression around it changes. In `const kept = xs.map(…)` the callback is
+`kept`. Add a `.filter(…)` after it, and the filter's callback is `kept`, while the other has a path. In the same way
+`run callback #2` is another callback once the call takes a new one before it.
 
 ### Names
 
@@ -123,11 +133,11 @@ A function that the code names has that name, with its class or object in front 
 | Code | `name` |
 | --- | --- |
 | `function decode() {}`, `const decode = () => …` | `decode` |
-| `const decode = memo(() => …)` | `decode`: the first function in the value of a variable or a property has its name, unless another property comes before it |
+| `const decode = memo(() => …)` | `decode`: when the value of a variable or a property is a call, its name goes to the function that is the call's first argument. Any other function in the value has a path, such as the one in `const job = pipe(a, map(() => …))` |
 | `class Invoice { total() {} }` | `Invoice.total`, and `Invoice.constructor` for its constructor |
-| `const port = { read: () => … }` | `port.read`: an object, or a class without a name, goes by the variable or the property it is the value of, or by what it is assigned to. With none of these it is `<object>` or `<class>` |
+| `const port = { read: () => … }` | `port.read`: an object, or a class without a name, goes by the variable or the property it is the value of, or by what it is assigned to. With none of these, what is in it has a path |
 | `class K { get [Symbol.iterator]() {} }` | `K.[Symbol.iterator]`: a computed or a numeric key is as the code has it |
-| `it("adds two numbers", () => …)` | `it("adds two numbers")`, for any call by name whose first argument is text. Text over 40 characters is cut there and ends in `...`; a backtick in it becomes a space, and a `"` has a `\` in front |
+| `it("adds two numbers", () => …)` | `it("adds two numbers")`, for any call by name whose first argument is text. It is the name only when no function is around it, or one with such a name, like the `describe` around a test |
 | `export default () => …` | `default` |
 
 Any other function has a path: the name of the function around it, or `<module>` when there is none, then ` › ` and what
@@ -135,10 +145,17 @@ the function is in there:
 
 | Where the function is | The end of its path |
 | --- | --- |
-| passed to a call | what is called, then `callback`: `Effect.suspend callback`, `new Promise callback`. Only the end of it when it isn't just names: `.map callback` for `a().map(…)`, `f() callback` for `f()(…)`, `[…] callback` for `a[b](…)` |
+| passed to a call | what is called, then `callback`: `Effect.suspend callback`, `new Promise callback`. Only the end of it when it isn't just names: `.map callback` for `a().map(…)`, `f() callback` for `f()(…)`, `[…] callback` for `a[b](…)`. When it ends in no name either, its syntax: `<LogicalExpression> callback` for `(a ?? b)(…)` |
+| passed to a call whose first argument is text | the text as well: `Effect.catchTag("GitFailed") callback`, or `it("adds two numbers") callback` for a test in a `describe.each(…)(…)` |
 | passed to a call that takes more than one function | which argument it is as well: `Effect.catchIf callback #2` |
-| assigned | what it is assigned to: `exports.run =` |
+| in an object or a class without a name | its key: `<object>.onSome`, `<class>.total` |
+| assigned | what it is assigned to: `exports.run =`, or `<target> =` when that isn't just names, as in `handlers[0] = () => …` |
 | anywhere else | `return`, `arrow body`, `default` (a default value), `array element`, `conditional` (in a `?:`), `logical` (beside a `??`, say), `iife` (called where it is written), `destructured init` (the value of a `const { … }`), `default export` (one with a type assertion), or the name of the syntax around it, such as `AwaitExpression` |
+
+Text is cut after 40 characters, and then ends in `...`: a title, and any key that isn't an identifier. A control
+character in it, such as a line break, is a space in the name. So is a backtick in a title, and a `"` there has a `\` in
+front. A name has 300 characters at most: a longer one is cut there, and ends in `...` too. Text can hold ` › ` itself,
+so don't split a name there.
 
 So in `const list = () => Effect.gen(function*() { yield* Effect.mapError(run, () => …) })` the functions are `list`,
 `list › Effect.gen callback` and `list › Effect.gen callback › Effect.mapError callback`. In Effect-style code much of
@@ -163,6 +180,6 @@ run failed, because nothing was matched. A missing `"complexity"` means not avai
 no function to list.
 
 When oxlint's run failed for only one of two runs you compare, their names come from different engines:
-`Invoice.total` in one is `total` in the other, and a path in one is `<arrow>` or `<anonymous>` in the other. A row
-whose two names differ shows as gone and as new, though its function may not have changed. One whose names agree
-matches as before.
+`Invoice.total` in one is `total` in the other, and a path in one is `<arrow>`, `<anonymous>` or a shorter name, such as
+a variable's, in the other. A row whose two names differ shows as gone and as new, though its function may not have
+changed. One whose names agree matches as before.

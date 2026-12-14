@@ -6,6 +6,7 @@ import { functionNames } from "./names.js";
 /** @typedef {import("@oxlint/plugins").ESTree.Expression} Expression */
 /** @typedef {import("@oxlint/plugins").ESTree.CatchClause} CatchClause */
 /** @typedef {import("@oxlint/plugins").ESTree.Function | import("@oxlint/plugins").ESTree.ArrowFunctionExpression} FunctionNode */
+/** @typedef {import("./names.js").Named} Named */
 
 /** The highest NPath reported, which keeps it a safe integer: a function at it has at least that many paths. */
 const CAP = 1_000_000_000;
@@ -81,15 +82,16 @@ export const npathRule = defineRule({
 		messages: { npath: "npath {{npath}} {{name}}" },
 	},
 	createOnce(context) {
-		const names = functionNames(context);
+		/** Names the functions of the file being walked. */
+		let nameOf = functionNames(context);
 		/**
 		 * The name and the operators of each function being walked, the innermost function last.
-		 * @type {Array<{ readonly name: string, readonly operators: Array<number> }>}
+		 * @type {Array<Named & { readonly operators: Array<number> }>}
 		 */
 		const functions = [];
 		/** @param {FunctionNode} node */
 		const enter = (node) => {
-			functions.push({ name: names.enter(node), operators: [] });
+			functions.push({ ...nameOf(node, functions.at(-1)), operators: [] });
 		};
 		/** @param {FunctionNode} node */
 		const exit = (node) => {
@@ -105,7 +107,12 @@ export const npathRule = defineRule({
 			functions.at(-1)?.operators.push(node.start);
 		};
 		return {
-			...names.visitor,
+			// Each file starts with nothing from the one before: a walk that an error stopped leaves functions behind, which
+			// would be around those of this file, and what names are worked out from holds on to the other file's nodes.
+			Program() {
+				functions.length = 0;
+				nameOf = functionNames(context);
+			},
 			FunctionDeclaration: enter,
 			"FunctionDeclaration:exit": exit,
 			FunctionExpression: enter,

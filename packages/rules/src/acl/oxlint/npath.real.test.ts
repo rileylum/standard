@@ -7,8 +7,8 @@ import { Output, resolveCommand } from "./index.ts"
 
 /**
  * The standard/npath rule in real oxlint, on fixtures/npath. Its files mark each function with its NPath, in a comment
- * that ends where the function starts; the numbers come from the rule's definition, never from its output. The names
- * the rule gives are in names.real.test.ts.
+ * that ends where the function starts; the numbers come from the rule's definition, never from its output. How the rule
+ * names functions is in names.real.test.ts.
  */
 const folder = `${fixturesDir}/npath`
 
@@ -26,12 +26,39 @@ const lint = (config: string) =>
     )
   }).pipe(Effect.provide(realLayer), Effect.runPromise)
 
-/** Each function the fixtures mark: its place, the rest of its line, and its NPath. */
+/** The names of the marked functions that have none right after their mark, in the order they come in. */
+const NAMES = [
+  "expression",
+  "arrow",
+  "concise",
+  "asyncConcise",
+  "destructured",
+  "callback › xs.map callback",
+  "leftOperand › logical",
+  "members.method",
+  "members.value",
+  "members.value",
+  "members.property",
+  "Box.arrowField",
+  "Box.constructor",
+  "Box.method",
+  "Box.stat",
+  "Box.#hidden",
+  "Box.value",
+  "Box.value",
+  "Box.overloaded",
+  "Local.method",
+  "default"
+].values()
+
+/** Each function the fixtures mark: its place, the rest of its line, its NPath and its name. */
 const marked = ["examples.ts", "constructs.ts", "functions.ts"].flatMap((file) =>
   readFileSync(`${folder}/${file}`, "utf8").split("\n").flatMap((text, line) =>
     [...text.matchAll(/\/\* (\d+) \*\/ /gu)].map((mark) => {
       const start = mark.index + mark[0].length
-      return { at: `${file}:${line + 1}:${start + 1}`, code: text.slice(start), npath: mark[1] }
+      const code = text.slice(start)
+      const name = /^(?:async )?function\*? (\w+)/u.exec(code)?.[1] ?? NAMES.next().value
+      return { at: `${file}:${line + 1}:${start + 1}`, code, npath: mark[1], name }
     })
   )
 )
@@ -43,9 +70,9 @@ const placesOf = (rule: string) => withComplexity.flatMap(({ at, code }) => (cod
 
 describe("standard/npath", () => {
   const messages = new Map(alone.map(({ at, message }) => [at, message]))
-  for (const { at, code, npath } of marked) {
-    it(`${at} ${code} → npath ${npath}`, () => {
-      expect(messages.get(at)).toMatch(new RegExp(`^npath ${npath} .+$`, "su"))
+  for (const { at, code, name, npath } of marked) {
+    it(`${at} ${code} → npath ${npath} ${name}`, () => {
+      expect(messages.get(at)).toBe(`npath ${npath} ${name}`)
     })
   }
 

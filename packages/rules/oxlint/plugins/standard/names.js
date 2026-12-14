@@ -16,11 +16,19 @@
  */
 
 /**
+ * A function's name, and whether that is a title: the call it is passed to and that call's string.
+ * @typedef {{ readonly name: string, readonly titled: boolean }} Named
+ */
+
+/**
  * The names check --complexity gives functions. Each says where its function is in the file, so that a run before a
- * change and one after it can be paired by name; docs/complexity.md has the rules. A name that the code gives a function
- * follows fallow's, which check falls back to. It differs on purpose in three ways: a generator doesn't take the name of
- * the function that returns it, a member has its class or object in front, and a numeric or computed key is as the
- * source has it.
+ * change and one after it can be paired by name; docs/complexity.md has the rules, and where pairing goes wrong. Worst is
+ * a name that goes to another function when code is added beside its own: the two are then paired, and nothing shows it.
+ * So a function deep in a variable's value doesn't have the variable's name.
+ *
+ * Naming must also cost little, whatever is in the file: when one file makes oxlint run out of memory, the whole project
+ * loses its numbers. So each text is cut before it goes into a name, and what the functions of one call or the members
+ * of one class share is worked out once.
  */
 
 /** What joins the parts of a path. */
@@ -29,23 +37,36 @@ const SEPARATOR = " › ";
 /** Where the path to a function starts when no function is around it. */
 const MODULE = "<module>";
 
-/** How many characters of a call's title a name keeps. */
-const TITLE_LENGTH = 40;
+/** The most characters in a name. */
+const NAME_LENGTH = 300;
+
+/** How many characters a name keeps of a title, or of a key that isn't an identifier. */
+const TEXT_LENGTH = 40;
+
+/** What a name or a text ends in when it is cut. */
+const CUT = "...";
+
+const CONTROL = /\p{Control}/gu;
 
 /**
- * Half of a surrogate pair, as a string's "\ud800" gives. oxlint can't read a message with one, and then drops all that
- * the plugin reports on the file.
+ * Half of a surrogate pair, as a string's "\ud800" gives, or a cut between the two. oxlint can't read a message with
+ * one, and then drops all that the plugin reports on the file.
  */
 const LONE_SURROGATE = /\p{Surrogate}/gu;
 
-/** What an unnamed function is to the node it stands in. For a node that isn't here, a path gives the node's type. */
+/**
+ * What an unnamed function is to the node it stands in, when it isn't an argument of a call. For a node that isn't here,
+ * a path gives the node's type.
+ */
 const ROLES = new Map([
 	["ArrayExpression", "array element"],
 	["ArrowFunctionExpression", "arrow body"],
 	["AssignmentPattern", "default"],
+	["CallExpression", "iife"],
 	["ConditionalExpression", "conditional"],
 	["ExportDefaultDeclaration", "default export"],
 	["LogicalExpression", "logical"],
+	["NewExpression", "iife"],
 	["ReturnStatement", "return"],
 	["VariableDeclarator", "destructured init"],
 ]);
@@ -94,6 +115,28 @@ function holderOf(node) {
 }
 
 /**
+ * @param {string} name
+ * @returns {string}
+ */
+function cutName(name) {
+	return name.length > NAME_LENGTH ? `${name.slice(0, NAME_LENGTH - CUT.length)}${CUT}` : name;
+}
+
+/**
+ * A title or a key as names have it, which is how fallow has a title: with a space for each control character, and cut
+ * when it is long.
+ * @param {string} text
+ * @returns {string}
+ */
+function shortText(text) {
+	// A character takes two of a string's places at most, so this has one too many when the text does. No more is read.
+	const characters = Array.from(text.slice(0, 2 * (TEXT_LENGTH + 1)).replaceAll(CONTROL, " "));
+	return characters.length > TEXT_LENGTH
+		? `${characters.slice(0, TEXT_LENGTH).join("").trimEnd()}${CUT}`
+		: characters.join("");
+}
+
+/**
  * The text of a string, or of a template with nothing to fill in; null for any other node.
  * @param {Node | undefined} node
  * @returns {string | null}
@@ -109,17 +152,24 @@ function stringOf(node) {
 }
 
 /**
- * A member's key: the text of an identifier or a string, and anything else as the source has it, in brackets when it
- * is computed. An empty string is as the source has it too, so that no name is empty.
+ * A member's key: an identifier in full, the text of a string, and anything else as the source has it, in brackets when
+ * it is computed. An empty string is as the source has it too, so that no name is empty.
  * @param {Member} member
  * @param {Source} source
  * @returns {string}
  */
 function keyText({ computed, key }, source) {
 	if (computed) {
-		return `[${source(key)}]`;
+		return `[${shortText(source(key))}]`;
 	}
-	return key.type === "Identifier" ? key.name : stringOf(key) || source(key);
+	switch (key.type) {
+		case "Identifier":
+			return key.name;
+		case "PrivateIdentifier":
+			return `#${key.name}`;
+		default:
+			return shortText(stringOf(key) || source(key));
+	}
 }
 
 /**
@@ -163,29 +213,23 @@ function chainText(node) {
  * @returns {string}
  */
 function calleeText(callee) {
-	const inner = unwrap(callee);
-	const chain = chainText(inner);
-	if (chain !== null) {
-		return chain;
+	let inner = unwrap(callee);
+	let calls = 0;
+	while (inner.type === "CallExpression") {
+		inner = unwrap(inner.callee);
+		calls += 1;
 	}
-	switch (inner.type) {
-		case "MemberExpression":
-			return propertyText(inner);
-		case "CallExpression":
-			return `${calleeText(inner.callee)}()`;
-		default:
-			return `<${inner.type}>`;
-	}
+	const end = inner.type === "MemberExpression" ? propertyText(inner) : `<${inner.type}>`;
+	return `${chainText(inner) ?? end}${"()".repeat(calls)}`;
 }
 
 /**
- * `it.effect("adds two numbers")`: the name of a function passed to a call whose first argument is a string, which
- * test frameworks take the title from. Null when there is no such call, or it calls nothing with a name.
- * @param {FunctionNode} node
+ * `it.effect("adds two numbers")`: a call whose first argument is a string, which test frameworks take a test's title
+ * from. Null for any other call, and for one that calls nothing with a name.
+ * @param {Call} call
  * @returns {string | null}
  */
-function titledName(node) {
-	const call = holderOf(node);
+function titleOf(call) {
 	if (call.type !== "CallExpression") {
 		return null;
 	}
@@ -193,49 +237,67 @@ function titledName(node) {
 	const property = callee.type === "MemberExpression" && !callee.computed ? callee.property.name : null;
 	const name = chainText(callee) ?? property;
 	const title = stringOf(call.arguments[0]);
-	return name === null || title === null ? null : `${name}("${shortTitle(title)}")`;
+	return name === null || title === null ? null : `${name}("${quotedText(title)}")`;
 }
 
 /**
- * A title as fallow has it in a name: cut when it is long, with a space for each backtick and a `\` before each quote.
+ * A title as fallow has it between quotes: with a space for each backtick, and a `\` before each quote.
  * @param {string} title
  * @returns {string}
  */
-function shortTitle(title) {
-	const characters = Array.from(title);
-	const text = characters.length > TITLE_LENGTH
-		? `${characters.slice(0, TITLE_LENGTH).join("").trimEnd()}...`
-		: title;
-	return text.replaceAll("`", " ").replaceAll('"', String.raw`\"`);
+function quotedText(title) {
+	return shortText(title).replaceAll("`", " ").replaceAll('"', String.raw`\"`);
 }
 
 /**
- * The member that a function is the value of, if any. A function deeper in a member's value, such as a callback in a
- * field's, isn't the member.
- * @param {FunctionNode} node
+ * What the names of a call's functions take from the call: its title, or else what it calls, and which argument each
+ * function is, from 1.
+ * @param {Call} call
+ */
+function partsOfCall(call) {
+	/** @type {Map<Node, number>} */
+	const positions = new Map();
+	for (const [index, argument] of call.arguments.entries()) {
+		const value = unwrap(argument);
+		if (value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression") {
+			positions.set(value, index + 1);
+		}
+	}
+	const title = titleOf(call);
+	const callee = `${call.type === "NewExpression" ? "new " : ""}${calleeText(call.callee)}`;
+	return { title: title === null ? null : cutName(title), callee: cutName(callee), positions };
+}
+
+/**
+ * The member that a function, or a call, is the value of, if any. One deeper in a member's value, or in its key, isn't
+ * the member.
+ * @param {Node} value
  * @returns {Member | null}
  */
-function memberOf(node) {
-	const { parent } = node;
-	switch (parent.type) {
+function memberOf(value) {
+	const holder = holderOf(value);
+	switch (holder.type) {
 		case "AccessorProperty":
 		case "MethodDefinition":
 		case "Property":
 		case "PropertyDefinition":
-			return parent.value === node ? parent : null;
+			return holder.value !== null && unwrap(holder.value) === value ? holder : null;
 		default:
 			return null;
 	}
 }
 
 /**
- * The name of what a class or an object is the value of: a variable, what it is assigned to, a key or the default
- * export. Null when it is anywhere else.
+ * The name of a class or an object: a class's own, or that of what either is the value of, which can be a variable, what
+ * it is assigned to, a key or the default export. Null when it has none.
  * @param {Node} container
  * @param {Source} source
  * @returns {string | null}
  */
-function assignedName(container, source) {
+function containerName(container, source) {
+	if ((container.type === "ClassDeclaration" || container.type === "ClassExpression") && container.id !== null) {
+		return container.id.name;
+	}
 	const holder = holderOf(container);
 	switch (holder.type) {
 		case "VariableDeclarator":
@@ -254,152 +316,126 @@ function assignedName(container, source) {
 }
 
 /**
- * The name of the class or object that a member is in.
- * @param {Member} member
- * @param {Source} source
- * @returns {string}
+ * A function of a node that works out each node's answer once and keeps it.
+ * @template {Node} Asked
+ * @template {{} | null} Answer
+ * @param {(node: Asked) => Answer} answer
+ * @returns {(node: Asked) => Answer}
  */
-function containerName({ parent }, source) {
-	// A member's parent is its object, or the body of its class.
-	const container = parent.type === "ClassBody" ? parent.parent : parent;
-	return container.type === "ClassDeclaration" || container.type === "ClassExpression"
-		? (container.id?.name ?? assignedName(container, source) ?? "<class>")
-		: (assignedName(container, source) ?? "<object>");
+function oncePerNode(answer) {
+	/** @type {Map<Asked, Answer>} */
+	const answers = new Map();
+	return (node) => {
+		const kept = answers.get(node);
+		if (kept !== undefined) {
+			return kept;
+		}
+		const given = answer(node);
+		answers.set(node, given);
+		return given;
+	};
 }
 
 /**
- * Whether a member's key is known without running the code. fallow names a function after such a key only.
- * @param {Member} member
- * @returns {boolean}
- */
-function hasFixedKey({ computed, key }) {
-	return !computed || key.type === "Literal" || stringOf(key) !== null;
-}
-
-/**
- * @param {Node} node
- * @returns {boolean}
- */
-function isFunction({ type }) {
-	return type === "ArrowFunctionExpression" || type === "FunctionExpression";
-}
-
-/**
- * `Effect.map callback`: a function passed to a call, with which argument it is (`#2`) when the call takes more than
- * one function.
- * @param {FunctionNode} node
- * @param {Call} call
- * @returns {string}
- */
-function callbackText(node, call) {
-	const values = call.arguments.map(unwrap);
-	const position = values.filter(isFunction).length > 1 ? ` #${values.indexOf(node) + 1}` : "";
-	return `${call.type === "NewExpression" ? "new " : ""}${calleeText(call.callee)} callback${position}`;
-}
-
-/**
- * What an unnamed function is where it stands: the last part of its path.
- * @param {FunctionNode} node
- * @returns {string}
- */
-function partOf(node) {
-	const holder = holderOf(node);
-	switch (holder.type) {
-		case "CallExpression":
-		case "NewExpression":
-			return unwrap(holder.callee) === node ? "iife" : callbackText(node, holder);
-		case "AssignmentExpression":
-			return `${chainText(holder.left) ?? "<target>"} =`;
-		default:
-			return ROLES.get(holder.type) ?? holder.type;
-	}
-}
-
-/**
- * Names the functions of the files a rule walks. The rule visits `visitor`'s nodes, and calls `enter` with each
- * function as it enters it, which gives the function's name.
+ * Names the functions of one file, each as a rule enters it. It keeps nodes of the file, so the next file needs a new one.
  * @param {import("@oxlint/plugins").Context} context
+ * @returns {(node: FunctionNode, around: Named | undefined) => Named} the name of a function, given that of the one
+ *   around it, if any
  */
 export function functionNames(context) {
 	/** @type {Source} */
 	const source = (node) => context.sourceCode.getText(node);
 
-	/**
-	 * The name of each function entered so far, by its node.
-	 * @type {WeakMap<object, string>}
-	 */
-	const names = new WeakMap();
+	const callOf = oncePerNode(partsOfCall);
+
+	const containerOf = oncePerNode((/** @type {Node} */ container) => {
+		const name = containerName(container, source);
+		return name === null ? null : cutName(name);
+	});
 
 	/**
-	 * The variable or the key whose value is being walked. The first function entered there takes its name, unless the
-	 * function has one.
-	 * @type {string | null}
+	 * What has to be the value of a variable or a member for the function to go by its name: the function itself, or the
+	 * call it is the first argument of, as in `memo(() => …)`. A function with a name of its own takes none from a call.
+	 * @param {FunctionNode} node
+	 * @returns {Node}
 	 */
-	let pending = null;
-	const clear = () => {
-		pending = null;
-	};
-	/** @param {Member} member */
-	const takeKey = (member) => {
-		pending = hasFixedKey(member) ? keyText(member, source) : null;
+	const valueOf = (node) => {
+		const holder = holderOf(node);
+		const wraps = node.id === null && holder.type === "CallExpression" && callOf(holder).positions.get(node) === 1;
+		return wraps ? holder : node;
 	};
 
-	/** @param {FunctionNode} node */
-	const ownName = (node) =>
-		node.id?.name ?? pending ?? (node.parent.type === "ExportDefaultDeclaration" ? "default" : titledName(node));
-
-	/** @param {FunctionNode} node */
-	const pathTo = (node) => {
-		const enclosing = context.sourceCode.getAncestors(node).map((ancestor) => names.get(ancestor));
-		return `${enclosing.findLast((name) => name !== undefined) ?? MODULE}${SEPARATOR}${partOf(node)}`;
+	/**
+	 * The member a function goes by, if any: its key, and the name of its class or object, null when that has none.
+	 * @param {FunctionNode} node
+	 */
+	const memberParts = (node) => {
+		const member = memberOf(valueOf(node));
+		if (member === null) {
+			return null;
+		}
+		const { parent } = member;
+		const inClass = parent.type === "ClassBody";
+		return {
+			container: containerOf(inClass ? parent.parent : parent),
+			kind: inClass ? "<class>" : "<object>",
+			key: node.id?.name ?? keyText(member, source),
+		};
 	};
 
-	/** @param {FunctionNode} node */
-	const nameOf = (node) => {
-		const member = memberOf(node);
-		return member === null
-			? (ownName(node) ?? pathTo(node))
-			: `${containerName(member, source)}.${node.id?.name ?? keyText(member, source)}`;
+	/**
+	 * The name the code gives a function, if any; a title isn't one.
+	 * @param {FunctionNode} node
+	 * @returns {string | null}
+	 */
+	const ownName = (node) => {
+		const member = memberParts(node);
+		if (member !== null) {
+			return member.container === null ? null : `${member.container}.${member.key}`;
+		}
+		const holder = holderOf(valueOf(node));
+		const variable = holder.type === "VariableDeclarator" ? chainText(holder.id) : null;
+		return node.id?.name ?? variable ?? (node.parent.type === "ExportDefaultDeclaration" ? "default" : null);
 	};
 
-	/** @type {import("@oxlint/plugins").Visitor} */
-	const visitor = {
-		// A file whose walk an error stopped can leave a name behind.
-		Program: clear,
-		VariableDeclarator(node) {
-			pending = chainText(node.id);
-		},
-		"VariableDeclarator:exit": clear,
-		Property(node) {
-			// A pattern's properties aren't members of an object, so they leave the name as it is.
-			if (node.parent.type === "ObjectExpression") {
-				takeKey(node);
-			}
-		},
-		"Property:exit"(node) {
-			if (node.parent.type === "ObjectExpression") {
-				clear();
-			}
-		},
-		AccessorProperty: takeKey,
-		"AccessorProperty:exit": clear,
-		MethodDefinition: takeKey,
-		"MethodDefinition:exit": clear,
-		PropertyDefinition: takeKey,
-		"PropertyDefinition:exit": clear,
+	/**
+	 * The call that a function is passed to, if any.
+	 * @param {FunctionNode} node
+	 */
+	const callAround = (node) => {
+		const holder = holderOf(node);
+		const call = holder.type === "CallExpression" || holder.type === "NewExpression" ? callOf(holder) : null;
+		return call?.positions.has(node) === true ? call : null;
 	};
 
-	return {
-		visitor,
-		/**
-		 * @param {FunctionNode} node
-		 * @returns {string}
-		 */
-		enter(node) {
-			const name = nameOf(node).replaceAll(LONE_SURROGATE, "\uFFFD");
-			clear();
-			names.set(node, name);
-			return name;
-		},
+	/**
+	 * What a function without a name is where it stands: the last part of its path.
+	 * @param {FunctionNode} node
+	 * @returns {string}
+	 */
+	const partOf = (node) => {
+		const member = memberParts(node);
+		if (member !== null) {
+			return `${member.kind}.${member.key}`;
+		}
+		const call = callAround(node);
+		if (call !== null) {
+			const position = call.positions.size > 1 ? ` #${call.positions.get(node)}` : "";
+			return `${call.title ?? call.callee} callback${position}`;
+		}
+		const holder = holderOf(node);
+		return holder.type === "AssignmentExpression"
+			? `${chainText(holder.left) ?? "<target>"} =`
+			: (ROLES.get(holder.type) ?? holder.type);
+	};
+
+	return (node, around) => {
+		const own = ownName(node);
+		// A title alone is a name where tests have theirs: at module level, and right inside another such function. Anywhere
+		// else, as in `Effect.catchTag("GitFailed", …)`, it is part of a path.
+		const isTest = own === null && (around === undefined || around.titled);
+		const title = isTest ? (callAround(node)?.title ?? null) : null;
+		const name = own ?? title ?? `${around?.name ?? MODULE}${SEPARATOR}${partOf(node)}`;
+		return { name: cutName(name).replaceAll(LONE_SURROGATE, "\uFFFD"), titled: title !== null };
 	};
 }

@@ -141,7 +141,7 @@ const COMPLEXITY: NumberRule = {
   code: "eslint(complexity)",
   message: / has a complexity of (\d+)\. Maximum allowed is 0\.$/u
 }
-/** The name is all that follows the number, line breaks too: the plugin escapes nothing in it. */
+/** The name is the rest of the message, whatever is in it. A title can hold a line separator, hence the `s`. */
 const NPATH: NumberRule = { name: "npath", code: "standard(npath)", message: /^npath (\d+) (.+)$/su }
 
 /** Whether a diagnostic is for a class field's value, which oxlint's complexity rule reports whatever the value is. */
