@@ -120,8 +120,8 @@ const map: StandardMap = {
   }
 }
 
-/** oxlint's numbers for score alone, at the place the recording has it. */
-const scoreOnly = { file: "src/billing/score.ts", line: 2, col: 22, cyclomatic: 70, npath: 700 }
+/** oxlint's name and numbers for score alone, at the place the recording has it. */
+const scoreOnly = { file: "src/billing/score.ts", line: 2, col: 22, name: "score by oxlint", cyclomatic: 70, npath: 700 }
 
 const oxlintDown = () => Effect.fail(new EngineFailed({ engine: "oxlint", message: "oxlint exited 101: panic" }))
 
@@ -160,7 +160,7 @@ describe("functionComplexity", () => {
       expect(written.ignorePatterns).toContain("wt/**")
     }).pipe(Effect.provide(Layer.mergeAll(processLayer(() => recorded), filesLayer({})))))
 
-  it.effect("reads oxlint's numbers for the same root, worktrees left out, and joins them to fallow's functions", () =>
+  it.effect("reads oxlint's names and numbers for the same root, worktrees left out, and joins them to fallow's functions", () =>
     Effect.gen(function*() {
       const asked = yield* Ref.make<ReadonlyArray<unknown>>([])
       const oxlint = (root: string, worktrees: ReadonlyArray<string>) =>
@@ -169,7 +169,7 @@ describe("functionComplexity", () => {
       expect(yield* Ref.get(asked)).toEqual(["/fixture", ["wt"]])
       expect(reading.functions.filter(({ cyclomatic }) => cyclomatic !== null)).toEqual([{
         file: "src/billing/score.ts",
-        name: "score",
+        name: "score by oxlint",
         line: 2,
         col: 22,
         cognitive: 16,
@@ -184,13 +184,13 @@ describe("functionComplexity", () => {
       expect(reading.oxlintUnavailable).toBeUndefined()
     }).pipe(Effect.provide(Layer.mergeAll(processLayer(() => recorded), filesLayer({})))))
 
-  it.effect("oxlint's numbers can't be read → fallow's functions, without them, and the reason", () =>
+  it.effect("oxlint's numbers can't be read → fallow's functions as fallow gives them, without the numbers, and the reason", () =>
     Effect.gen(function*() {
       const reading = yield* functionComplexity(oxlintDown)(map, "/fixture")
+      const listed = yield* decodeComplexity(recorded)
       expect(reading.oxlintUnavailable).toBe("oxlint exited 101: panic")
       expect(reading.oxlintOnly).toEqual([])
-      expect(reading.functions.map(({ cognitive, cyclomatic, npath }) => [cognitive, cyclomatic, npath])).toContainEqual([16, null, null])
-      expect(reading.functions).toHaveLength(6)
+      expect(reading.functions).toEqual(listed.map((one) => ({ ...one, cyclomatic: null, npath: null })))
     }).pipe(Effect.provide(Layer.mergeAll(processLayer(() => recorded), filesLayer({})))))
 
   it.effect("fallow's functions can't be read → EngineFailed, whatever oxlint gives", () =>

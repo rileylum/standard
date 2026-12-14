@@ -231,7 +231,7 @@ describe("worstFirst", () => {
 /** Where a function starts, as both engines give it. */
 const at = (file: string, line: number, col: number) => ({ file, line, col })
 
-/** A function as fallow lists it: everything but oxlint's two numbers. */
+/** A function as fallow lists it: everything but oxlint's two numbers, with fallow's own name for it. */
 const listed = (name: string, place: ReturnType<typeof at>) => ({
   ...place,
   name,
@@ -248,32 +248,41 @@ describe("withOxlint", () => {
   const withoutNpath = at("src/b.ts", 3, 14)
   const initializer = at("src/b.ts", 8, 10)
   const reading = withOxlint(
-    [listed("both", both), listed("unreported", unreported), listed("withoutNpath", withoutNpath)],
+    [listed("<arrow>", both), listed("unreported", unreported), listed("withoutNpath", withoutNpath)],
     [
-      { ...withoutNpath, cyclomatic: 2, npath: null },
-      { ...initializer, cyclomatic: 1, npath: null },
-      { ...both, cyclomatic: 5, npath: 8 }
+      { ...withoutNpath, name: null, cyclomatic: 2, npath: null },
+      { ...initializer, name: null, cyclomatic: 1, npath: null },
+      { ...both, name: "f › .map callback", cyclomatic: 5, npath: 8 }
     ]
   )
 
-  it("a function both engines place at the same file, line and column gets oxlint's numbers", () => {
-    expect(reading.functions[0]).toEqual({ ...listed("both", both), cyclomatic: 5, npath: 8 })
+  it("a function both engines place at the same file, line and column gets oxlint's numbers, and its name in place of fallow's", () => {
+    expect(reading.functions[0]).toEqual({ ...listed("f › .map callback", both), cyclomatic: 5, npath: 8 })
   })
 
-  it("one that only fallow lists stays, with null for both; one without an npath has null for that", () => {
+  it("one that only fallow lists stays, with null for both and fallow's name; so does the name of one without an npath", () => {
     expect(reading.functions.slice(1)).toEqual([
       { ...listed("unreported", unreported), cyclomatic: null, npath: null },
       { ...listed("withoutNpath", withoutNpath), cyclomatic: 2, npath: null }
     ])
   })
 
+  it("with nothing from oxlint, every function keeps fallow's name", () => {
+    const given = [listed("<arrow>", both), listed("<anonymous>", unreported), listed("withoutNpath", withoutNpath)]
+    const functions = given.map((one) => ({ ...one, cyclomatic: null, npath: null }))
+    expect(withOxlint(given, [])).toEqual({ functions, oxlintOnly: [] })
+  })
+
   it("one that only oxlint reports isn't in the list, but is kept to be counted", () => {
-    expect(reading.oxlintOnly).toEqual([{ ...initializer, cyclomatic: 1, npath: null }])
+    expect(reading.oxlintOnly).toEqual([{ ...initializer, name: null, cyclomatic: 1, npath: null }])
   })
 
   it("the same line and column in another file, or the next column, is another function", () => {
     const near = [at("src/b.ts", 3, 14), at("src/a.ts", 3, 15), at("src/a.ts", 4, 14)]
-    const { functions, oxlintOnly } = withOxlint([listed("f", both)], near.map((place) => ({ ...place, cyclomatic: 5, npath: 8 })))
+    const { functions, oxlintOnly } = withOxlint(
+      [listed("f", both)],
+      near.map((place) => ({ ...place, name: "g", cyclomatic: 5, npath: 8 }))
+    )
     expect(functions).toEqual([{ ...listed("f", both), cyclomatic: null, npath: null }])
     expect(oxlintOnly).toHaveLength(3)
   })
@@ -281,7 +290,7 @@ describe("withOxlint", () => {
   it("the list says how many only fallow has, only oxlint has, and have no npath; with files, how many of theirs", () => {
     expect(complexityList(reading).unmatched).toEqual({ fallowOnly: 1, oxlintOnly: 1, npathMissing: 1 })
     const ofA = complexityList(reading, ["src/a.ts"])
-    expect(names(ofA.complexity)).toEqual(["both", "unreported"])
+    expect(names(ofA.complexity)).toEqual(["f › .map callback", "unreported"])
     expect(ofA.unmatched).toEqual({ fallowOnly: 1, oxlintOnly: 0, npathMissing: 0 })
     expect(complexityList(reading, ["src/b.ts"]).unmatched).toEqual({ fallowOnly: 0, oxlintOnly: 1, npathMissing: 1 })
     expect(complexityList(reading, [])).toEqual({ complexity: [], unmatched: { fallowOnly: 0, oxlintOnly: 0, npathMissing: 0 } })
@@ -387,10 +396,12 @@ describe("render: complexity, json", () => {
     expect(render([], "human", options)).toBe("0 errors, 0 warnings\n")
   })
 
-  it(String.raw`human: control characters in a file or function name print as \xNN`, () => {
-    const out = render([], "human", { complexity: [row({ file: "src/a\u001b[2J.ts", name: "f\u0007\n" })] })
+  it(String.raw`human: control characters in a file or function name print as \xNN; json has the name as given`, () => {
+    const complexity = [row({ file: "src/a\u001b[2J.ts", name: "f\u0007\n" })]
+    const out = render([], "human", { complexity })
     expect(out).toContain(String.raw`  src/a\x1b[2J.ts:1 f\x07\x0a — cognitive 0`)
     expect(controlsIn(out)).toEqual([])
+    expect(JSON.parse(render([], "json", { complexity })).complexity).toEqual(complexity)
   })
 
   it("json: every function, in the order given, under complexity after slack", () => {

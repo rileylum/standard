@@ -22,6 +22,29 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.8.0 — 2026-12-14
+
+Since 0.7.0. No rule is new or stricter, no engine moved, and there is nothing to baseline. The version is a minor
+because the `name` values in what `check --complexity` prints, and so in its JSON, change, and in 0.x a change to the
+CLI is one. Without that flag, `check` runs and prints what it did before.
+
+- Check: a function's `name` in `check --complexity` now says where the function is in its file, so that two runs can be
+  compared by `file` and `name`. Three kinds of functions have another name than in 0.7.0:
+  - A callback, or any other function that the code doesn't name, was `<arrow>` or `<anonymous>`. It now has a path from
+    the function around it, such as `decode › Effect.suspend callback`.
+  - A generator had the name of the function that returns it: `const walk = () => Effect.gen(function*() { … })` gave
+    two rows called `walk`. The generator's is now `walk › Effect.gen callback`.
+  - A method, or any other function in a class or an object, now has that in front: `total` is `Invoice.total`.
+
+  Nearly every other name is the same. One that comes from a numeric or a computed key is now as the code has it:
+  `0x10`, where it was `16`.
+- **If a script reads `name`**, expect the new values, and compare only lists that the same version made: between one
+  from 0.7.0 and one from 0.8.0, the functions above show as gone and as new.
+- Check: some rows still share a name, such as those of two `xs.map(…)` callbacks in one function. In this package that
+  is 1 row in 20, where it was more than half.
+- Check: when oxlint's run fails, or gives a function no name, the row has fallow's name, as in 0.7.0.
+- Docs: `docs/complexity.md` has the rules for names, and how to compare two runs by them.
+
 ## 0.7.0 — 2026-12-14
 
 Since 0.6.0. No rule is new, no engine moved, and there is nothing to baseline. `standard:unreadable-workspace` is

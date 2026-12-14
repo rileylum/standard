@@ -118,8 +118,8 @@ export const decodeDiagnostics = (result: ProcessResult): Effect.Effect<Readonly
 
 /**
  * The complexity reading's config: oxlint's own complexity rule with a limit of 0, which every function is over, and
- * the package's NPath rule, which reports every function. Every other rule is off. The preset can't give the numbers:
- * it reports only the functions over its limit, and leaves the NPath rule out.
+ * the package's NPath rule, which reports every function, with its name. Every other rule is off. The preset can't give
+ * the numbers: it reports only the functions over its limit, and leaves the NPath rule out.
  */
 const NUMBERS_CONFIG = JSON.stringify({
   plugins: [],
@@ -128,10 +128,11 @@ const NUMBERS_CONFIG = JSON.stringify({
   rules: { complexity: ["warn", { max: 0 }], "standard/npath": "warn" }
 })
 
-/** One of the reading's two rules: how a diagnostic names it, and where its message holds the number. */
+/** One of the reading's two rules, as a diagnostic names it. */
 interface NumberRule {
   readonly name: string
   readonly code: string
+  /** Where the message holds the number, and after it the function's name if the rule gives one. */
   readonly message: RegExp
 }
 
@@ -140,51 +141,50 @@ const COMPLEXITY: NumberRule = {
   code: "eslint(complexity)",
   message: / has a complexity of (\d+)\. Maximum allowed is 0\.$/u
 }
-const NPATH: NumberRule = { name: "npath", code: "standard(npath)", message: /^npath (\d+)$/u }
+/** The name is all that follows the number, line breaks too: the plugin escapes nothing in it. */
+const NPATH: NumberRule = { name: "npath", code: "standard(npath)", message: /^npath (\d+) (.+)$/su }
 
 /** Whether a diagnostic is for a class field's value, which oxlint's complexity rule reports whatever the value is. */
 const isFieldValue = ({ message }: Diagnostic): boolean => message.startsWith("class field initializer has ")
 
 /**
- * Where a rule reports a function, and the number it gives. A message that can't be read fails the reading: oxlint may
- * have changed its wording, and a list of nulls would hide that.
+ * Where a rule reports a function, and the number and the name it gives; the name is null for a rule that gives none. A
+ * message that can't be read fails the reading: oxlint may have changed its wording, and a list of nulls would hide that.
  */
 const numbersOf = (rule: NumberRule, diagnostics: ReadonlyArray<Diagnostic>, root: string) =>
   Effect.forEach(diagnostics.filter(({ code }) => code === rule.code), ({ filename, labels: [label], message }) => {
-    const value = rule.message.exec(message)?.[1]
+    const [, value, name = null] = rule.message.exec(message) ?? []
     return label === undefined || value === undefined
       ? Effect.fail(failed(`unreadable oxlint ${rule.name} message: ${message}`))
       : Effect.succeed({
         file: relativeTo(root, filename),
         line: label.span.line,
         col: label.span.column,
-        value: Number(value)
+        value: Number(value),
+        name
       })
   })
 
 /**
- * Reads the reading's output: each place oxlint's complexity rule reports, once, with the NPath reported there. oxlint
- * reports a class field that holds a function twice at one place, the field's value and the function; the function's
- * numbers are the ones to keep, so it comes last.
+ * Reads the reading's output: each place oxlint's complexity rule reports, once, with the NPath and the name reported
+ * there. oxlint reports a class field that holds a function twice at one place, the field's value and the function; the
+ * function's numbers are the ones to keep, so it comes last.
  */
 export const decodeNumbers = (result: ProcessResult, root: string): Effect.Effect<ReadonlyArray<OxlintFunction>, EngineFailed> =>
   Effect.gen(function*() {
     const diagnostics = yield* decodeDiagnostics(result)
     const functionsLast = [...diagnostics.filter(isFieldValue), ...diagnostics.filter((one) => !isFieldValue(one))]
     const complexities = yield* numbersOf(COMPLEXITY, functionsLast, root)
-    const npaths = new Map((yield* numbersOf(NPATH, diagnostics, root)).map((one) => [placeOf(one), one.value]))
+    const npaths = new Map((yield* numbersOf(NPATH, diagnostics, root)).map((one) => [placeOf(one), one]))
     const places = new Map(complexities.map((one) => [placeOf(one), one]))
-    return [...places].map(([place, { col, file, line, value }]) => ({
-      file,
-      line,
-      col,
-      cyclomatic: value,
-      npath: npaths.get(place) ?? null
-    }))
+    return [...places].map(([place, { col, file, line, value }]) => {
+      const npath = npaths.get(place)
+      return { file, line, col, name: npath?.name ?? null, cyclomatic: value, npath: npath?.value ?? null }
+    })
   })
 
 /**
- * The cyclomatic count and NPath of every function oxlint finds in the project at root, for check --complexity. The
+ * The name, cyclomatic count and NPath of every function oxlint finds in the project at root, for check --complexity. The
  * config goes to a temporary folder, so that the project's tree doesn't change; node_modules is left out by argument,
  * because a pattern in that config would be read from its own folder, and not every project's git ignores it.
  */

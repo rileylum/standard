@@ -184,7 +184,9 @@ describe("--complexity", () => {
       expect(run.stderr).toBe("")
       expect(run.code).toBe(plain.code)
       expect(findingsOf(run)).toEqual(findingsOf(plain))
-      expect(decodeComplexity(run.stdout).complexity[0]).toEqual({ file: "src/billing/score.ts", name: "score", cognitive: 16 })
+      const { complexity } = decodeComplexity(run.stdout)
+      expect(complexity[0]).toEqual({ file: "src/billing/score.ts", name: "score", cognitive: 16 })
+      expect(complexity).toContainEqual({ file: "src/platform/index.ts", name: "logLine › Effect.sync callback", cognitive: 0 })
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
   it.effect("fallow health alone fails → the findings and exit code 1 of a plain run, and the reason in stderr and json", () =>

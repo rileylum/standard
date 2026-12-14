@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect, FileSystem, Schema } from "effect"
 import { Process } from "../../platform/index.ts"
-import { fixturesDir, realLayer } from "../../../test/support/index.ts"
+import { fixturesDir, realLayer, write } from "../../../test/support/index.ts"
 import { Output, resolveCommand } from "./index.ts"
 
 /**
  * The standard/npath rule in real oxlint, on fixtures/npath. Its files mark each function with its NPath, in a comment
- * that ends where the function starts; the numbers come from the rule's definition, never from its output.
+ * that ends where the function starts; the numbers come from the rule's definition, never from its output. The names
+ * the rule gives are in names.real.test.ts.
  */
 const folder = `${fixturesDir}/npath`
 
@@ -44,7 +45,7 @@ describe("standard/npath", () => {
   const messages = new Map(alone.map(({ at, message }) => [at, message]))
   for (const { at, code, npath } of marked) {
     it(`${at} ${code} → npath ${npath}`, () => {
-      expect(messages.get(at)).toBe(`npath ${npath}`)
+      expect(messages.get(at)).toMatch(new RegExp(`^npath ${npath} .+$`, "su"))
     })
   }
 
@@ -58,4 +59,22 @@ describe("standard/npath", () => {
     expect(npath).toHaveLength(marked.length)
     expect(npath.filter((at) => !complexity.has(at))).toEqual([])
   })
+
+  it.effect("reads naturally in the output oxlint prints for people", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const process = yield* Process
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "standard-npath-" })
+      yield* write(root, "decode.js", [
+        "export function decode(text) {",
+        "  return Effect.suspend(() => text === \"\" ? 1 : 2)",
+        "}",
+        ""
+      ].join("\n"))
+      const { cmd, prefix } = resolveCommand()
+      // The format is named, and colour is never forced, so that neither follows the shell the tests run in.
+      const args = ["-u", "FORCE_COLOR", ...prefix, "-c", `${folder}/oxlint.json`, "-f", "default", "decode.js"]
+      const { stdout } = yield* process.run(cmd, args, root)
+      expect(stdout.split("\n")).toContain("  ! standard(npath): npath 2 decode › Effect.suspend callback")
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })

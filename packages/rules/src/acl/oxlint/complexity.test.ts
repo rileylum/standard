@@ -2,10 +2,14 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Ref } from "effect"
 import { Files, ProcessFailed } from "../../platform/index.ts"
 import { filesLayer, ProcessCalls, processLayer } from "../../platform/testing/index.ts"
+import { placeOf } from "../../findings/index.ts"
 import { cyclomaticAndNpath, decodeNumbers } from "./index.ts"
 import { complexityRecordings } from "./testing/index.ts"
 
 const ROOT = "/fixture"
+
+/** The function in violations/oxlint-eslint-complexity that is over oxlint's limit. */
+const DAY_NAME = { file: "src/billing/index.ts", line: 11, col: 24, name: "dayName", cyclomatic: 14, npath: 8192 }
 
 /** A diagnostic of one of the reading's two rules on src/a.ts, at line 3 unless given. */
 const diagnostic = (code: string, message: string, column: number, line = 3) => ({
@@ -17,50 +21,79 @@ const diagnostic = (code: string, message: string, column: number, line = 3) => 
 })
 const complexity = (who: string, count: number, column: number, line?: number) =>
   diagnostic("eslint(complexity)", `${who} has a complexity of ${count}. Maximum allowed is 0.`, column, line)
-const npath = (count: number, column: number, line?: number) => diagnostic("standard(npath)", `npath ${count}`, column, line)
+const npath = (count: number, name: string, column: number, line?: number) =>
+  diagnostic("standard(npath)", `npath ${count} ${name}`, column, line)
 
 /** A run of oxlint that reports the given diagnostics. */
 const reporting = (...diagnostics: ReadonlyArray<object>) => ({ stdout: JSON.stringify({ diagnostics }), stderr: "", code: 1 })
 
 describe("decodeNumbers", () => {
-  it.effect("the recordings give each function's cyclomatic count and NPath, where the function starts", () =>
+  it.effect("the recordings give each function's name, cyclomatic count and NPath, where the function starts", () =>
     Effect.gen(function*() {
       const score = yield* decodeNumbers(complexityRecordings["violations/fallow-high-cognitive-complexity"], ROOT)
-      expect(score).toContainEqual({ file: "src/billing/score.ts", line: 2, col: 22, cyclomatic: 7, npath: 7 })
-      expect(score).toContainEqual({ file: "src/billing/index.ts", line: 6, col: 54, cyclomatic: 2, npath: 2 })
-      expect(score).toHaveLength(6)
+      expect(score).toContainEqual({ file: "src/billing/score.ts", line: 2, col: 22, name: "score", cyclomatic: 7, npath: 7 })
+      expect(score).toContainEqual({ file: "src/billing/index.ts", line: 6, col: 54, name: "greet", cyclomatic: 2, npath: 2 })
+      expect(Object.fromEntries(score.map((one) => [placeOf(one), one.name]))).toEqual({
+        "src/billing/index.ts:6:54": "greet",
+        "src/billing/score.ts:2:22": "score",
+        "src/platform/index.ts:4:24": "readEnv",
+        "src/platform/index.ts:4:89": "readEnv › Effect.sync callback",
+        "src/platform/index.ts:7:24": "logLine",
+        "src/platform/index.ts:8:15": "logLine › Effect.sync callback"
+      })
       // 13 `if`s in a row: one more than that is the cyclomatic count, and 2 to the 13th the NPath.
       const dayName = yield* decodeNumbers(complexityRecordings["violations/oxlint-eslint-complexity"], ROOT)
-      expect(dayName).toContainEqual({ file: "src/billing/index.ts", line: 11, col: 24, cyclomatic: 14, npath: 8192 })
+      expect(dayName).toContainEqual(DAY_NAME)
+    }))
+
+  it.effect("the name is the rest of the npath message, exactly as it is", () =>
+    Effect.gen(function*() {
+      for (
+        const name of [
+          "decode › Effect.suspend callback",
+          String.raw`it("says \"hi\" — ünï 日本 😀")`,
+          "it(\"two\nlines\")",
+          "it(\"\")\n",
+          " padded ",
+          "npath 9 f",
+          "7"
+        ]
+      ) {
+        expect(yield* decodeNumbers(reporting(complexity("function", 4, 8), npath(7, name, 8)), ROOT)).toEqual([
+          { file: "src/a.ts", line: 3, col: 8, name, cyclomatic: 4, npath: 7 }
+        ])
+      }
     }))
 
   it.effect("a class field that holds a function is reported twice at one place: the function's numbers count, in either order", () =>
     Effect.gen(function*() {
       const initializer = complexity("class field initializer", 1, 11)
       const held = complexity("method `total`", 5, 11)
-      const expected = [{ file: "src/a.ts", line: 3, col: 11, cyclomatic: 5, npath: 6 }]
-      expect(yield* decodeNumbers(reporting(initializer, held, npath(6, 11)), ROOT)).toEqual(expected)
-      expect(yield* decodeNumbers(reporting(npath(6, 11), held, initializer), ROOT)).toEqual(expected)
+      const expected = [{ file: "src/a.ts", line: 3, col: 11, name: "Shapes.total", cyclomatic: 5, npath: 6 }]
+      expect(yield* decodeNumbers(reporting(initializer, held, npath(6, "Shapes.total", 11)), ROOT)).toEqual(expected)
+      expect(yield* decodeNumbers(reporting(npath(6, "Shapes.total", 11), held, initializer), ROOT)).toEqual(expected)
     }))
 
-  it.effect("a field that holds no function is given too, without an NPath, so that it can be counted", () =>
+  it.effect("a field that holds no function is given too, without an NPath or a name, so that it can be counted", () =>
     Effect.gen(function*() {
       expect(yield* decodeNumbers(reporting(complexity("class field initializer", 2, 11)), ROOT)).toEqual([
-        { file: "src/a.ts", line: 3, col: 11, cyclomatic: 2, npath: null }
+        { file: "src/a.ts", line: 3, col: 11, name: null, cyclomatic: 2, npath: null }
       ])
     }))
 
-  it.effect("the NPath is the one at the same line and column; a place with an NPath alone is no function of the list", () =>
+  it.effect("the NPath and the name are those at the same line and column; a place with them alone is no function of the list", () =>
     Effect.gen(function*() {
-      const result = reporting(complexity("function `f`", 4, 8), npath(9, 9), npath(8, 8, 4), npath(5, 8))
-      expect(yield* decodeNumbers(result, ROOT)).toEqual([{ file: "src/a.ts", line: 3, col: 8, cyclomatic: 4, npath: 5 }])
+      const result = reporting(complexity("function `f`", 4, 8), npath(9, "g", 9), npath(8, "h", 8, 4), npath(5, "f", 8))
+      expect(yield* decodeNumbers(result, ROOT)).toEqual([
+        { file: "src/a.ts", line: 3, col: 8, name: "f", cyclomatic: 4, npath: 5 }
+      ])
     }))
 
-  it.effect("a plugin that failed on a file, or a file that doesn't parse, costs that file's numbers alone", () =>
+  it.effect("a plugin that failed on a file, or a file that doesn't parse, costs that file's numbers and names alone", () =>
     Effect.gen(function*() {
       const broken = { message: "Error running JS plugin.", severity: "error", filename: "src/b.ts", labels: [] }
       expect(yield* decodeNumbers(reporting(broken, complexity("function `f`", 4, 8)), ROOT)).toEqual([
-        { file: "src/a.ts", line: 3, col: 8, cyclomatic: 4, npath: null }
+        { file: "src/a.ts", line: 3, col: 8, name: null, cyclomatic: 4, npath: null }
       ])
     }))
 
@@ -75,7 +108,9 @@ describe("decodeNumbers", () => {
       const nothing = { stdout: "No files found to lint. Please check your paths and ignore patterns.\n{}", stderr: "", code: 1 }
       expect(yield* decodeNumbers(nothing, ROOT)).toEqual([])
     }))
+})
 
+describe("decodeNumbers, on output it can't read", () => {
   for (
     const [why, result, message] of [
       [
@@ -87,6 +122,16 @@ describe("decodeNumbers", () => {
         "words an NPath differently",
         reporting(complexity("function `f`", 4, 8), diagnostic("standard(npath)", "npath of 4", 8)),
         "unreadable oxlint npath message: npath of 4"
+      ],
+      [
+        "gives an NPath and no name",
+        reporting(complexity("function `f`", 4, 8), diagnostic("standard(npath)", "npath 7", 8)),
+        "unreadable oxlint npath message: npath 7"
+      ],
+      [
+        "gives an NPath and an empty name",
+        reporting(complexity("function `f`", 4, 8), npath(7, "", 8)),
+        "unreadable oxlint npath message: npath 7 "
       ],
       [
         "doesn't say where the function is",
@@ -116,7 +161,7 @@ describe("cyclomaticAndNpath", () => {
   it.effect("runs oxlint once on the whole project, with a config of its own that holds the two rules alone", () =>
     Effect.gen(function*() {
       const functions = yield* cyclomaticAndNpath(ROOT, ["wt", "!old"])
-      expect(functions).toContainEqual({ file: "src/billing/index.ts", line: 11, col: 24, cyclomatic: 14, npath: 8192 })
+      expect(functions).toContainEqual(DAY_NAME)
 
       const [call, ...others] = yield* Ref.get(yield* ProcessCalls)
       expect(others).toEqual([])

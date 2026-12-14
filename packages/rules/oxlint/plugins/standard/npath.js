@@ -1,9 +1,11 @@
 // @ts-check
 import { defineRule } from "@oxlint/plugins";
+import { functionNames } from "./names.js";
 
 /** @typedef {import("@oxlint/plugins").ESTree.Statement} Statement */
 /** @typedef {import("@oxlint/plugins").ESTree.Expression} Expression */
 /** @typedef {import("@oxlint/plugins").ESTree.CatchClause} CatchClause */
+/** @typedef {import("@oxlint/plugins").ESTree.Function | import("@oxlint/plugins").ESTree.ArrowFunctionExpression} FunctionNode */
 
 /** The highest NPath reported, which keeps it a safe integer: a function at it has at least that many paths. */
 const CAP = 1_000_000_000;
@@ -68,37 +70,42 @@ function npathOf(body, operators) {
 }
 
 /**
- * Reports every function's NPath as `npath N`, where the function starts. oxlint's own complexity rule reports a
- * function at the same place, so the two numbers can be joined.
+ * Reports every function's NPath and name as `npath N <name>`, where the function starts. oxlint's own complexity rule
+ * reports a function at the same place, so the two can be joined. The name goes in the message because nothing else a
+ * plugin reports reaches oxlint's JSON. It is the rest of the message, whatever is in it.
  */
 export const npathRule = defineRule({
 	meta: {
 		type: "suggestion",
-		docs: { description: "Report each function's NPath, the number of paths through it." },
-		messages: { npath: "npath {{npath}}" },
+		docs: { description: "Report each function's NPath, the number of paths through it, and its name." },
+		messages: { npath: "npath {{npath}} {{name}}" },
 	},
 	createOnce(context) {
+		const names = functionNames(context);
 		/**
-		 * The operators of each function being walked, the innermost function last.
-		 * @type {Array<Array<number>>}
+		 * The name and the operators of each function being walked, the innermost function last.
+		 * @type {Array<{ readonly name: string, readonly operators: Array<number> }>}
 		 */
 		const functions = [];
-		const enter = () => {
-			functions.push([]);
+		/** @param {FunctionNode} node */
+		const enter = (node) => {
+			functions.push({ name: names.enter(node), operators: [] });
 		};
-		/** @param {import("@oxlint/plugins").ESTree.Function | import("@oxlint/plugins").ESTree.ArrowFunctionExpression} node */
+		/** @param {FunctionNode} node */
 		const exit = (node) => {
-			const operators = functions.pop();
-			// Neither is ever missing: enter added the list, and a signature without a body is another type of node.
-			if (operators !== undefined && node.body !== null) {
-				context.report({ node, messageId: "npath", data: { npath: npathOf(node.body, operators) } });
+			const walked = functions.pop();
+			// Neither is ever missing: enter added the entry, and a signature without a body is another type of node.
+			if (walked !== undefined && node.body !== null) {
+				const npath = npathOf(node.body, walked.operators);
+				context.report({ node, messageId: "npath", data: { npath, name: walked.name } });
 			}
 		};
 		/** @param {{ readonly start: number }} node */
 		const operator = (node) => {
-			functions.at(-1)?.push(node.start);
+			functions.at(-1)?.operators.push(node.start);
 		};
 		return {
+			...names.visitor,
 			FunctionDeclaration: enter,
 			"FunctionDeclaration:exit": exit,
 			FunctionExpression: enter,
