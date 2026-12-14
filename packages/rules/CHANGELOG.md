@@ -36,10 +36,14 @@ CLI is one. Without that flag, `check` runs and prints what it did before.
     two rows called `walk`. The generator's is now `walk › Effect.gen callback`.
   - A callback somewhere in the value of a variable or a property often had its name: that of
     `const path = lines.find((line) => …)?.trim()` was `path`. It now has a path, such as `decode › lines.find callback`.
-    Only the first argument of the call that is the value keeps the name, as in `const decode = memo(() => …)`.
+    Only the first argument of the call that is the value keeps the name, as in `const decode = memo(() => …)`, and none
+    does in a chain such as `const kept = xs.map(…).filter(…)`.
   - A callback passed with text, such as `Effect.catchTag("GitFailed", …)`, had the two as its name, wherever it was. In
-    another function it now has a path: `decode › Effect.catchTag("GitFailed") callback`. Tests keep their names, but for
-    those in a suite such as `describe.each(rows)("…", …)`, which has a path itself.
+    another function it now has a path: `decode › Effect.catchTag("GitFailed") callback`. Tests keep their names, except
+    inside a callback that isn't passed with text itself, such as that of `rows.forEach(…)`: there they have a path too.
+  - The callback of a suite such as `describe.each(rows)("adds", …)` or `layer(Live)("adds", …)`, and of a test such as
+    `it.each(rows)("adds", …)`, was `<arrow>`. It is now `describe.each()("adds")`, `layer()("adds")` or
+    `it.each()("adds")`.
   - A method, or any other function in a class or an object, now has that in front: `total` is `Invoice.total`. When the
     class or the object has no name, it has a path: `onSome` is `decode › <object>.onSome`.
 

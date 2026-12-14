@@ -24,7 +24,8 @@
  * The names check --complexity gives functions. Each says where its function is in the file, so that a run before a
  * change and one after it can be paired by name; docs/complexity.md has the rules, and where pairing goes wrong. Worst is
  * a name that goes to another function when code is added beside its own: the two are then paired, and nothing shows it.
- * So a function deep in a variable's value doesn't have the variable's name.
+ * So of the functions in a variable's value only the first can have the variable's name, and not when it is deep in the
+ * value or in a later call of a chain.
  *
  * Naming must also cost little, whatever is in the file: when one file makes oxlint run out of memory, the whole project
  * loses its numbers. So each text is cut before it goes into a name, and what the functions of one call or the members
@@ -208,36 +209,80 @@ function chainText(node) {
 }
 
 /**
+ * What is called first when each call calls what the one before it gives, as `f` is in `f(…)(…)`, and a `()` for each
+ * call but the last.
+ * @param {Node} callee what the last of the calls calls
+ */
+function firstCalled(callee) {
+	let first = unwrap(callee);
+	let calls = 0;
+	while (first.type === "CallExpression") {
+		first = unwrap(first.callee);
+		calls += 1;
+	}
+	return { first, calls: "()".repeat(calls) };
+}
+
+/**
  * What a call calls, as a path has it: `a.b.c` in full, and only the end of anything else, such as `.map` or `f()`.
  * @param {Node} callee
  * @returns {string}
  */
 function calleeText(callee) {
-	let inner = unwrap(callee);
-	let calls = 0;
-	while (inner.type === "CallExpression") {
-		inner = unwrap(inner.callee);
-		calls += 1;
-	}
-	const end = inner.type === "MemberExpression" ? propertyText(inner) : `<${inner.type}>`;
-	return `${chainText(inner) ?? end}${"()".repeat(calls)}`;
+	const { calls, first } = firstCalled(callee);
+	const end = first.type === "MemberExpression" ? propertyText(first) : `<${first.type}>`;
+	return `${chainText(first) ?? end}${calls}`;
 }
 
 /**
- * `it.effect("adds two numbers")`: a call whose first argument is a string, which test frameworks take a test's title
- * from. Null for any other call, and for one that calls nothing with a name.
+ * Whether a value is what a call gives, awaited or not, or is read from that.
+ * @param {Node | null} value
+ * @returns {boolean}
+ */
+function isFromCall(value) {
+	const inner = value === null ? null : unwrap(value);
+	switch (inner?.type) {
+		case "CallExpression":
+		case "ImportExpression":
+		case "NewExpression":
+			return true;
+		case "MemberExpression":
+			return isFromCall(inner.object);
+		case "AwaitExpression":
+		case "YieldExpression":
+			return isFromCall(inner.argument);
+		default:
+			return false;
+	}
+}
+
+/**
+ * Whether a call is a later one of a chain, as the second is in `xs.map(f).filter(g)`: it calls a method of what another
+ * call gives.
+ * @param {Call} call
+ * @returns {boolean}
+ */
+function isChained(call) {
+	const { first } = firstCalled(call.callee);
+	return first.type === "MemberExpression" && isFromCall(first.object);
+}
+
+/**
+ * `it.effect("adds two numbers")`, or `it.each()("adds two numbers")` for `it.each(rows)("adds two numbers")`: a call whose
+ * first argument is a string, which test frameworks take a test's title from. Null for any other call, and for one that
+ * calls nothing with a name.
  * @param {Call} call
  * @returns {string | null}
  */
 function titleOf(call) {
-	if (call.type !== "CallExpression") {
+	const title = call.type === "CallExpression" ? stringOf(call.arguments[0]) : null;
+	if (title === null) {
 		return null;
 	}
-	const callee = unwrap(call.callee);
-	const property = callee.type === "MemberExpression" && !callee.computed ? callee.property.name : null;
-	const name = chainText(callee) ?? property;
-	const title = stringOf(call.arguments[0]);
-	return name === null || title === null ? null : `${name}("${quotedText(title)}")`;
+	const { calls, first } = firstCalled(call.callee);
+	const property = first.type === "MemberExpression" && !first.computed ? first.property.name : null;
+	const name = chainText(first) ?? property;
+	return name === null ? null : `${name}${calls}("${quotedText(title)}")`;
 }
 
 /**
@@ -337,7 +382,8 @@ function oncePerNode(answer) {
 }
 
 /**
- * Names the functions of one file, each as a rule enters it. It keeps nodes of the file, so the next file needs a new one.
+ * Names the functions of one file, each as a rule enters it, in the order they come in. It keeps nodes of the file, so
+ * the next file needs a new one.
  * @param {import("@oxlint/plugins").Context} context
  * @returns {(node: FunctionNode, around: Named | undefined) => Named} the name of a function, given that of the one
  *   around it, if any
@@ -353,16 +399,23 @@ export function functionNames(context) {
 		return name === null ? null : cutName(name);
 	});
 
+	/** Where the function that was entered last starts. */
+	let lastStart = -1;
+
 	/**
 	 * What has to be the value of a variable or a member for the function to go by its name: the function itself, or the
 	 * call it is the first argument of, as in `memo(() => …)`. A function with a name of its own takes none from a call.
+	 * Nor does any from a later call of a chain, or from a call with a function in what it calls: `kept` is f's name in
+	 * `const kept = xs.map(f)`, and must not be g's once that is `xs.map(f).filter(g)` or `[...xs.map(f)].sort(g)`.
 	 * @param {FunctionNode} node
 	 * @returns {Node}
 	 */
 	const valueOf = (node) => {
 		const holder = holderOf(node);
-		const wraps = node.id === null && holder.type === "CallExpression" && callOf(holder).positions.get(node) === 1;
-		return wraps ? holder : node;
+		if (node.id !== null || holder.type !== "CallExpression" || lastStart >= holder.start) {
+			return node;
+		}
+		return callOf(holder).positions.get(node) === 1 && !isChained(holder) ? holder : node;
 	};
 
 	/**
@@ -436,6 +489,7 @@ export function functionNames(context) {
 		const isTest = own === null && (around === undefined || around.titled);
 		const title = isTest ? (callAround(node)?.title ?? null) : null;
 		const name = own ?? title ?? `${around?.name ?? MODULE}${SEPARATOR}${partOf(node)}`;
+		lastStart = node.start;
 		return { name: cutName(name).replaceAll(LONE_SURROGATE, "\uFFFD"), titled: title !== null };
 	};
 }

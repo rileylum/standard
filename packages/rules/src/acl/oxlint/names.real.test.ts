@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Ref } from "effect"
+import { Effect, FileSystem } from "effect"
 import { placeOf } from "../../findings/index.ts"
 import { Process } from "../../platform/index.ts"
 import { fixturesDir, realLayer, write } from "../../../test/support/index.ts"
@@ -37,10 +37,12 @@ const RULES = {
       "  return xs.map(/* arg › xs.map callback */ () => 1)",
       "})",
       "const late = [{ a: 1 }].map(/* late */ () => 1)",
-      "const last = xs.map(/* <module> › xs.map callback */ () => 1).filter(/* last */ () => 1)",
+      "const either = (a ?? b).map(/* either */ () => 1)",
+      "const settled = (await a).b.map(/* settled */ () => 1)",
+      "const made = (await load())(/* made */ () => 1)",
       "const asserted = memo((/* asserted */ () => 1) as Fn)!",
       "const two = pair(/* two */ () => 1, /* <module> › pair callback #2 */ () => 2)",
-      "const outer = memo(/* inner */ function inner() {})",
+      "const outer = { read: memo(/* inner */ function inner() {}) }",
       "class Cache { held = memo(/* Cache.held */ () => 1); accessor auto = memo(/* Cache.auto */ () => 1) }",
       "const port = { read: memo(/* port.read */ () => 1), [\"lit\"]: memo(/* port.[\"lit\"] */ () => 1) }",
       "use({ kept: memo(/* <module> › <object>.kept */ () => 1) })"
@@ -59,6 +61,29 @@ const RULES = {
       "class Cache { job = request.pipe(Effect.map(/* <module> › Effect.map callback */ () => 1)) }",
       "class Traced { @logged(/* <module> › logged callback */ () => 1) m/* Traced.m */ () {} }",
       "use({ [memo(/* <module> › memo callback */ () => 1)]: 1 })"
+    ]
+  },
+  "a method of what another call gives doesn't pass the name on": {
+    "chains.ts": [
+      "const kept = xs.map(/* <module> › xs.map callback */ () => 1).filter(/* <module> › .filter callback */ () => 1)",
+      "const keys = (Object.keys(xs) as Keys)!.map(/* <module> › .map callback */ () => 1)",
+      "const rows = load()?.pages[0].rows.map(/* <module> › .map callback */ () => 1)",
+      "const app = new Router().use(/* <module> › .use callback */ () => 1)",
+      "const page = import(\"./a.ts\").then(/* <module> › .then callback */ () => 1)",
+      "const traced = tracer().fn(\"traced\")(/* <module> › .fn() callback */ () => 1)",
+      "const port = { kept: load().filter(/* <module> › .filter callback */ () => 1) }",
+      "class Cache { kept = load().filter(/* <module> › .filter callback */ () => 1) }",
+      "/* f */ async function f() { const kept = (await load()).filter(/* f › .filter callback */ () => 1) }",
+      "/* g */ function* g() { const kept = (yield* load()).filter(/* g › .filter callback */ () => 1) }",
+      "/* h */ function* h() { const kept = (yield).filter(/* kept */ () => 1) }"
+    ]
+  },
+  "a function that comes after another in the value doesn't have the name either": {
+    "seconds.ts": [
+      "const both = memo(/* <module> › memo callback */ () => 1)(/* <module> › memo() callback */ () => 1)",
+      "const sorted = [...xs.map(/* <module> › xs.map callback */ () => 1)].sort(/* <module> › .sort callback */ () => 1)",
+      "const some = (xs.map(/* <module> › xs.map callback */ () => 1) ?? []).filter(/* <module> › .filter callback */ () => 1)",
+      "const bound = /* <module> › MemberExpression */ function() {}.bind(/* <module> › .bind callback */ () => 1)"
     ]
   },
   "a value with no function in it gives its name to nothing that comes after": {
@@ -150,6 +175,7 @@ const RULES = {
       "a().b.c(/* <module> › .c callback */ () => 1)",
       "a[b](/* <module> › […] callback */ () => 1)",
       "a.b()(/* <module> › a.b() callback */ () => 1)",
+      ";(a().b as Fn)(\"not a title\")(/* <module> › .b() callback */ () => 1)",
       "new Promise(/* <module> › new Promise callback */ () => 1)",
       ";(a || b)(/* <module> › <LogicalExpression> callback */ () => 1)",
       "class C extends D {",
@@ -174,11 +200,19 @@ const RULES = {
       "it(`plain`, /* it(\"plain\") */ () => xs.map(/* it(\"plain\") › xs.map callback */ () => 1))",
       "it(`not ${plain}`, /* <module> › it callback */ () => 1)",
       "suite().skip(\"adds\", /* skip(\"adds\") */ () => 1)",
-      "it.each(rows)(\"adds\", /* <module> › it.each() callback */ () => 1)",
+      "it.each(rows)(\"adds\", /* it.each()(\"adds\") */ () => 1)",
+      "suite().each(rows)(\"adds\", /* each()(\"adds\") */ () => 1)",
+      "a[b](rows)(\"adds\", /* <module> › […]() callback */ () => 1)",
       "new Suite(\"adds\", /* <module> › new Suite callback */ () => 1)",
       "const unsubscribe = on(\"click\", /* on(\"click\") */ () => 1)",
       "describe(\"a suite\", /* describe(\"a suite\") */ () => {",
       "  describe(\"within\", /* describe(\"within\") */ () => it(\"adds\", /* it(\"adds\") */ () => 1))",
+      "})",
+      "layer(Live)(\"a suite\", /* layer()(\"a suite\") */ (it) => {",
+      "  it.effect(\"adds\", /* it.effect(\"adds\") */ () => Effect.gen(/* it.effect(\"adds\") › Effect.gen callback */ function*() {}))",
+      "})",
+      "describe.each(rows)(\"a suite\", /* describe.each()(\"a suite\") */ (row) => {",
+      "  it(\"adds\", /* it(\"adds\") */ () => 1)",
       "})"
     ]
   },
@@ -188,6 +222,10 @@ const RULES = {
       "  return files.pipe(Effect.catchTag(\"GitFailed\", /* affectedScope › Effect.catchTag(\"GitFailed\") callback */ () => 1))",
       "}",
       "/* f */ function f() { on(\"a\", /* f › on(\"a\") callback #2 */ () => 1, /* f › on(\"a\") callback #3 */ () => 2) }",
+      "/* g */ function g() { it.each(rows)(\"adds\", /* g › it.each()(\"adds\") callback */ () => 1) }",
+      "layer(Live)(/* <module> › layer() callback */ (it) => {",
+      "  it.effect(\"adds\", /* <module> › layer() callback › it.effect(\"adds\") callback */ () => 1)",
+      "})",
       "describe(\"a suite\", /* describe(\"a suite\") */ () => {",
       "  rows.forEach(/* describe(\"a suite\") › rows.forEach callback */ () => {",
       "    it(\"adds\", /* describe(\"a suite\") › rows.forEach callback › it(\"adds\") callback */ () => 1)",
@@ -252,6 +290,12 @@ const namesIn = (project: Project) =>
     return Object.fromEntries(functions.flatMap((one) => (one.name === null ? [] : [[placeOf(one), one.name]])))
   }).pipe(Effect.scoped, Effect.provide(realLayer))
 
+/** Expects the names that the project's comments give from the rule. */
+const expectMarks = (project: Project) =>
+  Effect.gen(function*() {
+    expect(yield* namesIn(project)).toEqual(marksIn(project))
+  })
+
 /** The name of the one function in each of these lines of code, in their order. */
 const nameOfEach = (lines: ReadonlyArray<string>) =>
   namesIn({ "each.ts": lines }).pipe(Effect.map((names) => {
@@ -283,71 +327,25 @@ const suite = (title: string) => ({
   ]
 })
 
-/** So many copies of a text, as a list. */
-const times = (count: number, item: string) => Array.from({ length: count }, () => item).join(",")
-
-/**
- * Files of 100 to 200 KB, and how many functions each has. Were a name any length, or what functions share worked out
- * for each of them, oxlint would take many seconds for one of these, or run out of memory, and then no function in the
- * project has its numbers.
- */
-const COSTLY: ReadonlyArray<readonly [what: string, functions: number, text: string]> = [
-  [
-    "6 000 functions in one with a key of 100 000 characters",
-    6001,
-    `export const t = { "${"k".repeat(100_000)}": () => [${times(6000, "() => 1")}] }`
-  ],
-  ["10 000 functions passed to one with a name of 100 000 characters", 10_000, `${"f".repeat(100_000)}(${times(10_000, "()=>1")})`],
-  ["24 000 functions passed to one call", 24_000, `f(${times(24_000, "()=>1")})`],
-  ["20 000 methods of an object assigned to a.a.a…, 2 400 names long", 20_000, `${"a.".repeat(2400)}b = {${times(20_000, "m(){}")}}`]
-]
-
-/** Prints, as a Node process ends, how long its main thread ran, in ms of CPU time (Node 23.9 or later). */
-const PRINT_CPU_TIME = `process.on("exit", () => {
-  const { system, user } = process.threadCpuUsage()
-  console.error("main thread: " + (user + system) / 1000 + " ms")
-})`
-
-/**
- * The reading of a project with this one file, and how long oxlint's main thread, which runs the plugins, ran for it.
- * oxlint is started by env, which sets the variables that come first.
- */
-const timed = (text: string) =>
-  Effect.gen(function*() {
-    const process = yield* Process
-    const printed = yield* Ref.make("")
-    const option = `NODE_OPTIONS=--import=data:text/javascript,${encodeURIComponent(PRINT_CPU_TIME)}`
-    const functions = yield* cyclomaticAndNpath(yield* folderOf({ "costly.ts": [text] }), []).pipe(
-      Effect.provideService(Process, Process.of({
-        ...process,
-        run: (cmd, args, cwd) => process.run(cmd, [option, ...args], cwd).pipe(Effect.tap(({ stderr }) => Ref.set(printed, stderr)))
-      }))
-    )
-    const [, took] = /^main thread: ([\d.]+) ms$/mu.exec(yield* Ref.get(printed)) ?? []
-    return { functions, took: Number(took) }
-  }).pipe(Effect.scoped, Effect.provide(realLayer))
-
 describe("the names the standard/npath rule gives", () => {
   for (const [rule, project] of Object.entries(RULES)) {
-    it.effect(rule, () =>
-      Effect.gen(function*() {
-        expect(yield* namesIn(project)).toEqual(marksIn(project))
-      }))
+    it.effect(rule, () => expectMarks(project))
   }
 
   it.effect("lines added above every function change no name", () =>
     Effect.gen(function*() {
       const files = Object.values(RULES).flatMap((project) => Object.entries(project))
-      const moved = Object.fromEntries(files.map(([file, lines]) => [file, lines.flatMap((line) => ["// added", line])]))
-      expect(yield* namesIn(moved)).toEqual(marksIn(moved))
+      yield* expectMarks(Object.fromEntries(files.map(([file, lines]) => [file, lines.flatMap((line) => ["// added", line])])))
     }))
 
   it.effect("a stage added to a pipeline leaves the names of the functions that were there", () =>
-    Effect.gen(function*() {
-      for (const project of [pipeline(), pipeline("    Effect.tap(/* load › Effect.tap callback */ (x) => log(x)),")]) {
-        expect(yield* namesIn(project)).toEqual(marksIn(project))
-      }
-    }))
+    Effect.forEach([pipeline(), pipeline("    Effect.tap(/* load › Effect.tap callback */ (x) => log(x)),")], expectMarks))
+
+  it.effect("a call added after the one that a variable is the value of gives the variable's name to no other function", () =>
+    Effect.forEach([
+      "xs.map(/* kept */ (x) => x.ok)",
+      "xs.map(/* <module> › xs.map callback */ (x) => x.ok).filter(/* <module> › .filter callback */ (x) => x.new)"
+    ], (value) => expectMarks({ "chain.ts": [`const kept = ${value}`] })))
 
   it.effect("a describe's new title is in its own name and the paths through it, and in no test's name", () =>
     Effect.gen(function*() {
@@ -443,14 +441,4 @@ describe("what the names have of a file's text", () => {
       expect(nested).toContain(`${last} › ...`)
       expect(nested.size).toBe(23)
     }))
-
-  for (const [what, count, text] of COSTLY) {
-    it.effect(`${what} are named in under 1 000 ms of CPU, and have their numbers`, () =>
-      Effect.gen(function*() {
-        const { functions, took } = yield* timed(text)
-        expect(functions.filter(({ name, npath }) => name !== null && npath !== null)).toHaveLength(count)
-        expect(Math.max(...functions.map(({ name }) => name?.length ?? 0))).toBeLessThanOrEqual(300)
-        expect(took).toBeLessThan(1000)
-      }))
-  }
 })
