@@ -255,26 +255,31 @@ export const save = (
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`
 
+/** Whether the project has an ADR at a path, or the catalog a rule with an id. */
+type Has = (name: string) => boolean
+
 /**
  * standard:baseline-unexplained warnings, one per rule with counts whose ADR is unrecorded, or recorded but
- * missing (exists says whether a recorded path names a file in the project).
+ * missing (exists says whether a recorded path names a file in the project). --save-baseline --rule refuses a rule the
+ * catalog doesn't have (isKnown), so the fix for one is to delete its counts, not to save them again.
  */
-export const unexplained = (baseline: Baseline, exists: (adr: string) => boolean): ReadonlyArray<Finding> =>
+export const unexplained = (baseline: Baseline, exists: Has, isKnown: Has = () => true): ReadonlyArray<Finding> =>
   Object.entries(normalise(baseline.counts)).flatMap(([rule, byFile]): ReadonlyArray<Finding> => {
     const adr = baseline.adrs?.[rule]
     if (adr !== undefined && exists(adr)) {
       return []
     }
     const count = plural(Object.values(byFile).reduce((sum, n) => sum + n, 0), "baselined finding")
+    const noAdr = adr === undefined ? " but no ADR" : `, but its ADR ${adr} doesn't exist`
     return [{
       engine: "standard",
       rule: "baseline-unexplained",
       file: BASELINE_FILE,
       severity: "warning",
-      message: adr === undefined
-        ? `${rule} has ${count} but no ADR.`
-        : `${rule} has ${count}, but its ADR ${adr} doesn't exist.`,
-      fix: `re-save it with --save-baseline --rule ${rule} --adr ${ADR_EXAMPLE}`
+      message: `${rule} has ${count}${isKnown(rule) ? noAdr : ", but the rule no longer exists"}.`,
+      fix: isKnown(rule)
+        ? `re-save it with --save-baseline --rule ${rule} --adr ${ADR_EXAMPLE}`
+        : `delete every ${rule} entry from ${BASELINE_FILE}: check no longer has that rule, so they cover nothing`
     }]
   })
 

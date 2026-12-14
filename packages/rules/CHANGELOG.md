@@ -26,7 +26,8 @@ The release script (`pnpm release`) refuses an engine bump with neither.
 
 Since 0.5.0. One rule is removed: `fallow:high-cyclomatic-complexity`. No rule is new or stricter and no engine moved,
 so there is nothing to baseline. The version is a minor: what `check --complexity` prints changes, and in 0.x a change
-to the CLI is one, as 0.4.0's was. Without that flag, `check` runs and prints what it did before, less the removed rule.
+to the CLI is one, as 0.4.0's was. Without that flag, `check` runs and prints what it did before, less the removed rule
+and with one message changed (below).
 
 - Removed: `fallow:high-cyclomatic-complexity`, fallow's limit of 20. oxlint's `complexity`, at 12, is now the only
   limit on cyclomatic complexity. A function over 20 was reported by both; now oxlint's finding is the only one.
@@ -50,6 +51,9 @@ to the CLI is one, as 0.4.0's was. Without that flag, `check` runs and prints wh
   no number. The JSON also has `unmatched`, how many functions only one engine has or have no `npath`. If oxlint's part
   can't be read, the list is still there, `oxlintUnavailable` gives the reason in place of `unmatched`, and so does
   stderr. Neither changes the exit code.
+- Changed message: `standard:baseline-unexplained`, for a baselined rule `check` no longer has, says that the rule no
+  longer exists and that its entries can be deleted. It used to give a `--save-baseline --rule` command that `check`
+  refuses. For every other rule the warning is unchanged.
 - Docs: `docs/complexity.md` defines `npath` and explains the new fields. The size-limits ADR says why cyclomatic
   complexity has one limit.
 

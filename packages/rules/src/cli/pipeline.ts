@@ -427,14 +427,14 @@ const inside = (adr: string): boolean => !adr.startsWith("/") && !adr.split("/")
 
 /**
  * standard:baseline-unexplained for the applied baseline: an ADR path counts only when it names a file (not a folder)
- * inside the root, as save and Stop require.
+ * inside the root, as save and Stop require. It knows the rules --save-baseline --rule accepts, those in the catalog.
  */
-const unexplainedOf = (root: string, baseline: Baseline) =>
+const unexplainedOf = (root: string, baseline: Baseline, catalog: Catalog) =>
   Effect.gen(function*() {
     const files = yield* Files
     const recorded = [...new Set(Object.values(baseline.adrs ?? {}))]
     const found = yield* Effect.filter(recorded, (adr) => inside(adr) ? files.isFile(`${root}/${adr}`) : Effect.succeed(false))
-    return unexplained(baseline, (adr) => found.includes(adr))
+    return unexplained(baseline, (adr) => found.includes(adr), (rule) => catalog.entries.has(rule))
   })
 
 /**
@@ -514,7 +514,7 @@ export const pipeline = (
     const enriched = yield* catalog.enrich(findings)
     const { baseline, saved } = yield* currentBaseline(options, enriched)
     const left = apply(enriched, baseline)
-    const explained = yield* catalog.enrich(yield* unexplainedOf(options.root, baseline))
+    const explained = yield* catalog.enrich(yield* unexplainedOf(options.root, baseline, catalog))
     const growth = options.failOnBaselineGrowth
       ? yield* catalog.enrich(yield* growthOf(options, deps, { catalog, baseline, knownBaseRef: baseRef }))
       : []

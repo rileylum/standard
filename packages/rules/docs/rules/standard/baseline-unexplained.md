@@ -29,6 +29,12 @@ to exist inside the project root; any name or extension will do. One ADR explain
 `check --save-baseline` without `--rule` keeps the ADRs already recorded for the rules that remain. If the findings
 can be fixed instead, fix them and run `check --save-baseline`, and the rule leaves the baseline with its ADR.
 
+**A rule check no longer has:** when the baseline counts a rule the standard has since removed (0.6.0 removed
+`fallow:high-cyclomatic-complexity`, say), `--save-baseline --rule` refuses its id. The warning then says that the rule
+no longer exists, and the fix is to delete every entry for it from `.standard/baseline.json` by hand: the one under
+`counts`, and the one under `adrs` if it has one. No finding has that rule, so nothing else changes. If a newer standard
+than the one installed saved the baseline, the rule isn't gone: run `pnpm install` instead.
+
 **Baselinable:** No: `standard:*` rules are never baselined.
 
 **Why:** [baselines](../../adr/baselines.md).

@@ -238,6 +238,8 @@ The baseline records the link per rule, next to the counts:
 
 One ADR explains why a rule is tolerated, and the counts say exactly where. A rule with counts but no ADR, or one
 whose ADR is gone, gets a `standard:baseline-unexplained` warning, whose fix is the command above.
+`check` refuses that command for a rule the standard has since removed; the fix there is to delete the rule's entries
+from the file by hand.
 `--save-baseline` without `--rule` (adopting a whole project) keeps the ADRs of the rules that remain.
 This repo's own baseline links each rule to `docs/adr/vendored-code.md`.
 

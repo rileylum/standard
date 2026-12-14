@@ -94,6 +94,25 @@ describe("pipeline: baseline", () => {
       })).pipe(Effect.provide(platform())))
 })
 
+describe("pipeline: a baselined rule the catalog doesn't have", () => {
+  it.effect("with no ADR, the warning says to delete it: saving it again, as another rule's says to, is refused", () =>
+    withEngine([], (d) =>
+      Effect.gen(function*() {
+        const { findings } = yield* pipeline(options(), d)
+        expect(findings.map(({ message }) => message)).toEqual(["fake:removed has 1 baselined finding, but the rule no longer exists."])
+        expect(findings[0]?.fix).toContain("delete every fake:removed entry from .standard/baseline.json")
+        const again = options({ saveBaseline: true, rule: Option.some("fake:removed"), adr: Option.some(ADR) })
+        expect((yield* Effect.flip(pipeline(again, d)))._tag).toBe("SaveRefused")
+      })).pipe(
+        Effect.provide(platform({
+          files: {
+            [`${ROOT}/${ADR}`]: "# why\n",
+            [`${ROOT}/${BASELINE_FILE}`]: encode({ version: 1, counts: { "fake:removed": { "src/a.ts": 1 } } })
+          }
+        }))
+      ))
+})
+
 describe("pipeline: --save-baseline", () => {
   it.effect("--save-baseline that stops on the growth check's missing merge-base writes no baseline", () =>
     withEngine([finding("warning", "src/a.ts", 1)], (d) =>
