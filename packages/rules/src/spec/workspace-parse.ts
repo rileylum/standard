@@ -18,9 +18,13 @@ const BRACKETS: ReadonlyMap<string, number> = new Map([["[", 1], ["{", 1], ["]",
 
 /**
  * The line of the bracket that leaves more than MAX_FLOW_DEPTH flow lists and mappings open, if one does. The parser keeps
- * about 1 KB for each, to the end of the file, before any of it is refused: 1 MB of [ took 1 GB, and 1.6 GB with a new
- * line every 100. One counts until it is closed, even when a line that isn't indented has ended it, since the parser keeps
- * that one too.
+ * 1 KB or more for each, to the end of the file, before any of it is refused: 1 MB of [ took 1 GB, and 1 MB of keys that
+ * each open 100 took 1.6 GB.
+ *
+ * One that is never closed counts to the end of the file. To the parser it ends, with an error, at the first line that isn't
+ * indented enough, such as the next key, but it stays in memory. So a broken file can be refused here though nothing in it
+ * is nested deep, and then not with the parser's error: 1 001 lines of kN: [a are too deep at the last one, where the parser
+ * would say at line 2 that the list has no ]. No valid file leaves one open.
  *
  * The brackets are tokens of the parser's own lexer, so one in quotes, a comment or a block of text (| or >) doesn't count.
  * Where those start depends on all that comes before: a scan that looked for quotes itself would take the one in it's for

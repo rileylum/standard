@@ -17,6 +17,8 @@ const linesOf = (count: number, line: (n: number) => string) => Array.from({ len
 
 const LONG = `x: ${"a".repeat(1_000_000)}`
 const DEEP = `x: ${"[".repeat(5000)}${"]".repeat(5000)}`
+/** As deep in block lists: check parses it, since no flow list is open, and the parser runs out of stack. */
+const DEEP_BLOCKS = `x:\n  ${"- ".repeat(5000)}1`
 const ORDERED = ["x: !!omap", ...linesOf(10_001, (n) => `  - k${n}: v`)].join("\n")
 const ALIASES = ["a: &a 1", "x:", ...linesOf(10_001, () => "  - *a")].join("\n")
 /** 1 000 keys, merged into 501 mappings and from each into overrides:, so 1 002 000 keys brought in. */
@@ -66,10 +68,12 @@ describe("standard:unreadable-workspace's fixes", () => {
     ])
   })
 
-  it("a file nested too deep ran check out of stack, which isn't a cost or a fixed depth, and does the same to pnpm", () => {
+  it("a file nested too deep has one fix for both causes, too many lists open and no stack left; neither is called a cost", () => {
     const [fix, ...others] = fixesOf(DEEP)
     expect(others).toEqual([])
-    expect(fix).toContain("a few hundred levels at most; check ran out of stack, at a depth that depends on where it runs")
+    expect(fixesOf(DEEP_BLOCKS)).toEqual([fix])
+    expect(fix).toContain("a few hundred levels at most; they are nested deeper than check reads. It refuses more than 1 000 flow")
+    expect(fix).toContain("open at once, and can run out of stack at fewer levels, depending on where it runs")
     expect(fix).toContain("about 1 650 to 2 250 levels depending on how they are written, and then runs out of stack too")
     expect(fix).toContain("(flow lists at about 1 650)")
     expect(fix).not.toContain("costly")

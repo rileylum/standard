@@ -353,9 +353,10 @@ const LIMIT_FIXES: ReadonlyMap<string | undefined, (file: string) => string> = n
   [TOO_LONG, (file: string) =>
     `Keep ${file} to 1 000 000 characters at most; pnpm reads longer files, but check refuses them as too costly to read.`],
   [TOO_DEEP, (file: string) =>
-    `Nest the lists and mappings in ${file} less deep, a few hundred levels at most; check ran out of stack, at a depth ` +
-    `that depends on where it runs. pnpm reads deeper files, about 1 650 to 2 250 levels depending on how they are ` +
-    `written, and then runs out of stack too (flow lists at about 1 650).`],
+    `Nest the lists and mappings in ${file} less deep, a few hundred levels at most; they are nested deeper than check ` +
+    `reads. It refuses more than 1 000 flow lists and mappings open at once, and can run out of stack at fewer levels, ` +
+    `depending on where it runs. pnpm reads deeper files, about 1 650 to 2 250 levels depending on how they are written, ` +
+    `and then runs out of stack too (flow lists at about 1 650).`],
   [TOO_MANY_ORDERED, (file: string) =>
     `Keep the ordered maps in ${file} to 10 000 entries in total, or write them as plain mappings; pnpm reads the file, ` +
     `but check refuses it as too costly to read.`],

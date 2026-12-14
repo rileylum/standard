@@ -107,7 +107,8 @@ export const TOO_MANY_MERGED = "its merge keys bring in more than 1 000 000 keys
 /**
  * The longest file check parses, in characters (UTF-16 code units, as a string's length counts them). A parse's time and
  * memory grow with the text, so this bounds them, whatever the file holds: of the files tooDeepAt lets by, the worst
- * measured take nearly 3 s of CPU, or 900 MB, at this length. It is far more than a project writes; pnpm has no such limit.
+ * measured take nearly 5 s of CPU, garbage collection included, or 950 MB, at this length. It is far more than a project
+ * writes; pnpm has no such limit.
  */
 const MAX_WORKSPACE_LENGTH = 1_000_000
 
