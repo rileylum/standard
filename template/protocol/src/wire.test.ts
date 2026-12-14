@@ -1,12 +1,25 @@
 import { describe, expect, it } from "@effect/vitest"
-import { Arbitrary, Context, Effect, Exit, Formatter, Option, Predicate, Result, Schema, SchemaAST } from "effect"
+import {
+  Arbitrary,
+  Context,
+  Effect,
+  Equal,
+  Exit,
+  Formatter,
+  Option,
+  Predicate,
+  Result,
+  Schema,
+  SchemaAST
+} from "effect"
 import { Rpc, RpcMiddleware, RpcSchema } from "effect/rpc"
 
 /**
  * Every Schema index.ts exports, and every payload, success and error of the RPCs it exports, survives the wire for
  * generated values. So does each RPC's whole response, its exit: the success, the errors, its middleware's errors and
- * the defects, as one Schema. Each of those errors also has a test of its own, sent in that exit. Schemas and RPCs are
- * found at run time, so a new one is covered as soon as it is exported.
+ * the defects, as one Schema. Each of those errors also has a test of its own, sent in that exit; one that is a union
+ * has a test for each member instead. Schemas and RPCs are found at run time, so a new one is covered as soon as it is
+ * exported.
  */
 
 /**
@@ -17,6 +30,9 @@ import { Rpc, RpcMiddleware, RpcSchema } from "effect/rpc"
 const Protocol = await import("./index.ts")
 
 type WireSchema = Schema.Codec<unknown, unknown>
+
+/** An RPC's exit; error is the union of every error it can carry. */
+type ExitSchema = Schema.Codec<Exit.Exit<unknown, unknown>, unknown> & { readonly error: Schema.Constraint }
 
 /** A Schema that generated values are made of, and what a message calls it. */
 interface Part {
@@ -31,7 +47,7 @@ interface Found {
   /** What that Schema is made of: if it can't generate values, the message names the parts to annotate. */
   readonly parts: ReadonlyArray<Part>
   /** The exit to send each value in, as its error; on its own if absent. */
-  readonly exit?: Schema.Codec<Exit.Exit<unknown, unknown>, unknown>
+  readonly exit?: ExitSchema
   /** The parse options to encode and decode with; effect's defaults if absent. */
   readonly options?: SchemaAST.ParseOptions
   /** How many generated values to try; effect's default, 100, if absent. */
@@ -61,6 +77,38 @@ const found = (name: string, schema: Schema.Top, called = "it"): ReadonlyArray<F
   return isWireSchema(schema) && !SchemaAST.isNever(schema.ast) ? [{ name, schema, parts: [{ called, schema }] }] : []
 }
 
+/** A Schema that is no union, and its place in the one it was taken from: "" if that is itself, or [1], or [1][0]. */
+interface Member {
+  readonly place: string
+  readonly schema: Schema.Top
+}
+
+/**
+ * A union's members, each union among them split in turn; any other Schema is its own only member. A member's place
+ * ends with its class's name, if it has one. The union's checks go with each member, so none has a value they refuse.
+ */
+const membersOf = (ast: SchemaAST.AST, place = ""): ReadonlyArray<Member> => {
+  if (SchemaAST.isSuspend(ast)) {
+    return membersOf(ast.thunk(), place)
+  }
+  if (!SchemaAST.isUnion(ast)) {
+    const identifier = SchemaAST.resolveIdentifier(ast)
+    const named = place === "" || identifier === undefined ? place : `${place} (${identifier})`
+    return [{ place: named, schema: Schema.make<Schema.Top>(ast) }]
+  }
+  const { checks, types } = ast
+  const members = types.flatMap((type, index) => membersOf(type, `${place}[${index}]`))
+  return checks === undefined
+    ? members
+    : members.map((member) => ({ ...member, schema: member.schema.check(...checks) }))
+}
+
+/** An error that an exit can carry, under its name; if it is a union, each member, under that name and its place. */
+const errorOf = (name: string, error: Schema.Top, called: string): ReadonlyArray<Found> =>
+  membersOf(error.ast).flatMap(({ place, schema }) =>
+    found(`${name}${place}`, schema, place === "" ? called : `member ${place} of ${called}`)
+  )
+
 /** Each distinct RPC once, under its own export's name or its group's export and its tag, whichever comes first. */
 const rpcsOf = (exported: ReadonlyArray<readonly [string, unknown]>): ReadonlyArray<FoundRpc> => {
   const all = exported.flatMap(([name, value]): ReadonlyArray<FoundRpc> => {
@@ -87,19 +135,30 @@ const schemasOf = (exported: ReadonlyArray<readonly [string, unknown]>): Readonl
   return all.filter(({ schema }, index) => all.findIndex((other) => other.schema === schema) === index)
 }
 
-/** An RPC's payload again, under the RPC's own parse options, if it sets any: its Schema's test doesn't use them. */
-const payloadOf = ({ name, rpc }: FoundRpc): ReadonlyArray<Found> => {
+/**
+ * What an RPC sends outside its exit (its payload and its stream's chunks) under the RPC's own parse options, if it
+ * sets any: the tests of their Schemas don't use them. A chunk is a non-empty array of the stream's elements.
+ */
+const underOptions = ({ name, rpc }: FoundRpc): ReadonlyArray<Found> => {
   const options = Context.get(rpc.annotations, Rpc.ParseOptions)
+  if (options === Rpc.ParseOptions.defaultValue()) {
+    return []
+  }
   const payload = found(`${name}.payload under its parse options`, rpc.payloadSchema, "the RPC's payload")
-  return options === Rpc.ParseOptions.defaultValue() ? [] : payload.map((sent) => ({ ...sent, options }))
+  const elements = RpcSchema.isStreamSchema(rpc.successSchema)
+    ? found(`${name}.success.stream under its parse options`, rpc.successSchema.success, "the RPC's stream element")
+    : []
+  const chunks = elements.map((element) => ({ ...element, schema: Schema.NonEmptyArray(element.schema) }))
+  return [...payload, ...chunks].map((sent) => ({ ...sent, options }))
 }
 
 /**
  * An RPC's exit, as the server encodes it and the client decodes it, both under the RPC's own parse options, and then
  * each error it can carry, sent in that exit. The errors are one union there, so one can come back as another, or
  * without some of its fields, though each survives on its own. The exit's test can miss that, because it generates and
- * compares an error by the whole union; the error's own test does both by that error's Schema. Few of an exit's values
- * show such a fault: 100 runs missed Shadowed's, below, for 1 seed in 1 000, and 200 runs for none of 20 000.
+ * compares an error by the whole union; the error's own test does both by that error's Schema. A union among the errors
+ * would miss it the same way, so each of its members has the test. Few of an exit's values show such a fault: 100 runs
+ * missed Shadowed's, below, for 1 seed in 1 000, and 200 runs for none of 20 000.
  */
 const exitOf = ({ name, rpc }: FoundRpc): ReadonlyArray<Found> => {
   const exit = Rpc.exitSchema(rpc)
@@ -108,12 +167,12 @@ const exitOf = ({ name, rpc }: FoundRpc): ReadonlyArray<Found> => {
   }
   const sent = { options: Context.get(rpc.annotations, Rpc.ParseOptions), runs: 200 }
   const errors = [
-    ...found(`${name}.exit.error`, rpc.errorSchema, "the RPC's error"),
+    ...errorOf(`${name}.exit.error`, rpc.errorSchema, "the RPC's error"),
     ...(RpcSchema.isStreamSchema(rpc.successSchema)
-      ? found(`${name}.exit.streamError`, rpc.successSchema.error, "the RPC's stream error")
+      ? errorOf(`${name}.exit.streamError`, rpc.successSchema.error, "the RPC's stream error")
       : []),
     ...[...rpc.middlewares].flatMap(({ error, key }) =>
-      found(`${name}.exit.middleware.${key}`, error, `the error of the RPC's middleware ${key}`)
+      errorOf(`${name}.exit.middleware.${key}`, error, `the error of the RPC's middleware ${key}`)
     )
   ]
   const parts = [
@@ -147,19 +206,39 @@ const comesBackAs = <A>({ exit, options, schema }: Found, value: A) =>
       Effect.map((back) => Option.getOrElse(Exit.findErrorOption(back), () => back))
     )
 
+/** The Schema class that a value is an instance of, such as a Schema.TaggedError; undefined if it is of none. */
+const classOf = <A>(value: A) =>
+  Predicate.hasProperty(value, "constructor") && Schema.isSchema(value.constructor) ? value.constructor : undefined
+
+/**
+ * What a Schema's own equivalence or formatter gives, or what effect's general one does if it throws. Both look for a
+ * value's member of a union with a guard that can't wait, so they throw if effect validates a member asynchronously.
+ */
+const bySchema = <A>(own: () => A, general: () => A): A => Result.getOrElse(Result.try(own), general)
+
+/** A value as a failure prints it: by its Schema, because Formatter prints an error's name and none of its fields. */
+const printed = <A>(schema: Schema.Constraint, value: A): string =>
+  bySchema(() => Schema.toFormatter(schema)(value), () => Formatter.format(value))
+
 /**
  * The property every test here checks, the calibration's too: a value comes back from the wire as it was. What came
  * back must also be a value of the Schema, because toEquivalence takes that for granted: it finds a value equal to the
- * same one without a required field.
+ * same one without a required field. And an instance of a class must come back as one of the same class, because effect
+ * takes two classes with one identifier (a Schema.TaggedError's is its tag) for the same.
  */
 const survives = <A>(sent: Found, value: A) =>
-  comesBackAs(sent, value).pipe(
-    Effect.filterOrFail(
-      (back) => Schema.is(sent.schema)(back) && Schema.toEquivalence(sent.schema)(value, back),
-      (back) => `came back as ${Formatter.format(back)}`
-    ),
-    Effect.as(true)
-  )
+  Effect.gen(function*() {
+    const back = yield* comesBackAs(sent, value)
+    const valid = yield* Effect.isSuccess(Schema.decodeUnknownEffect(Schema.toType(sent.schema), sent.options)(back))
+    const equal = valid &&
+      bySchema(() => Schema.toEquivalence(sent.schema)(value, back), () => Equal.equals(value, back))
+    const ofClass = classOf(value)
+    if (equal && (ofClass === undefined || classOf(back) === ofClass)) {
+      return true
+    }
+    const changed = `${printed(sent.schema, value)} came back as ${printed(sent.exit?.error ?? sent.schema, back)}`
+    return yield* Effect.fail(equal ? `${changed}, an instance of another class` : changed)
+  })
 
 const roundTrips = (sent: Found): void => {
   const title = `${sent.name} round-trips over the wire`
@@ -187,7 +266,7 @@ const roundTrips = (sent: Found): void => {
 
 describe("the protocol's wire shapes", () => {
   const exported = Object.entries(Protocol)
-  const all = [...schemasOf(exported), ...rpcsOf(exported).flatMap((rpc) => [...payloadOf(rpc), ...exitOf(rpc)])]
+  const all = [...schemasOf(exported), ...rpcsOf(exported).flatMap((rpc) => [...underOptions(rpc), ...exitOf(rpc)])]
   all.forEach(roundTrips)
   if (all.length === 0) {
     it.skip("no Schema exported yet", () => {})
@@ -208,25 +287,31 @@ const checkExit = (rpc: Rpc.Any) =>
     )).pipe(Effect.map(Object.fromEntries))
 
 /**
- * Proves that the tests of an exit can fail, on three RPCs that only this file has. Two are broken on purpose.
+ * Proves that the tests of an exit can fail, on four RPCs that only this file has. Three are broken on purpose.
  * Shadowed's own error is a number sent as a string and its middleware's is a string, so the middleware's "403" comes
- * back as the number 403. Overlap's middleware's error has the one field of Overlap's own error and a reason too, so
- * it goes out as Overlap's own, and the reason is lost. Sound's two errors can't be taken for one another.
+ * back as the number 403. Overlap's own error is also a member of its middleware's, whose other member has a reason
+ * too: that one goes out as Overlap's own, and the reason is lost. Twins' errors are two classes with one tag, so its
+ * middleware's comes back as its own. Sound's two errors can't be taken for one another.
  */
 describe("the wire test's calibration", () => {
   class Auth extends RpcMiddleware.Service<Auth>()("Auth", { error: Schema.String }) {}
-  class Quota extends RpcMiddleware.Service<Quota>()("Quota", {
-    error: Schema.Struct({ code: Schema.String, reason: Schema.String })
-  }) {}
+  const Short = Schema.Struct({ code: Schema.String })
+  const Long = Schema.Struct({ code: Schema.String, reason: Schema.String })
+  class Quota extends RpcMiddleware.Service<Quota>()("Quota", { error: Schema.Union([Long, Short]) }) {}
+  class Refused extends Schema.TaggedError<Refused>()("Refused", {}) {}
+  class Expired extends Schema.TaggedError<Expired>()("Refused", {}) {}
+  class Session extends RpcMiddleware.Service<Session>()("Session", { error: Expired }) {}
   const Sound = Rpc.make("Sound", {
     error: Schema.Struct({ _tag: Schema.Literal("Refused"), reason: Schema.String })
   }).middleware(Auth)
   const Shadowed = Rpc.make("Shadowed", { error: Schema.FiniteFromString }).middleware(Auth)
-  const Overlap = Rpc.make("Overlap", { error: Schema.Struct({ code: Schema.String }) }).middleware(Quota)
+  const Overlap = Rpc.make("Overlap", { error: Short }).middleware(Quota)
+  const Twins = Rpc.make("Twins", { error: Refused }).middleware(Session)
 
   /** Printed with a failure below: nothing in the protocol can cause one. */
   const ownRpc = "only wire.test.ts has this RPC: if an effect update changed its result, fix the RPC, not the protocol"
   const changed = expect.stringContaining("came back as")
+  const ofAnotherClass = expect.stringContaining("an instance of another class")
 
   it.effect("an RPC whose errors survive the wire passes", () =>
     Effect.gen(function*() {
@@ -248,6 +333,11 @@ describe("the wire test's calibration", () => {
 
   it.effect("an RPC whose error union drops a field of one member fails", () =>
     Effect.gen(function*() {
-      expect(yield* checkExit(Overlap), ownRpc).toMatchObject({ "Overlap.exit.middleware.Quota": changed })
+      expect(yield* checkExit(Overlap), ownRpc).toMatchObject({ "Overlap.exit.middleware.Quota[0]": changed })
+    }))
+
+  it.effect("an RPC with two error classes of one tag fails", () =>
+    Effect.gen(function*() {
+      expect(yield* checkExit(Twins), ownRpc).toMatchObject({ "Twins.exit.middleware.Session": ofAnotherClass })
     }))
 })

@@ -121,8 +121,12 @@ What happens:
 - `protocol/src/wire.test.ts` round-trips every Schema `protocol/src/index.ts` exports, RPC payloads, successes and
   errors included, and each RPC's whole response (its exit: success, errors, middleware errors and defects), under the
   RPC's parse options, through the JSON wire. Each error an RPC's response can carry also has a test of its own, sent in
-  that response: `<rpc>.exit.error`, `<rpc>.exit.streamError` and `<rpc>.exit.middleware.<key>`. An RPC that sets
-  `Rpc.ParseOptions` has one more test, of its payload under them. A new Schema or RPC needs nothing added to it.
+  that response: `<rpc>.exit.error`, `<rpc>.exit.streamError` and `<rpc>.exit.middleware.<key>`. One that is a union has
+  a test for each member instead, such as `<rpc>.exit.error[0] (NotFound)`. An RPC that sets `Rpc.ParseOptions` also has
+  tests of its payload and its stream's chunks under them. A new Schema or RPC needs nothing added to it.
+  When a test says that one value `came back as` another, that other value is what the receiver gets. In an `.exit`
+  test, that is usually because the RPC's errors and its middleware's are one union there, and one was taken for
+  another: give each error its own `_tag`. Fix the Schemas, not the test.
 - `apps/server/src/hello/` handles it (`HelloLive`), tested through its `index.ts`.
 - `apps/ui/src/hello/` calls it through `HelloClient` in `apps/ui/src/platform/` and renders the greeting with
   the kit in `apps/ui/src/shared/ui/`. Its test uses `HelloClientTest` from `apps/ui/src/platform/testing/`.

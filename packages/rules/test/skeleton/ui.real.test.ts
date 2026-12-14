@@ -116,17 +116,17 @@ layer(Layer.provideMerge(Project.layer, realLayer), { timeout: "5 minutes", excl
       expect(run.code).toBe(0)
     }), 120_000)
 
-  it.effect("pnpm test → exit 0, run once, all 24 tests run (CODEX_SANDBOX_NETWORK_DISABLED scrubbed)", () =>
+  it.effect("pnpm test → exit 0, run once, all 25 tests run (CODEX_SANDBOX_NETWORK_DISABLED scrubbed)", () =>
     Effect.gen(function*() {
       const run = yield* runOnce("pnpm", ["test"], yield* Project)
-      expect(testsLine(run.stdout)).toBe("Tests  24 passed (24)")
+      expect(testsLine(run.stdout)).toBe("Tests  25 passed (25)")
       expect(run.code).toBe(0)
     }), 120_000)
 
   it.effect("pnpm test with CODEX_SANDBOX_NETWORK_DISABLED=1 (Codex's sandbox) → the 7 socket tests skip, exit 0", () =>
     Effect.gen(function*() {
       const run = yield* runOnce("pnpm", ["test"], yield* Project, { CODEX_SANDBOX_NETWORK_DISABLED: "1" })
-      expect(testsLine(run.stdout)).toBe("Tests  17 passed | 7 skipped (24)")
+      expect(testsLine(run.stdout)).toBe("Tests  18 passed | 7 skipped (25)")
       expect(run.code).toBe(0)
     }), 120_000)
 
