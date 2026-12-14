@@ -3,7 +3,7 @@ import { isAlias, isCollection, isDocument, isMap, isNode, isPair, isScalar, isS
 import type { Alias, CST, Document, Node, Pair, YAMLMap, YAMLParseError, YAMLSeq } from "yaml"
 import { overriddenName } from "./overrides.ts"
 import type { Override } from "./overrides.ts"
-import { documentOf } from "./workspace-parse.ts"
+import { documentOf, tooDeepAt } from "./workspace-parse.ts"
 
 /**
  * What check reads from a pnpm-workspace.yaml: its packages: globs and its overrides, with the lines they are written
@@ -106,8 +106,8 @@ export const TOO_MANY_MERGED = "its merge keys bring in more than 1 000 000 keys
 
 /**
  * The longest file check parses, in characters (UTF-16 code units, as a string's length counts them). A parse's time and
- * memory grow with the text, so this bounds them, whatever the file holds: the worst files measured take about 2 s of CPU
- * and 1 GB at this length. It is far more than a project writes; pnpm has no such limit.
+ * memory grow with the text, so this bounds them, whatever the file holds: of the files tooDeepAt lets by, the worst
+ * measured take nearly 3 s of CPU, or 900 MB, at this length. It is far more than a project writes; pnpm has no such limit.
  */
 const MAX_WORKSPACE_LENGTH = 1_000_000
 
@@ -126,10 +126,9 @@ interface Problem {
 
 const isProblem = (read: object): read is Problem => "kind" in read
 
-const entryAt = (source: Text, offset: number | undefined): Unreadable => {
-  const line = lineAt(source, offset)
-  return { line, text: (source.lines[line - 1] ?? "").trim(), scope: "entry" }
-}
+const entryOn = ({ lines }: Text, line: number): Unreadable => ({ line, text: (lines[line - 1] ?? "").trim(), scope: "entry" })
+
+const entryAt = (source: Text, offset: number | undefined): Unreadable => entryOn(source, lineAt(source, offset))
 
 const unreadableAt = (source: Text, scope: "packages" | "document", { offset, reason, kind }: Problem): Unreadable =>
   ({ ...entryAt(source, offset), scope, reason, kind })
@@ -535,7 +534,10 @@ const aliasProblem = (source: Source): Problem | undefined =>
   source.merges.map((pair) => mergeProblem(source, pair)).find((problem) => problem !== undefined) ??
   source.ordered.map((seq) => orderedMapProblem(source, seq)).find((problem) => problem !== undefined)
 
-/** The reason a file is refused when the parser, or a walk over what it read, runs out of stack. */
+/**
+ * The reason a file is refused when the parser, or a walk over what it read, runs out of stack, or when tooDeepAt finds too
+ * many flow lists and mappings open to parse it.
+ */
 export const TOO_DEEP = "it is nested too deep to read"
 
 /**
@@ -621,8 +623,10 @@ const contentsOf = (text: string, read: Text): Workspace => {
  * and overrides are still read; overrides: that isn't a mapping, or an override whose key isn't a name or whose value
  * isn't a string, is an unreadable entry. An empty packages: (null or "") or an empty or falsy overrides: is absent, as
  * pnpm reads it. A lone CR ends a line, as pnpm reads it. Reading takes time in line with the file's size, whatever its
- * shape. A file over MAX_WORKSPACE_LENGTH characters isn't parsed: it is the whole document unreadable, on line 1. Under
- * that, the parser's errors carry no stack traces, so a file full of them costs not much more than a valid one.
+ * shape. A file over MAX_WORKSPACE_LENGTH characters isn't parsed: it is the whole document unreadable, on line 1. Nor is
+ * one with more flow lists and mappings open at once than tooDeepAt allows: that is at the line of the bracket too many.
+ * Any other is parsed, and the parser's errors carry no stack traces, so a file full of them costs not much more than a
+ * valid one.
  */
 export const workspace = (written: string): Workspace => {
   if (written.length > MAX_WORKSPACE_LENGTH) {
@@ -631,6 +635,12 @@ export const workspace = (written: string): Workspace => {
   }
   const text = written.replaceAll(/\r(?!\n)/gu, "\n")
   const read: Text = { lines: text.replace(/^﻿/u, "").split(/\r?\n/u), counter: new LineCounter() }
+  const deep = tooDeepAt(text)
+  if (deep !== undefined) {
+    // By its line, since the counter gets its lines from the parser, which doesn't run.
+    const refusal: Unreadable = { ...entryOn(read, deep), scope: "document", reason: TOO_DEEP, kind: "parse" }
+    return { packages: [], overrides: [], unreadable: [refusal] }
+  }
   try {
     return contentsOf(text, read)
   } catch (error) {

@@ -32,13 +32,16 @@ which 0.6.0 read and pnpm reads. That is far more than a project writes. If `che
 - Check: a `pnpm-workspace.yaml` full of YAML errors no longer takes gigabytes of memory or crashes `check`. The parser
   makes an error for each thing wrong in the file, up to one for every character, and each carried a stack trace that
   nothing reads. Now none does: 1 MB of `]` takes about 500 MB of memory and 2 s of CPU, where it took 1.4 GB and over
-  5 s. 1.75 MB of it ran Node out of memory, and is now past the limit, so it is refused before it is parsed. What
-  `check` reports for a file within the limit is the same as before.
+  5 s. 1.75 MB of it ran Node out of memory, and is now past the limit, so it is refused before it is parsed.
+- Check: nor does one full of lists that are never closed. The parser keeps about 1 KB for each, to the end of the file:
+  1 MB of `[` took 1 GB of memory, and with a new line every 1 000 it ran Node out of memory. Now a file with more than
+  1 000 flow lists and mappings (`[…]` and `{…}`) open at once is refused before it is parsed, as nested too deep, at the
+  line of the bracket too many. `check` couldn't read a valid file that deep before either: its parser runs out of stack
+  at about 800. What `check` reports for any other file of up to 1 000 000 characters is the same as before.
 - Check: the same goes for the base ref's `pnpm-workspace.yaml`, which `--fail-on-baseline-growth` can read. When that
-  one is past the limit, the growth check does what it does for any it can't read: no rule counts as new, every count
+  one is past either limit, the growth check does what it does for any it can't read: no rule counts as new, every count
   that rose is an error, and one `standard:baseline-growth` warning says so.
-- Docs: the rule's doc gives the limit, and what reading a file that isn't valid YAML costs at most: about 2 s of CPU and
-  1 GB of memory.
+- Docs: the rule's doc gives both limits, and what reading a file costs at most: about 3 s of CPU and 900 MB of memory.
 
 ## 0.6.0 — 2026-12-14
 

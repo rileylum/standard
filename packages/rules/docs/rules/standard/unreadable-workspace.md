@@ -40,12 +40,12 @@ those, `false`, `0` or `.nan`; pnpm refuses `packages: false` and `packages: 0`,
 key is a list or mapping or whose value isn't a string, or an `overrides:` that isn't a mapping, is
 `standard:unpinned-dependency` at its line, not this rule.
 
-**Limits:** reading takes time in proportion to the file's size, whatever its shape. A 1 MB file of dense YAML takes
-about 1 to 1.5 s of CPU per read, nearly all of it in the parser. One that isn't valid YAML can take about 2 s, and up
-to about 1 GB of memory: the parser reads on past the first error, and the worst files have an error or an open bracket
-at nearly every character. `check` reads the file once a run, and `--fail-on-baseline-growth` can read the base ref's
-copy too. There is no limit on the number of keys, but there is one on the file's length, which bounds all of this,
-three on what would take longer than that, and one on depth:
+**Limits:** reading takes time and memory in proportion to the file's size, whatever its shape. A 1 MB file of dense YAML
+takes about 1 to 2 s of CPU per read, nearly all of it in the `yaml` package, and up to about 900 MB of memory. One that
+isn't valid YAML takes no more memory, but up to about 3 s: the parser reads on past the first error, and the worst
+files are full of them. `check` reads the file once a run, and `--fail-on-baseline-growth` can read the base ref's copy
+too. There is no limit on the number of keys, but there is one on the file's length, which bounds all of this, four on
+what would take more time or memory than that, and one on depth:
 
 - **1 000 000 characters** (UTF-16 code units, not bytes). A longer file isn't parsed at all: it is refused on line 1,
   whatever it holds. pnpm has no such limit.
@@ -56,6 +56,10 @@ three on what would take longer than that, and one on depth:
   keys once each. pnpm copies them too, so it reads such a file slowly.
 - **10 000 entries in ordered maps** (`!!omap` and `!!pairs`), all those in the file together, because the parser
   compares each key of an `!!omap` with every one before it. One `!!omap` of 10 000 entries can take about 1.5 s by itself.
+- **1 000 flow lists and mappings** (`[…]` and `{…}`) open at once. A file with more isn't parsed: it is refused as nested
+  too deep, at the line of the bracket too many. One that is never closed counts to the end of the file, because the
+  parser keeps it in memory until then: 1 MB of `[` would take 1 GB or more. `check` can't read a valid file nested that
+  deep anyway (see depth, below).
 - **Depth**: when the parser runs out of stack, the file is refused as nested too deep. That isn't a fixed number of
   levels: it depends on where `check` runs, how much stack is left there and how the lists and mappings are written. It
   can happen from about 750 levels, and a file can be refused at one depth and read at a slightly greater one, so

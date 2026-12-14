@@ -1,10 +1,46 @@
-import { Document, parseDocument } from "yaml"
+import { Document, Lexer, parseDocument } from "yaml"
 import type { CollectionTag, LineCounter } from "yaml"
 
 /**
- * How the yaml package parses a pnpm-workspace.yaml for check: its options, its ordered maps held to a limit, and its
- * errors without stack traces. workspace.ts reads what the document holds.
+ * How the yaml package parses a pnpm-workspace.yaml for check: its options, its ordered maps held to a limit, its errors
+ * without stack traces, and the files it isn't given, for the flow lists and mappings open in them. workspace.ts reads what
+ * the document holds.
  */
+
+/**
+ * The flow lists and mappings ([…] and {…}) that may be open at once in a file check parses. The parser runs out of stack
+ * at about 800 the way check runs it, so this refuses no valid file that check would read.
+ */
+const MAX_FLOW_DEPTH = 1000
+
+/** What a bracket adds to how many flow lists and mappings are open. */
+const BRACKETS: ReadonlyMap<string, number> = new Map([["[", 1], ["{", 1], ["]", -1], ["}", -1]])
+
+/**
+ * The line of the bracket that leaves more than MAX_FLOW_DEPTH flow lists and mappings open, if one does. The parser keeps
+ * about 1 KB for each, to the end of the file, before any of it is refused: 1 MB of [ took 1 GB, and 1.6 GB with a new
+ * line every 100. One counts until it is closed, even when a line that isn't indented has ended it, since the parser keeps
+ * that one too.
+ *
+ * The brackets are tokens of the parser's own lexer, so one in quotes, a comment or a block of text (| or >) doesn't count.
+ * Where those start depends on all that comes before: a scan that looked for quotes itself would take the one in it's for
+ * the start of quoted text, and miss every bracket after it.
+ */
+export const tooDeepAt = (text: string): number | undefined => {
+  // Nearly every file has fewer brackets than that, and the lexer takes about 0.25 s for 1 000 000 characters.
+  if ((text.match(/[[{]/gu)?.length ?? 0) <= MAX_FLOW_DEPTH) {
+    return undefined
+  }
+  let [open, line] = [0, 1]
+  for (const token of new Lexer().lex(text)) {
+    open = Math.max(0, open + (BRACKETS.get(token) ?? 0))
+    if (open > MAX_FLOW_DEPTH) {
+      return line
+    }
+    line += token.split("\n").length - 1
+  }
+  return undefined
+}
 
 /**
  * The entries of a file's ordered maps (!!omap and !!pairs) taken together: the yaml package compares each key of an
