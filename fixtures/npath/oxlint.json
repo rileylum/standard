@@ -1,0 +1,6 @@
+{
+  "plugins": [],
+  "categories": { "correctness": "off" },
+  "jsPlugins": [{ "name": "standard", "specifier": "../../packages/rules/oxlint/plugins/standard/index.js" }],
+  "rules": { "standard/npath": "warn" }
+}
