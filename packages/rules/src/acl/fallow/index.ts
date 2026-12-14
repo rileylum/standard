@@ -90,7 +90,6 @@ const HealthFinding = Schema.Struct({
   line: Schema.Int,
   col: Schema.Int,
   exceeded: Schema.Literals(["cyclomatic", "cognitive", "both", "crap", "cyclomatic_crap", "cognitive_crap", "all", "file_lines"]),
-  cyclomatic: Schema.optionalKey(Schema.Int),
   cognitive: Schema.optionalKey(Schema.Int),
   effective_severity: Schema.optionalKey(FallowSeverity)
 })
@@ -276,22 +275,23 @@ const checkFindings = (key: CheckKey, items: ReadonlyArray<CheckItem>): Readonly
   })
 }
 
-type HealthRule = "high-cyclomatic-complexity" | "high-cognitive-complexity" | "long-file"
+type HealthRule = "high-cognitive-complexity" | "long-file"
 
-/** The rules a health finding breaks. CRAP is off in fallow/base.json, though fallow still names it in `exceeded`. */
+/**
+ * The rules a health finding breaks. fallow also names limits in `exceeded` that check doesn't report: cyclomatic, which
+ * is oxlint's alone (its complexity rule, at a lower limit), and CRAP, which is off in fallow/base.json.
+ */
 const healthRules = (exceeded: HealthFinding["exceeded"]): ReadonlyArray<HealthRule> => {
   switch (exceeded) {
-    case "cyclomatic":
-    case "cyclomatic_crap":
-      return ["high-cyclomatic-complexity"]
     case "cognitive":
     case "cognitive_crap":
-      return ["high-cognitive-complexity"]
     case "both":
     case "all":
-      return ["high-cyclomatic-complexity", "high-cognitive-complexity"]
+      return ["high-cognitive-complexity"]
     case "file_lines":
       return ["long-file"]
+    case "cyclomatic":
+    case "cyclomatic_crap":
     case "crap":
       return []
   }
@@ -302,8 +302,6 @@ const healthMessage = (finding: HealthFinding, rule: HealthRule): string => {
   switch (rule) {
     case "high-cognitive-complexity":
       return `${subject} has cognitive complexity ${finding.cognitive ?? "above the limit"}; the limit is 15.`
-    case "high-cyclomatic-complexity":
-      return `${subject} has cyclomatic complexity ${finding.cyclomatic ?? "above the limit"}; the limit is 20.`
     case "long-file":
       return "The file is longer than fallow's file-length limit."
   }

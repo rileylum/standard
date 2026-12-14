@@ -163,7 +163,14 @@ describe("acl/fallow decode on recordings: messages and fixes", () => {
     Effect.gen(function*() {
       expect(yield* healthRules("cognitive_crap")).toEqual(["fallow:high-cognitive-complexity"])
       expect(yield* healthRules("crap")).toEqual([])
-      expect(yield* healthRules("all")).toEqual(["fallow:high-cognitive-complexity", "fallow:high-cyclomatic-complexity"])
+    }))
+
+  it.effect("fallow's cyclomatic limit is never a finding: oxlint's complexity is the only one, and cognitive stays fallow's", () =>
+    Effect.gen(function*() {
+      expect(yield* healthRules("cyclomatic")).toEqual([])
+      expect(yield* healthRules("cyclomatic_crap")).toEqual([])
+      expect(yield* healthRules("both")).toEqual(["fallow:high-cognitive-complexity"])
+      expect(yield* healthRules("all")).toEqual(["fallow:high-cognitive-complexity"])
     }))
 
   it.effect("exit 2 with fallow's config error is EngineFailed carrying its message", () =>

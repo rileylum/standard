@@ -63,9 +63,11 @@ export const CHECK_KINDS = {
 
 export type CheckKey = keyof typeof CHECK_KINDS
 
-/** The complexity and duplication rules check reports from fallow's health and dupes sections. */
+/**
+ * The complexity and duplication rules check reports from fallow's health and dupes sections. fallow's
+ * high-cyclomatic-complexity isn't one: oxlint's complexity is the only cyclomatic limit.
+ */
 const OTHER_RULES = [
-  "high-cyclomatic-complexity",
   "high-cognitive-complexity",
   "long-file",
   "code-duplication"
