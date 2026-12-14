@@ -37,7 +37,7 @@ describe("a baseline that still counts a rule check no longer reports", () => {
       expect(apply([complexity(2), complexity(30)], baseline)).toEqual([complexity(2), complexity(30)])
     }))
 
-  it.effect("slack names the pair, which is how the project learns it can save again", () =>
+  it.effect("slack names its pair, with nothing found, and not the other rule's, whose count is used up", () =>
     Effect.gen(function*() {
       expect(slack([complexity(2)], yield* saved)).toEqual([{ rule: REMOVED, file: SCORE, allowed: 2, found: 0 }])
     }))
