@@ -211,11 +211,10 @@ all of them are reported. If it has fewer, the count has slack: after the summar
 (rule, file) pair, such as `baseline allows 2 effect:globalErrorInEffectFailure in src/billing/legacy.ts, found 1 —
 run check --save-baseline to tighten it` (`--format json` lists them under `slack`). Slack isn't an error and doesn't
 change the exit code, but until the baseline is saved again it lets that many new findings in unseen. For a rule the
-standard has since removed, the note says to delete the rule's entries from the file instead, and its pairs under
-`slack` have `"ruleRemoved": true`. `--affected` doesn't report slack, since it doesn't look at every file. In CI the
-growth check fails if any count rises. A rule's count may grow only in the change that upgrades the standard past that
-rule's `since`. The package's changelog (`node_modules/@standard/rules/CHANGELOG.md`) gives the command for each new
-rule.
+standard has since removed, the note says to delete the rule's entries from the file instead. `--affected` doesn't
+report slack, since it doesn't look at every file. In CI the growth check fails if any count rises. A rule's count may
+grow only in the change that upgrades the standard past that rule's `since`. The package's changelog
+(`node_modules/@standard/rules/CHANGELOG.md`) gives the command for each new rule.
 
 TypeScript errors, Effect errors and `standard:*` findings can't be baselined. Inline suppression comments
 (`oxlint-disable`, `@ts-expect-error`, `fallow-ignore`, `@effect-diagnostics` and the rest) are findings

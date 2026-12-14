@@ -198,15 +198,19 @@ const warningLines = (warnings: ReadonlyArray<Finding>): ReadonlyArray<string> =
  * A (rule, file) pair the baseline allows more of than check found (R21): a count that could be tightened. It isn't
  * a finding and doesn't change the exit code, but left alone it lets that many new findings in unseen.
  */
-const Slack = Schema.Struct({
+const SlackPair = Schema.Struct({
   rule: Schema.String,
   file: Schema.String,
   allowed: Schema.Int,
-  found: Schema.Int,
-  /** Check no longer has the rule, so its entries are to be deleted, not tightened. */
-  ruleRemoved: Schema.optionalKey(Schema.Literal(true))
+  found: Schema.Int
 })
-export type Slack = typeof Slack.Type
+type SlackPair = typeof SlackPair.Type
+
+/** A pair, with what only human output says of it: json prints the pair's four keys, whatever the rule. */
+export interface Slack extends SlackPair {
+  /** Check no longer has the rule, so its entries are to be deleted, not tightened. */
+  readonly ruleRemoved?: true
+}
 
 /** Where a function starts: its file, relative to the consumer root, and its line and column, both 1-based. */
 interface Place {
@@ -349,7 +353,7 @@ export interface ComplexityAdvice extends Partial<ComplexityList> {
 
 const encodeOutput = Schema.encodeSync(Schema.Struct({
   findings: Schema.Array(Finding),
-  slack: Schema.Array(Slack),
+  slack: Schema.Array(SlackPair),
   complexity: Schema.optionalKey(Schema.Array(FunctionComplexity)),
   unmatched: Schema.optionalKey(Schema.NullOr(Unmatched)),
   oxlintUnavailable: Schema.optionalKey(Schema.String),

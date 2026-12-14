@@ -21,7 +21,7 @@ describe("render: slack for a rule check no longer has", () => {
     )
   })
 
-  it("json: the pair has ruleRemoved; another rule's pair has the four keys it always had", () => {
+  it("json: its pair has the four keys every pair has, and doesn't say that the rule was removed", () => {
     expect(render([], "json", { slack: [removed, known] })).toBe(`{
   "findings": [],
   "slack": [
@@ -29,8 +29,7 @@ describe("render: slack for a rule check no longer has", () => {
       "rule": "fallow:high-cyclomatic-complexity",
       "file": "src/billing/score.ts",
       "allowed": 3,
-      "found": 0,
-      "ruleRemoved": true
+      "found": 0
     },
     {
       "rule": "oxlint:eslint/complexity",

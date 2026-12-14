@@ -60,7 +60,7 @@ and with three messages changed, all about a rule `check` no longer has (below).
     longer exists and that its entries can be deleted. It used to give a `--save-baseline --rule` command that `check`
     refuses.
   - The note after the summary, which comes with or without an ADR, says the same. It used to say to run
-    `check --save-baseline`. In the JSON, the rule's pairs under `slack` have `"ruleRemoved": true`.
+    `check --save-baseline`.
   - `--save-baseline --rule` says that the rule was removed, and that its entries can be deleted. It used to say that no
     rule has that id, as it still does for a typo.
 - Docs: `docs/complexity.md` defines `npath` and explains the new fields. The size-limits ADR says why cyclomatic
