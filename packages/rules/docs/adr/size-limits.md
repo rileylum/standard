@@ -24,9 +24,14 @@ report that one (`fallow:high-cyclomatic-complexity`): one metric gets one limit
 count is never higher than oxlint's, which also counts default values and every `?.`, so a function over 20 in fallow
 is already over 12 in oxlint.
 
-The exception is a function with a class inside it. fallow counts the class's field initialisers and static blocks
-toward the function, while oxlint measures each of them on its own. So such a function can be over 20 in fallow with no
-finding, but each initialiser and each block is still held to oxlint's 12.
+There are two exceptions. One is a function with a class inside it. fallow counts the class's field initialisers and
+static blocks toward the function, while oxlint measures each of them on its own. So such a function can be over 20 in
+fallow with no finding, but each initialiser and each block is still held to oxlint's 12.
+
+The other is a component's template: the markup of a `.vue` or `.svelte` file, and likewise of an `.astro` file or an
+Angular component. fallow measures it as a unit of its own, `<template>`, and oxlint doesn't measure it at all. So
+nothing limits its cyclomatic complexity: a `v-if` that joins 22 comparisons with `&&` counts 23 in fallow and gives no
+finding. fallow's limit on cognitive complexity does cover a template, but that `v-if` adds only 2 to it.
 
 fallow keeps the limit on cognitive complexity, which oxlint doesn't measure (`fallow:high-cognitive-complexity`, 15).
 
