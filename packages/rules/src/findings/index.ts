@@ -314,8 +314,8 @@ type Unmatched = typeof Unmatched.Type
 export interface ComplexityList {
   /** The functions, worst first. */
   readonly complexity: ReadonlyArray<FunctionComplexity>
-  /** Left out when oxlint's numbers couldn't be read, since nothing was matched. */
-  readonly unmatched?: Unmatched
+  /** Null when oxlint's numbers couldn't be read, since nothing was matched. */
+  readonly unmatched: Unmatched | null
   /** Why oxlint's numbers couldn't be read. */
   readonly oxlintUnavailable?: string
 }
@@ -324,7 +324,7 @@ export interface ComplexityList {
 export const complexityList = (reading: ComplexityReading, files?: ReadonlyArray<string>): ComplexityList => {
   const complexity = worstFirst(reading.functions, files)
   if (reading.oxlintUnavailable !== undefined) {
-    return { complexity, oxlintUnavailable: reading.oxlintUnavailable }
+    return { complexity, unmatched: null, oxlintUnavailable: reading.oxlintUnavailable }
   }
   const matched = complexity.filter(({ cyclomatic }) => cyclomatic !== null)
   return {
@@ -349,7 +349,7 @@ const encodeOutput = Schema.encodeSync(Schema.Struct({
   findings: Schema.Array(Finding),
   slack: Schema.Array(Slack),
   complexity: Schema.optionalKey(Schema.Array(FunctionComplexity)),
-  unmatched: Schema.optionalKey(Unmatched),
+  unmatched: Schema.optionalKey(Schema.NullOr(Unmatched)),
   oxlintUnavailable: Schema.optionalKey(Schema.String),
   complexityUnavailable: Schema.optionalKey(Schema.String)
 }))
@@ -413,8 +413,8 @@ const humanBlocks = (findings: ReadonlyArray<Finding>, inFull: boolean): Readonl
  * Human output is one block per error, then the warnings as one line per rule (or one block each, with warnings),
  * then a count, then a note per pair of baseline slack, then the most complex functions when complexity is given, with
  * a line for those the engines didn't match; json is `{ "findings": [...], "slack": [...] }`, every finding in full,
- * with every function under "complexity" when given, beside "unmatched" or "oxlintUnavailable", or the reason there is
- * no list under "complexityUnavailable".
+ * with every function under "complexity" when given, then "unmatched", which is null when "oxlintUnavailable" says why
+ * nothing was matched; or the reason there is no list under "complexityUnavailable".
  */
 export const render = (findings: ReadonlyArray<Finding>, format: "human" | "json", options: RenderOptions = {}): string => {
   const { affected = false, slack = [], warnings = false, ...advice } = options
@@ -422,9 +422,9 @@ export const render = (findings: ReadonlyArray<Finding>, format: "human" | "json
     return `${JSON.stringify(encodeOutput({ findings, slack, ...advice }), null, 2)}\n`
   }
   const notes = slack.length === 0 ? [] : [slack.map(slackLine).join("\n")]
-  const { complexity, unmatched } = advice
+  const { complexity, unmatched = null } = advice
   const list = complexity === undefined
     ? []
-    : [[...complexityLines(complexity, affected), ...(unmatched === undefined ? [] : unmatchedLines(unmatched))].join("\n")]
+    : [[...complexityLines(complexity, affected), ...(unmatched === null ? [] : unmatchedLines(unmatched))].join("\n")]
   return [...humanBlocks(findings, warnings), ...notes, ...list].join("\n\n") + "\n"
 }

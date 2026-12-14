@@ -68,7 +68,7 @@ const runWith = (argv: ReadonlyArray<string>, findings: ReadonlyArray<Finding>, 
 
 const decodeOutput = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
   complexity: Schema.Array(Schema.Struct({ name: Schema.String })),
-  unmatched: Schema.optionalKey(Schema.Record(Schema.String, Schema.Int)),
+  unmatched: Schema.NullOr(Schema.Record(Schema.String, Schema.Int)),
   oxlintUnavailable: Schema.optionalKey(Schema.String)
 })))
 
@@ -207,13 +207,14 @@ describe("check --complexity when oxlint's numbers can't be read", () => {
       ])
     }))
 
-  it.effect("json has the functions with null for both, and the reason on one line where the counts would be", () =>
+  it.effect("json has the functions with null for both, null for the counts, and the reason on one line beside them", () =>
     Effect.gen(function*() {
       const { stderr, stdout } = yield* runWith(["--complexity", "--format", "json"], [], withoutOxlint)
       expect(JSON.parse(stdout)).toEqual({
         findings: [],
         slack: [],
         complexity: [worst, middling, mild].map((one) => ({ ...one, cyclomatic: null, npath: null })),
+        unmatched: null,
         oxlintUnavailable: REASON
       })
       expect(stderr).toBe(`cyclomatic and npath unavailable: ${REASON}`)

@@ -287,10 +287,11 @@ describe("withOxlint", () => {
     expect(complexityList(reading, [])).toEqual({ complexity: [], unmatched: { fallowOnly: 0, oxlintOnly: 0, npathMissing: 0 } })
   })
 
-  it("when oxlint's numbers couldn't be read, the list gives the reason and no counts: nothing was matched", () => {
+  it("when oxlint's numbers couldn't be read, the counts are null, beside the reason: nothing was matched", () => {
     const unread = { ...withOxlint([listed("f", both)], []), oxlintUnavailable: "oxlint exited 101: panic" }
     expect(complexityList(unread)).toEqual({
       complexity: [{ ...listed("f", both), cyclomatic: null, npath: null }],
+      unmatched: null,
       oxlintUnavailable: "oxlint exited 101: panic"
     })
   })
@@ -420,7 +421,7 @@ describe("render: complexity, json", () => {
     expect(JSON.parse(render([], "json", { complexity: [] }))).toEqual({ findings: [], slack: [], complexity: [] })
   })
 
-  it("json: the counts of what didn't match, or why oxlint's numbers are missing, after the functions", () => {
+  it("json: the counts of what didn't match, after the functions; null when oxlint's numbers are missing, then why", () => {
     const unmeasured = row({ cyclomatic: null, npath: null, fileFanIn: null })
     const matched = render([], "json", { complexity: [unmeasured], unmatched: { fallowOnly: 1, oxlintOnly: 9, npathMissing: 0 } })
     expect(keysOf(matched)).toEqual(["findings", "slack", "complexity", "unmatched"])
@@ -430,9 +431,10 @@ describe("render: complexity, json", () => {
       complexity: [unmeasured],
       unmatched: { fallowOnly: 1, oxlintOnly: 9, npathMissing: 0 }
     })
-    const unread = render([], "json", { complexity: [unmeasured], oxlintUnavailable: "oxlint exited 101: panic" })
-    expect(keysOf(unread)).toEqual(["findings", "slack", "complexity", "oxlintUnavailable"])
-    expect(JSON.parse(unread).oxlintUnavailable).toBe("oxlint exited 101: panic")
+    const missing = { unmatched: null, oxlintUnavailable: "oxlint exited 101: panic" }
+    const unread = render([], "json", { complexity: [unmeasured], ...missing })
+    expect(keysOf(unread)).toEqual(["findings", "slack", "complexity", "unmatched", "oxlintUnavailable"])
+    expect(JSON.parse(unread)).toMatchObject(missing)
   })
 
   it("json: no complexity key unless it's given", () => {
