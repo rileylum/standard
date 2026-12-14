@@ -1,8 +1,9 @@
-import { describe, expect, it } from "@effect/vitest"
+import { describe, expect, expectTypeOf, it } from "@effect/vitest"
 import { readFileSync } from "node:fs"
 import { Effect, Layer } from "effect"
 import { filesLayer, gitLayer } from "../platform/testing/index.ts"
-import { check, isPinned, PackageJsonInvalid, PackageJsonMissing, parse, read } from "./index.ts"
+import { workspace as readWorkspaceText } from "../spec/index.ts"
+import { check, isPinned, PackageJsonInvalid, PackageJsonMissing, parse, read, readWorkspace, workspaceFile } from "./index.ts"
 import type { PackageJson } from "./index.ts"
 
 const TYPESCRIPT = "7.0.2"
@@ -151,7 +152,7 @@ const withOverrides = (fields: OverrideFields): PackageJson =>
     }\n`
   ))
 
-const yaml = (...lines: ReadonlyArray<string>) => ({ file: "pnpm-workspace.yaml", text: `${lines.join("\n")}\n` })
+const yaml = (...lines: ReadonlyArray<string>) => workspaceFile("pnpm-workspace.yaml", `${lines.join("\n")}\n`)
 
 /** The fix of each finding on a pnpm-workspace.yaml made of these lines. */
 const fixOf = (...lines: ReadonlyArray<string>) =>
@@ -375,6 +376,9 @@ describe("pins.check: typescript-version", () => {
   })
 })
 
+/** What readWorkspace gives for a root at /repo, in a project with these files. */
+const writtenIn = (files: Record<string, string>) => readWorkspace("/repo").pipe(Effect.provide(filesLayer(files)))
+
 describe("pins.parse and pins.read", () => {
   it.effect("a package.json that isn't JSON gives PackageJsonInvalid", () =>
     Effect.gen(function*() {
@@ -420,6 +424,19 @@ describe("pins.parse and pins.read", () => {
       const found = yield* read("/repo").pipe(layer)
       expect(found.map((p) => p.file)).toEqual(["package.json", "packages/a/package.json", "packages/b/package.json"])
     }))
+
+  it.effect("readWorkspace gives the root's pnpm-workspace.yaml as written (undefined without one), and workspaceFile its globs and overrides", () =>
+    Effect.gen(function*() {
+      const { read: parsed, text } = yaml("packages:", "  - apps/*", "overrides:", "  left-pad: 1.0.0")
+      expect([parsed.packages, parsed.overrides]).toEqual([[{ glob: "apps/*", line: 2 }], [{ key: "left-pad", name: "left-pad", spec: "1.0.0", line: 4 }]])
+      expect([yield* writtenIn({ "/repo/pnpm-workspace.yaml": text }), yield* writtenIn({})]).toEqual([{ file: "pnpm-workspace.yaml", text }, undefined])
+    }))
+
+  // tsc checks this, in pnpm check; at run time it always passes. The copy has every field a literal has, so it stands for both.
+  it("only workspaceFile makes the file check takes: a literal or a copy with another text's parse is a type error", () => {
+    const { text, ...others } = yaml("packages: [apps/*]")
+    expectTypeOf({ ...others, text, read: readWorkspaceText("") }).not.toExtend<Parameters<typeof check>[1]["workspace"]>()
+  })
 })
 
 const fixture = (name: string): PackageJson => {

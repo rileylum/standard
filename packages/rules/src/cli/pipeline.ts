@@ -45,9 +45,8 @@ import {
   untypedFiles
 } from "../map/index.ts"
 import type { StandardMap } from "../map/index.ts"
-import { check as checkPins, read as readPins, readWorkspace } from "../pins/index.ts"
-import type { PackageJsonInvalid, PackageJsonMissing } from "../pins/index.ts"
-import { workspace } from "../spec/index.ts"
+import { check as checkPins, read as readPins, readWorkspace, workspaceFile } from "../pins/index.ts"
+import type { PackageJsonInvalid, PackageJsonMissing, WorkspaceFile } from "../pins/index.ts"
 import type { Workspace } from "../spec/index.ts"
 import { Files, inFolders, seenFiles, worktreeLayout } from "../platform/index.ts"
 import type { FileError, Git, GitFailed, Process, TrackedWorktree } from "../platform/index.ts"
@@ -223,12 +222,6 @@ const matches = (folder: string) => (glob: ReadonlyArray<string>): boolean => ma
 
 type Glob = Workspace["packages"][number]
 
-/** The root pnpm-workspace.yaml as pins' readWorkspace gives it. */
-interface WorkspaceFile {
-  readonly file: string
-  readonly text: string
-}
-
 /** A packages: glob as the matcher reads it, or undefined for syntax it doesn't support. */
 interface Parsed {
   readonly negated: boolean
@@ -271,7 +264,7 @@ interface PackageRoots {
  * reported by pins, and gives no globs here.
  */
 const packageRootsOf = (file: WorkspaceFile | undefined, seen: ReadonlyArray<string>): PackageRoots => {
-  const globs = file === undefined ? [] : workspace(file.text).packages
+  const globs = file === undefined ? [] : file.read.packages
   const unsupported = globs.filter((glob) => parseGlob(glob) === undefined)
   if (file === undefined || unsupported.length > 0) {
     return { roots: [], findings: file === undefined ? [] : unsupported.map((glob) => unsupportedGlob(file.file, glob)) }
@@ -337,9 +330,12 @@ const collect = (options: Options, deps: Deps) =>
       return yield* new MapInvalid({ problems: absentEntries })
     }
     const packageJsons = yield* readPins(options.root)
-    const workspace = yield* readWorkspace(options.root)
+    const written = yield* readWorkspace(options.root)
     const tsconfig = yield* deps.tsconfig(options.root)
     const scope = options.affected ? Option.some(yield* affectedScope(options, worktrees)) : Option.none()
+    // The run's one parse of the root's pnpm-workspace.yaml, for the package roots and the pins; a run that stops above never
+    // pays for it.
+    const workspace = written === undefined ? undefined : workspaceFile(written.file, written.text)
     // Left out when there are none, as with every other optional field of the context.
     const { findings: globFindings, roots } = packageRootsOf(workspace, seen)
     const packageRoots = roots.length === 0 ? {} : { packageRoots: roots }

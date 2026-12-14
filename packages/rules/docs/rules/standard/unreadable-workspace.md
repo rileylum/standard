@@ -41,7 +41,7 @@ key is a list or mapping or whose value isn't a string, or an `overrides:` that 
 `standard:unpinned-dependency` at its line, not this rule.
 
 **Limits:** reading takes time in proportion to the file's size, whatever its shape. A 1 MB file of dense YAML takes
-about 1 to 1.5 s of CPU per read, nearly all of it in the parser. `check` reads the file twice a run, and
+about 1 to 1.5 s of CPU per read, nearly all of it in the parser. `check` reads the file once a run, and
 `--fail-on-baseline-growth` can read the base ref's copy too. There is no limit on the file's size or its number of
 keys, but there are three on what would take longer than that, and one on depth:
 
