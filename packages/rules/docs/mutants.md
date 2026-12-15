@@ -162,7 +162,10 @@ What it does:
 - With a user systemd (`systemctl --user` answers), each command it starts runs in a systemd user scope of its own,
   `standard-mutants-<run>-<n>.scope`, which is killed as soon as the command is done and when `mutants` stops. So a
   process a test starts, even one in a session of its own (`setsid`), doesn't outlive the run. A command counts as done
-  5 seconds after it exits, even if a process it started still holds its output open.
+  when it exits: its output goes to files, so a process it started that still holds that output open doesn't keep the
+  run waiting.
+- The install in the clone is stopped after 30 minutes, and fallow after 4 hours (a time budget in the committed fallow
+  config, or a smaller `--max`, ends it sooner); either is an exit 2.
 - It removes its clones and temporary folders at the end, and names on stderr any it couldn't remove.
 
 What it doesn't stop:
