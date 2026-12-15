@@ -4,7 +4,7 @@ import { Effect, Option, Schema } from "effect"
 import { Files } from "../platform/index.ts"
 import type { ProcessResult } from "../platform/index.ts"
 import { forTests } from "./env.ts"
-import { isSource } from "./diff.ts"
+import { isTestSupport } from "./diff.ts"
 import { MutantsFailed } from "./model.ts"
 import { folderForTests } from "./scratch.ts"
 import type { Vitest } from "./vitest.ts"
@@ -50,6 +50,11 @@ export interface SkippedFile {
 export interface Mutated {
   readonly version: string
   readonly mutants: ReadonlyArray<MutantResult>
+  /**
+   * The ids of the tests fallow named as a mutant's killer, in fallow's form: of every mutant it reported, the dropped
+   * ones in test files included, so a test that kills only a test helper's mutants is still named (review v4-4).
+   */
+  readonly killers: ReadonlyArray<string>
   /** Every mutant fallow listed, pending included. */
   readonly listed: number
   /** Those it ran: neither pending, nor without a test (noCoverage), nor pruned. */
@@ -197,9 +202,9 @@ const baselineWarning = ({ file, message, test_id }: FallowReport["baseline_fail
   `fallow: a test fails without a mutant (${oneLine(test_id ?? file ?? "outside any test file")}${message === undefined || message === null ? "" : `: ${oneLine(message, 200)}`}): the mutants it covers ran without it`
 
 /**
- * The warning for the mutants fallow made in files mutants doesn't count as source (isSource: tests, declaration files,
- * and files under tests/, testing/, fixtures/, dist/ or node_modules/), which the report leaves out (review v4-3 c).
- * fallow mutates a test helper the branch changed like any other file; its gaps are the harness's, not the code's.
+ * The warning for the mutants fallow made in tests and in files that serve them (isTestSupport), which the report
+ * leaves out (review v4-3 c, narrowed by review v4-4): fallow mutates a test helper the branch changed like any other
+ * file, and its gaps are the harness's, not the code's. Every other file fallow mutates stays, .vue and .svelte included.
  */
 const droppedWarning = (dropped: ReadonlyArray<FallowMutant>): ReadonlyArray<string> => {
   if (dropped.length === 0) {
@@ -208,23 +213,25 @@ const droppedWarning = (dropped: ReadonlyArray<FallowMutant>): ReadonlyArray<str
   const files = [...new Set(dropped.map(({ file }) => oneLine(file, 200)))]
   const named = files.length > 5 ? `${files.slice(0, 5).join(", ")} and ${files.length - 5} more` : files.join(", ")
   return [
-    `${dropped.length} mutant${dropped.length === 1 ? "" : "s"} fallow made in files mutants doesn't count as source (tests, test helpers, ` +
-    `fixtures, dist) dropped from the report and its counts: ${named}`
+    `${dropped.length} mutant${dropped.length === 1 ? "" : "s"} fallow made in tests, declaration files and files under test/, tests/, ` +
+    `testing/, fixtures/, dist/ or node_modules/ dropped from the report and its counts: ${named}`
   ]
 }
 
 /**
- * fallow's report in our terms (§5): the mutants it ran or couldn't, the pending ones counted only. Mutants in files
- * that aren't source are left out before anything is counted, so the counts add up without them.
+ * fallow's report in our terms (§5): the mutants it ran or couldn't, the pending ones counted only. Mutants in tests
+ * and the files that serve them are left out before anything is counted, so the counts add up without them; their
+ * killers still count.
  */
 const mapReport = (all: FallowReport, code: number, { max, project }: Decoding): Mutated => {
-  const report: FallowReport = { ...all, mutants: all.mutants.filter(({ file }) => isSource(file)) }
-  const dropped = all.mutants.filter(({ file }) => !isSource(file))
+  const report: FallowReport = { ...all, mutants: all.mutants.filter(({ file }) => !isTestSupport(file)) }
+  const dropped = all.mutants.filter(({ file }) => isTestSupport(file))
   const pending = pendingOf(report, max)
   const changed = report.worktree.changed_paths
   return {
     version: report.version,
     mutants: report.mutants.filter(({ status }) => status !== "pending").map(toResult(report, project)),
+    killers: all.mutants.flatMap(({ killed_by }) => killed_by ?? []),
     listed: report.mutants.length,
     run: report.mutants.filter(({ status }) => !NOT_RUN.has(status)).length,
     notRun: pending.capped + pending.outOfTime,

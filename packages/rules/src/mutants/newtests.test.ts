@@ -214,4 +214,17 @@ describe("run: new tests, named as killers", () => {
       expect(TWO.mutants.map(({ killed_by }) => killed_by)).toEqual([`one::${TWICE}::doubles`, `one::${TWICE}::doubles (2)`])
       expect(newTests.map(({ id, namedAsKiller }) => [id, namedAsKiller])).toEqual([[`${TWICE}::doubles`, true], [`${TWICE}::doubles (2)`, true]])
     }))
+
+  it.effect("review v4-4: a test whose only kill is a test helper's mutant, which the report drops, is still named as a killer", () =>
+    Effect.gen(function*() {
+      const HELPER = "src/testing/helper.ts"
+      const helperMutant = { ...ONE.mutants[0], file: HELPER, status: "killed", killed_by: ADDED }
+      const { mutants, newTests } = yield* newTestsOf(changingTests(inTurn(OLD, times(11, BOTH)), {
+        head: { ...LOCKED, [TEST_FILE]: "new", [HELPER]: "helper" },
+        changed: { [TEST_FILE]: "@@ -1 +1 @@", [HELPER]: "@@ -0,0 +1 @@" },
+        fallow: () => reported({ ...ONE, mutants: [helperMutant] })
+      }))
+      expect(mutants).toEqual([])
+      expect(newTests.map(({ id, namedAsKiller }) => [id, namedAsKiller])).toEqual([[ADDED, true]])
+    }))
 })

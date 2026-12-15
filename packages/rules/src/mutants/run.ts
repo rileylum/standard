@@ -82,7 +82,7 @@ const inScratch = Effect.fnUntraced(function*(
   const reached = yield* related(vitest, sources)
   yield* reset(vitest).pipe(Effect.mapError(({ message }) => new MutantsFailed({ message })))
   const { failed, fallow } = yield* fallowIn(vitest, base, options.max)
-  const killers = new Set(Option.match(fallow, { onNone: () => [], onSome: ({ mutants }) => mutants.flatMap(({ killedBy }) => killedBy ?? []) }))
+  const killers = new Set(Option.match(fallow, { onNone: () => [], onSome: (found) => found.killers }))
   const searched = Option.isSome(failed)
     ? { tests: { ...NO_TESTS, newTestsUnavailable: "fallow didn't run" }, warnings: [] }
     : yield* newTests({ ...commits, vitest, paths: new Set([...testCode, ...reached.tests]), killers })

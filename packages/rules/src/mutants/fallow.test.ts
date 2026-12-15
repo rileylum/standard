@@ -118,19 +118,6 @@ describe("fallow's report: the table, row by row", () => {
       expect(counts(both)).toEqual({ listed: 1, mutants: 6, run: 1, notRun: 2, leftOut: 3, sampled: true })
     }))
 
-  it.effect("review v4-3 c: mutants in files that aren't source (a test helper, a fixture) are dropped before counting, and the count is said", () =>
-    Effect.gen(function*() {
-      const helper = { ...MUTANT, file: "packages/rules/src/mutants/testing/index.ts", status: "survived" }
-      const fixture = { ...MUTANT, file: "test/fixtures/a.ts", status: "no_coverage" }
-      const report = yield* decoded(withMutants([{ ...MUTANT, status: "killed" }, helper, helper, fixture, pending()]))
-      expect(report.mutants.map(({ file, status }) => [file, status])).toEqual([["src/a.ts", "killed"]])
-      expect(counts(report)).toEqual({ listed: 1, mutants: 2, run: 1, notRun: 0, leftOut: 1, sampled: true })
-      expect(report.warnings).toEqual([
-        "3 mutants fallow made in files mutants doesn't count as source (tests, test helpers, fixtures, dist) dropped from the report and its counts: " +
-        "packages/rules/src/mutants/testing/index.ts, test/fixtures/a.ts"
-      ])
-    }))
-
   it.effect("a file the tests changed, a test that fails without a mutant, and a skipped file each become part of the report", () =>
     Effect.gen(function*() {
       const { skipped, warnings } = yield* decoded(withMutants([], {
@@ -143,6 +130,37 @@ describe("fallow's report: the table, row by row", () => {
         "fallow: the tests changed files in the scratch clone (leftover.txt): kills after it may be false",
         "fallow: a test fails without a mutant (src/a.test.ts::fails: AssertionError: no): the mutants it covers ran without it"
       ])
+    }))
+})
+
+describe("fallow's report: mutants in tests and the files that serve them (review v4-3 c, v4-4)", () => {
+  it.effect("review v4-3 c, as review v4-4 narrowed it: mutants in tests and test-support files are dropped before counting, and the count is said", () =>
+    Effect.gen(function*() {
+      const helper = { ...MUTANT, file: "packages/rules/src/mutants/testing/index.ts", status: "survived" }
+      const fixture = { ...MUTANT, file: "test/fixtures/a.ts", status: "no_coverage" }
+      const report = yield* decoded(withMutants([{ ...MUTANT, status: "killed" }, helper, helper, fixture, pending()]))
+      expect(report.mutants.map(({ file, status }) => [file, status])).toEqual([["src/a.ts", "killed"]])
+      expect(counts(report)).toEqual({ listed: 1, mutants: 2, run: 1, notRun: 0, leftOut: 1, sampled: true })
+      expect(report.warnings).toEqual([
+        "3 mutants fallow made in tests, declaration files and files under test/, tests/, testing/, fixtures/, dist/ or node_modules/ " +
+        "dropped from the report and its counts: packages/rules/src/mutants/testing/index.ts, test/fixtures/a.ts"
+      ])
+    }))
+
+  it.effect("review v4-4: every other file fallow mutates stays in the report, .vue, .svelte and .astro included", () =>
+    Effect.gen(function*() {
+      const files = ["src/a.ts", "src/b.vue", "src/c.svelte", "src/d.astro"]
+      const report = yield* decoded(withMutants(files.map((file) => ({ ...MUTANT, file, status: "survived" }))))
+      expect(report.mutants.map(({ file }) => file)).toEqual(files)
+      expect(report.warnings).toEqual([])
+    }))
+
+  it.effect("review v4-4: a killer of a dropped mutant (a test helper's) is still among the killers", () =>
+    Effect.gen(function*() {
+      const helper = { ...MUTANT, file: "src/testing/helper.ts", status: "killed", killed_by: "src/new.test.ts::helper > works" }
+      const report = yield* decoded(withMutants([{ ...MUTANT, status: "killed", killed_by: "src/a.test.ts::a" }, helper]))
+      expect(report.mutants.map(({ file }) => file)).toEqual(["src/a.ts"])
+      expect(report.killers).toEqual(["src/a.test.ts::a", "src/new.test.ts::helper > works"])
     }))
 })
 

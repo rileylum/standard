@@ -142,33 +142,56 @@ const statusEntries = (status: string): ReadonlyArray<{ readonly path: string; r
 
 const NODE_MODULES = /(?:^|\/)node_modules(?:\/|$)/u
 
+const LOCKFILE_PATH = /(?:^|\/)pnpm-lock\.yaml$/u
+
 /**
- * Why the install left the clone dirty, from git status, for the message: the advice first (the lockfile's for a
- * tracked file it changed; for a file it made that git doesn't ignore, to make git ignore node_modules when it is
- * under one), then the tracked files and the made ones apart, each list cut to its first NAMED, so the advice survives
- * the one-line cut of the error.
+ * Why the install left the clone dirty, from git status, for the message: each kind of file it changed or made, with
+ * its own advice and its own list (review v4-4): the lockfile, other tracked files (a lifecycle script rewriting a
+ * committed file, say), files it made under a node_modules that git doesn't ignore, and other files it made. The advice
+ * comes first, then each kind's files, cut to its first NAMED, so every kind's advice survives the one-line cut of the
+ * error, and no kind's files hide behind another's.
  */
 const NAMED = 5
 
-const namesOf = (paths: ReadonlyArray<{ readonly path: string }>): string => {
-  const names = paths.slice(0, NAMED).map(({ path }) => oneLine(path, 200)).join(", ")
+interface DirtyKind {
+  readonly advice: string
+  readonly what: string
+  readonly paths: ReadonlyArray<string>
+}
+
+const namesOf = (paths: ReadonlyArray<string>): string => {
+  const names = paths.slice(0, NAMED).map((path) => oneLine(path, 200)).join(", ")
   return paths.length > NAMED ? `${names} and ${paths.length - NAMED} more` : names
 }
 
 const dirtyInstall = (status: string): Option.Option<string> => {
   const entries = statusEntries(status)
-  const tracked = entries.filter(({ untracked }) => !untracked)
-  const untracked = entries.filter(({ untracked }) => untracked)
-  const modules = untracked.some(({ path }) => NODE_MODULES.test(path))
-  const advice = [
-    ...(tracked.length === 0 ? [] : [LOCKFILE_ADVICE]),
-    ...(untracked.length === 0 ? [] : [modules ? "add node_modules to .gitignore" : "make git ignore the files it made in .gitignore"])
-  ]
-  const parts = [
-    ...(tracked.length === 0 ? [] : [`it changed tracked files: ${namesOf(tracked)}`]),
-    ...(untracked.length === 0 ? [] : [`it made files git doesn't ignore: ${namesOf(untracked)}`])
-  ]
-  return parts.length === 0 ? Option.none() : Option.some(`the install left the scratch clone dirty; ${advice.join(", and ")}. ${parts.join("; ")}`)
+  const tracked = entries.filter(({ untracked }) => !untracked).map(({ path }) => path)
+  const made = entries.filter(({ untracked }) => untracked).map(({ path }) => path)
+  const kinds: ReadonlyArray<DirtyKind> = [
+    { advice: LOCKFILE_ADVICE, what: "it changed the lockfile", paths: tracked.filter((path) => LOCKFILE_PATH.test(path)) },
+    {
+      advice: "commit the tracked files as the install leaves them, or stop its scripts changing them",
+      what: "it changed tracked files",
+      paths: tracked.filter((path) => !LOCKFILE_PATH.test(path))
+    },
+    {
+      advice: "add node_modules to .gitignore",
+      what: "it made files under node_modules git doesn't ignore",
+      paths: made.filter((path) => NODE_MODULES.test(path))
+    },
+    {
+      advice: "make git ignore the files it made in .gitignore",
+      what: "it made files outside node_modules git doesn't ignore",
+      paths: made.filter((path) => !NODE_MODULES.test(path))
+    }
+  ].filter(({ paths }) => paths.length > 0)
+  return kinds.length === 0
+    ? Option.none()
+    : Option.some(
+      `the install left the scratch clone dirty; ${kinds.map(({ advice }) => advice).join(", and ")}. ` +
+        kinds.map(({ paths, what }) => `${what}: ${namesOf(paths)}`).join("; ")
+    )
 }
 
 /**

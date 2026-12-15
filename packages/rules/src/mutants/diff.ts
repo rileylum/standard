@@ -20,6 +20,13 @@ const TEST_SUPPORT = /\.(?:test|spec)\.[^/]*$|\.d\.ts$|(?:^|\/)(?:tests?|testing
 /** Whether the path is code whose changes are mutated: not a test, a declaration file, or in a folder that serves tests. */
 export const isSource = (path: string): boolean => SOURCE.test(path) && !TEST_SUPPORT.test(path)
 
+/**
+ * Whether the path is a test or serves tests: a *.test.* or *.spec.* file, a declaration file, or a file under test/,
+ * tests/, testing/, fixtures/, dist/ or node_modules/. Whatever its extension: fallow mutates .vue, .svelte and .astro
+ * files too, which aren't source here but aren't tests either.
+ */
+export const isTestSupport = (path: string): boolean => TEST_SUPPORT.test(path)
+
 /** Whether the path can be a test file: code isSource leaves out. vitest's own configuration decides which of them are. */
 export const isTestCode = (path: string): boolean => SOURCE.test(path) && TEST_SUPPORT.test(path)
 
