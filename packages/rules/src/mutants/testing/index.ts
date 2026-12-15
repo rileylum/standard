@@ -65,8 +65,8 @@ export interface Project {
   readonly install?: (at: string) => ProcessResult
   /** What git status says in a clone after its install: nothing, unless this says otherwise. */
   readonly dirty?: string
-  /** How fallow ends: ONE's report with exit 0 unless this says otherwise. */
-  readonly fallow?: (args: ReadonlyArray<string>) => ProcessResult
+  /** How fallow ends: ONE's report with exit 0 unless this says otherwise. It is given the patch of its --diff-file. */
+  readonly fallow?: (args: ReadonlyArray<string>, patch: string) => ProcessResult
   /** Whether the install puts fallow in the clone; it does unless this is false. */
   readonly installsFallow?: boolean
   readonly vitest?: (call: VitestCall) => Answer
@@ -179,7 +179,12 @@ const fakeProcess = Effect.fnUntraced(function*(project: Project) {
     }).pipe(Effect.orDie)
   const env = (args: ReadonlyArray<string>, cwd: string) => {
     const command = commandOf(args)
-    return isFallow(command) ? Effect.succeed(project.fallow?.(command) ?? reported(ONE)) : Effect.orDie(vitest(command, cwd))
+    if (!isFallow(command)) {
+      return Effect.orDie(vitest(command, cwd))
+    }
+    const at = command.indexOf("--diff-file")
+    const patch = at === -1 ? Effect.succeed("") : files.read(command[at + 1] ?? "")
+    return patch.pipe(Effect.map((text) => project.fallow?.(command, text) ?? reported(ONE)), Effect.orDie)
   }
   /** Children's sh line (INTO_FILES): the command's output goes to the two files it names. */
   const intoFiles = (args: ReadonlyArray<string>, cwd: string): Effect.Effect<ProcessResult, never> => {

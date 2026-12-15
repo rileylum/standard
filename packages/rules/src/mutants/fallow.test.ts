@@ -116,6 +116,13 @@ describe("fallow's report: the table, row by row", () => {
       const mutants = [{ ...MUTANT, status: "killed" }, pending("mutant-time-cap"), pending(), pending(), pending(), pending()]
       const both = yield* decoded(withMutants(mutants, completion("mutant-limit", "mutant-time-cap", "time-budget")), 0, 3)
       expect(counts(both)).toEqual({ listed: 1, mutants: 6, run: 1, notRun: 2, leftOut: 3, sampled: true })
+
+      // review v4-5: --max 3 went to one source mutant and two test helper mutants, which the report drops; the two
+      // unnamed pending ones were past --max, and the time budget stopped none.
+      const helper = { ...MUTANT, file: "src/testing/h.ts", status: "killed" }
+      const spent = yield* decoded(withMutants([{ ...MUTANT, status: "killed" }, helper, helper, pending(), pending()], completion("mutant-limit", "time-budget")), 0, 3)
+      expect(counts(spent)).toEqual({ listed: 1, mutants: 3, run: 1, notRun: 0, leftOut: 2, sampled: true })
+      expect(spent.warnings).toEqual([expect.stringMatching(/^2 mutants fallow made in tests, /u)])
     }))
 
   it.effect("a file the tests changed, a test that fails without a mutant, and a skipped file each become part of the report", () =>

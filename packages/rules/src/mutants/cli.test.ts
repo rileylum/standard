@@ -96,13 +96,36 @@ describe("mutants: the report", () => {
         "git clone (head)",
         "pnpm install (head)",
         `vitest (head) related ${SOURCE}`,
-        `fallow (head) mutation --changed-since ${BASE} --max-mutants 60 --no-cache --format json --quiet`,
+        expect.stringMatching(
+          new RegExp(`^fallow \\(head\\) mutation --changed-since ${BASE} --diff-file /\\S+/mutated\\.diff --max-mutants 60 --no-cache --format json --quiet$`, "u")
+        ),
         `vitest (head) run ${TEST_FILE}`,
         "git clone (base)",
         "pnpm install (base)",
         `vitest (base) run ${TEST_FILE}`
       ])
     }).pipe(onProject()))
+
+  it.effect("review v4-5: fallow's --diff-file has the changed source's patch, and not a test's or a test helper's, so none takes a place of --max", () => {
+    const HELPER = "src/testing/helper.ts"
+    const patches: Array<string> = []
+    return Effect.gen(function*() {
+      yield* printed([])
+      expect(patches).toEqual(["+++ b/src/weak.ts\n@@ -0,0 +1 @@\n"])
+    }).pipe(onProject({
+      ...PROJECT,
+      head: { ...PROJECT.head, [HELPER]: "helper" },
+      changed: {
+        [SOURCE]: "+++ b/src/weak.ts\n@@ -0,0 +1 @@",
+        [TEST_FILE]: "+++ b/src/weak.test.ts\n@@ -0,0 +1 @@",
+        [HELPER]: `+++ b/${HELPER}\n@@ -0,0 +1 @@`
+      },
+      fallow: (_, patch) => {
+        patches.push(patch)
+        return reported(ONE)
+      }
+    }))
+  })
 })
 
 describe("mutants: the scratch clone (review v4-1 Fix 3 and 4)", () => {

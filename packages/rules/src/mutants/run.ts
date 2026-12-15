@@ -45,6 +45,8 @@ interface Commits {
 interface Changed {
   readonly sources: ReadonlyArray<string>
   readonly testCode: ReadonlyArray<string>
+  /** The patch fallow mutates: every changed file's but the test support's. */
+  readonly patch: string
 }
 
 /** What ran in the scratch clone. fallow is none when it couldn't start, with the reason. */
@@ -60,8 +62,8 @@ const gitFailed = ({ message }: { readonly message: string }) => new MutantsFail
 const NO_TESTS: NewTests = { newTests: [], newTestsUnavailableFiles: [] }
 
 /** fallow, and what it found, as warnings and killers; or why it couldn't start. */
-const fallowIn = (vitest: Vitest, mergeBase: string, max: number) =>
-  runFallow(vitest, { mergeBase, max }).pipe(
+const fallowIn = (vitest: Vitest, mergeBase: string, max: number, patch: string) =>
+  runFallow(vitest, { mergeBase, max, patch }).pipe(
     Effect.map((mutated) => ({ fallow: Option.some(mutated), failed: Option.none<string>() })),
     Effect.catchTag("FallowNotStarted", ({ message }) => Effect.succeed({ fallow: Option.none<Mutated>(), failed: Option.some(message) }))
   )
@@ -74,14 +76,14 @@ const inScratch = Effect.fnUntraced(function*(
   commits: Commits,
   options: Options,
   kids: Children,
-  { sources, testCode }: Changed
+  { patch, sources, testCode }: Changed
 ) {
   const { base, head, root } = commits
   const vitest: Vitest = { ...yield* scratch(kids, root, head, "head"), project: options.project, children: kids }
   const before = yield* gitState(vitest)
   const reached = yield* related(vitest, sources)
   yield* reset(vitest).pipe(Effect.mapError(({ message }) => new MutantsFailed({ message })))
-  const { failed, fallow } = yield* fallowIn(vitest, base, options.max)
+  const { failed, fallow } = yield* fallowIn(vitest, base, options.max, patch)
   const killers = new Set(Option.match(fallow, { onNone: () => [], onSome: (found) => found.killers }))
   const searched = Option.isSome(failed)
     ? { tests: { ...NO_TESTS, newTestsUnavailable: "fallow didn't run" }, warnings: [] }
@@ -117,14 +119,14 @@ const locate = Effect.gen(function*() {
  */
 export const run = Effect.fnUntraced(function*(options: Options) {
   const { head, root } = yield* locate
-  const { base, files, uncommitted } = yield* changed(root, options.base, head)
+  const { base, files, patch, uncommitted } = yield* changed(root, options.base, head)
   const commits: Commits = { root, base, head }
   const sources = files.filter(({ path }) => isSource(path))
   const testCode = files.map(({ path }) => path).filter(isTestCode)
   const kids = yield* children
   const { failed, fallow, tests, warnings } = base === head || sources.length + testCode.length === 0
     ? NOTHING
-    : yield* inScratch(commits, options, kids, { sources: sources.map(({ path }) => path), testCode })
+    : yield* inScratch(commits, options, kids, { sources: sources.map(({ path }) => path), testCode, patch })
   const mutants = Option.match(fallow, { onNone: () => [], onSome: (found) => found.mutants })
   const report: Report = {
     schemaVersion: 1,

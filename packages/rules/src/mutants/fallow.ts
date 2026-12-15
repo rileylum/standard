@@ -51,8 +51,9 @@ export interface Mutated {
   readonly version: string
   readonly mutants: ReadonlyArray<MutantResult>
   /**
-   * The ids of the tests fallow named as a mutant's killer, in fallow's form: of every mutant it reported, the dropped
-   * ones in test files included, so a test that kills only a test helper's mutants is still named (review v4-4).
+   * The ids of the tests fallow named as a mutant's killer, in fallow's form: of every mutant it reported, any dropped
+   * one in a test file included (review v4-4). Since fallow is given no test file's lines (review v4-5), it makes no
+   * test helper's mutant, so a test whose only kills would be of one isn't named.
    */
   readonly killers: ReadonlyArray<string>
   /** Every mutant fallow listed, pending included. */
@@ -169,18 +170,19 @@ interface Pending {
  * per-mutant time cap (mutant-time-cap, stopped). It names none for a mutant past --max-mutants or one the run's time
  * budget never reached; the run's completion reasons tell those apart: without time-budget they are all left out,
  * without mutant-limit they are all the time budget's, and with both, those that --max let in but that didn't run (max
- * less those that ran or met the cap) are the time budget's. A reason fallow adds later counts as stopped: the mutant
- * was meant to run.
+ * less those that ran or met the cap) are the time budget's. Those that ran are counted in all of fallow's report, the
+ * dropped mutants included, since each took a place of --max (review v4-5). A reason fallow adds later counts as
+ * stopped: the mutant was meant to run.
  */
 const reasonOf = ({ pending_reason }: FallowMutant) => pending_reason ?? null
 
-const pendingOf = (report: FallowReport, max: number): Pending => {
+const pendingOf = (report: FallowReport, all: FallowReport, max: number): Pending => {
   const pending = report.mutants.filter(({ status }) => status === "pending")
   const capped = pending.filter((mutant) => reasonOf(mutant) === "mutant-time-cap").length
   const sampledOut = pending.filter((mutant) => reasonOf(mutant) === "sampled-out").length
   const unnamed = pending.filter((mutant) => reasonOf(mutant) === null).length
   const other = pending.length - capped - sampledOut - unnamed
-  const ran = report.mutants.filter(({ status }) => !NOT_RUN.has(status)).length
+  const ran = all.mutants.filter(({ status }) => !NOT_RUN.has(status)).length
   const budgetLeft = !report.completion.reasons.includes("time-budget")
     ? 0
     : !report.completion.reasons.includes("mutant-limit")
@@ -203,8 +205,9 @@ const baselineWarning = ({ file, message, test_id }: FallowReport["baseline_fail
 
 /**
  * The warning for the mutants fallow made in tests and in files that serve them (isTestSupport), which the report
- * leaves out (review v4-3 c, narrowed by review v4-4): fallow mutates a test helper the branch changed like any other
- * file, and its gaps are the harness's, not the code's. Every other file fallow mutates stays, .vue and .svelte included.
+ * leaves out (review v4-3 c, narrowed by review v4-4): their gaps are the harness's, not the code's. runFallow's patch
+ * already keeps fallow from making them; this names any that a fallow mutating outside its --diff-file made. Every
+ * other file fallow mutates stays, .vue and .svelte included.
  */
 const droppedWarning = (dropped: ReadonlyArray<FallowMutant>): ReadonlyArray<string> => {
   if (dropped.length === 0) {
@@ -221,12 +224,13 @@ const droppedWarning = (dropped: ReadonlyArray<FallowMutant>): ReadonlyArray<str
 /**
  * fallow's report in our terms (§5): the mutants it ran or couldn't, the pending ones counted only. Mutants in tests
  * and the files that serve them are left out before anything is counted, so the counts add up without them; their
- * killers still count.
+ * killers still count. fallow makes none there since it is given a patch without them (runFallow); this stays for a
+ * fallow that mutates outside its --diff-file.
  */
 const mapReport = (all: FallowReport, code: number, { max, project }: Decoding): Mutated => {
   const report: FallowReport = { ...all, mutants: all.mutants.filter(({ file }) => !isTestSupport(file)) }
   const dropped = all.mutants.filter(({ file }) => isTestSupport(file))
-  const pending = pendingOf(report, max)
+  const pending = pendingOf(report, all, max)
   const changed = report.worktree.changed_paths
   return {
     version: report.version,
@@ -324,10 +328,15 @@ const fallowBin = Effect.fnUntraced(function*(folder: string) {
   return join(dirname(realManifest), bin.value)
 }, Effect.catchTag("FileError", ({ message }) => Effect.fail(new FallowNotStarted({ message: `fallow couldn't be found: ${message}` }))))
 
-/** What fallow is asked: the changed lines since the merge-base, at most max covered mutants (0: all). */
+/**
+ * What fallow is asked: the lines patch adds since the merge-base, at most max covered mutants (0: all). patch leaves
+ * out the tests and the files that serve them (review v4-5): fallow ranks a test helper's mutants with the rest, and
+ * each one it ran took a place of --max, so on this repository's own branch all 60 went to dropped mutants.
+ */
 interface Asked {
   readonly mergeBase: string
   readonly max: number
+  readonly patch: string
 }
 
 /**
@@ -339,16 +348,22 @@ const FALLOW_LIMIT = "4 hours"
 
 /**
  * fallow mutation in the clone, once, with the environment of the tests and a temporary folder of its own. The
- * project's committed fallow config stays in force: its scope, per-line limit and time cap.
+ * project's committed fallow config stays in force: its scope, per-line limit and time cap. --changed-since still
+ * picks the files fallow reads; --diff-file, the patch, the lines it mutates (fallow's --help: "the diff filter wins
+ * for finding scope"). An empty patch, a branch that changes only tests, makes no mutant.
  */
-export const runFallow = Effect.fnUntraced(function*(vitest: Vitest, { max, mergeBase }: Asked) {
+export const runFallow = Effect.fnUntraced(function*(vitest: Vitest, { max, mergeBase, patch }: Asked) {
   const bin = yield* fallowBin(vitest.folder)
   const temporary = yield* folderForTests
+  const diffFile = join(yield* folderForTests, "mutated.diff")
+  yield* (yield* Files).write(diffFile, patch)
   const args = [
     bin,
     "mutation",
     "--changed-since",
     mergeBase,
+    "--diff-file",
+    diffFile,
     ...(max === 0 ? [] : ["--max-mutants", String(max)]),
     ...Option.match(vitest.project, { onNone: () => [], onSome: (name) => ["--runner-project", name] }),
     "--no-cache",

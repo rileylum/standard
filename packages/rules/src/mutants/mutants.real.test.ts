@@ -158,7 +158,9 @@ describe("changed on a real repository", () => {
         "src/i.ts": `// i\n${LINES.replace("= 4", "= 44")}`,
         "src/ü.ts": `// ü\n\n\n${LINES}`,
         "src/cut.ts": `// cut\n${LINES.replace("const two = 2\n", "")}`,
-        "src/added.ts": "export const added = true\nexport const other = false\n"
+        "src/added.ts": "export const added = true\nexport const other = false\n",
+        "src/testing/helper.ts": "export const helper = true\n",
+        "src/added.test.ts": "export const test = true\n"
       })
       yield* fs.symlink("added.ts", join(root, "src/link.ts"))
       yield* commitAll(root, "change")
@@ -180,8 +182,14 @@ describe("changed on a real repository", () => {
         "src/i.ts": [[5, 5]],
         "src/ü.ts": [[2, 3]],
         "src/cut.ts": [],
-        "src/added.ts": [[1, 2]]
+        "src/added.ts": [[1, 2]],
+        "src/testing/helper.ts": [[1, 1]],
+        "src/added.test.ts": [[1, 1]]
       })
+      // fallow's --diff-file (review v4-5): with the a/ and b/ prefixes, though diff.noprefix is set, and no test's or test helper's lines.
+      const headers = found.patch.split("\n").filter((line) => line.startsWith("+++ "))
+      expect(headers.toSorted()).toEqual([String.raw`+++ "b/src/\303\274.ts"`, "+++ b/src/[id].ts", "+++ b/src/added.ts", "+++ b/src/cut.ts", "+++ b/src/i.ts", "+++ b/src/new name.ts\t"])
+      expect(found.patch).toContain("+const five = 5\n")
       expect(found.uncommitted).toEqual(["src/i.ts", "src/staged.ts", "src/untracked.ts"])
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
