@@ -8,7 +8,8 @@
   },
   "scripts": {
     "test": "vitest run --project unit",
-    "test:real": "vitest run --project real",
+    "test:speed": "vitest run --project speed",
+    "test:real": "vitest run --project real --project speed",
     "check": "node packages/rules/dist/main.js --root packages/rules",
     "release": "node packages/rules/scripts/release.ts"
   },

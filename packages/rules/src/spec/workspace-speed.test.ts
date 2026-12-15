@@ -36,11 +36,12 @@ const timed = (lines: ReadonlyArray<string>) => {
 
 /**
  * Reads these lines, which has to take under 1 000 ms of CPU, whatever their shape. CPU time leaves out waiting for a
- * core, and the faster of two reads counts, since the first can pay for compiling the code and growing the heap. Even so,
- * a read in the whole suite, which runs on every core, takes up to twice what it takes alone. The rows that catch the
- * reader of 0.4.0, whose cost grew with the square of the file, are over the budget on it in plain Node too: 17 000 keys,
- * the chain of merges, 20 000 anchors, one mapping merged 9 900 times and the anchor used again 700 deep, the smallest at
- * about 1 300 ms. This reader takes at most 550 ms for any of them in the whole suite.
+ * core, and the faster of two reads counts, since the first can pay for compiling the code and growing the heap. This
+ * file runs by itself (pnpm test:speed, and after the real tests in pnpm test:real), with no other test's thread on its
+ * core. The rows that catch the reader of 0.4.0, whose cost grew with the square of the file, are over the budget on it:
+ * 17 000 keys, the chain of merges, 20 000 anchors, one mapping merged 9 900 times and the anchor used again 700 deep,
+ * the smallest at about 1 277 ms. This reader takes about 470 to 530 ms for any of them, so a reader up to about 1.9
+ * times slower than this one would still pass.
  */
 const readAtOnce = (...lines: ReadonlyArray<string>) => {
   const [first, second] = [timed(lines), timed(lines)]
