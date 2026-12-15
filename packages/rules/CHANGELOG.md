@@ -22,6 +22,72 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.9.0 — 2026-12-15
+
+Since 0.8.0. No rule is new or stricter, no engine moved, and there is nothing to baseline. The version is a minor
+because the standard, and every project made from its template, now needs **Node 24.22.1 or later within 24**, where
+any Node 24 would do before. The other changes are to the template: a test, and which Node 24 its CI takes.
+
+**To upgrade**, update Node to 24.22.1 or a later 24 first, wherever the project's tests or its server run. Then run
+`copier update`, `pnpm install` (commit the updated `pnpm-lock.yaml`), `pnpm check` and `pnpm test`.
+
+- **Node 24.22.1 or later within 24**, because an earlier Node 24 can corrupt what the apps send each other. Its
+  `JSON.parse` can take an object key that JSON escapes (one with a quote, a backslash or a control character in it)
+  for another that it read in the same place before. To see whether a Node has the bug, run this with it, as a script
+  or in its REPL. Node 24.13.0 has it:
+
+  ```js
+  JSON.parse(String.raw`{"a":0,"\\":1}`)
+  console.log(JSON.parse(String.raw`{"a":0,"\t":1}`)) // { a: 0, '\\': 1 } with the bug, { a: 0, '\t': 1 } without
+  ```
+
+  The server reads every request with it, so a handler can get a payload with a wrong key in it, and nothing reports
+  that. Node 24.22.1 has the fix. `engines` now asks for `^24.22.1`, in this package and in the project's own
+  `package.json`: with any other Node, pnpm warns and goes on.
+- Template: CI now takes the newest Node 24 (`check-latest: true` in `.github/workflows/ci.yml`), because the copy a
+  runner already has can be older than that.
+- Template: `protocol/src/wire.test.ts` now also round-trips the whole response of every RPC `protocol/src/index.ts`
+  exports, its exit: the success, the RPC's errors, its middleware's errors and the defects, as the one Schema the
+  server encodes and the client decodes, under the RPC's own parse options. It finds the RPCs at run time, so a new one
+  is covered with no list to edit. An RPC's new tests are:
+  - `<rpc>.exit`: the whole response;
+  - `<rpc>.exit.error`, `<rpc>.exit.streamError` and `<rpc>.exit.middleware.<key>`: each error it can carry, sent in
+    that response. The key is the one the middleware's class gives `RpcMiddleware.Service`, such as `Auth`. An error
+    that is a union has a test for each member instead, named by its place in the union and by its identifier, if it has
+    one (a `Schema.TaggedError`'s is its tag): `<rpc>.exit.error[0] (NotFound)`, or `<rpc>.exit.error[1][0]` for a
+    member of a union in that union. A union made with `{ mode: "oneOf" }` keeps one test, as a whole;
+  - `<rpc>.payload under its parse options` and, for a stream's chunks, `<rpc>.success.stream under its parse options`,
+    only if the RPC sets `Rpc.ParseOptions`. The tests from 0.3.9 use effect's defaults.
+- **After `copier update`, `pnpm test` can go red on your own RPCs.** That is no new rule: the test shows a bug the RPC
+  already has. A failing test's name says which RPC, and which part of it. Its message says what is wrong:
+  - `Property falsified`, with `Failure: Error: … came back as …`: the value before those words arrives as the one after
+    them. Each Schema may pass on its own, because the errors of an RPC and of its middleware are one union in the exit,
+    and one can be taken for another there. Say the RPC's error is `Schema.FiniteFromString` and its middleware's is
+    `Schema.String`: the middleware's `"403"` arrives as the number 403. Or say both are structs, and the middleware's
+    has the fields of the RPC's and one more: the client never gets that field. Or say both are a `Schema.TaggedError`
+    with the same tag. Their tests can now fail, when one class's value also decodes as the other: the middleware's then
+    arrives as an instance of the RPC's class, so `catchTag` still finds it but `instanceof` doesn't. The message names
+    both: `…, an instance of Expired, came back as one of another class, Refused`. Change the errors so that none can be
+    taken for another, by giving each its own `_tag`, say. Fix the Schemas, not the test.
+  - `Property falsified`, with `Failure: SchemaError: …`: a value fails to encode or decode, under the RPC's
+    `Rpc.ParseOptions` if it has them. With `onExcessProperty: "error"`, say, an RPC refuses its own payload, or its
+    client a stream's chunks, if their Schema sends a field that it doesn't declare.
+  - `… can't generate values for its round trip`, or `Property exhausted`: as for a Schema in 0.3.9. The first now names
+    what to annotate, such as `the error of the RPC's middleware Auth` or `member [1] of the RPC's error`. Until now, a
+    middleware's error had a test only if `index.ts` exports it.
+- Template: the tests of your Schemas, from 0.3.9, change in two ways:
+  - A failing one prints the value and what it came back as, with the fields of an error, not `returned false`.
+  - A Schema that effect validates asynchronously now passes in a union too, such as `Schema.NullOr` makes. It could
+    fail with `Type guard adapter can only return false for schema issues`.
+- Template: the same file has four new tests of its own, under `the wire test's calibration`, on four RPCs that only it
+  has. They prove that the tests of an exit pass a sound RPC, and fail one whose error arrives as another, without one
+  of its fields, or as another class. If one of them fails, an effect update changed its result: the file needs a fix,
+  not your protocol.
+- Template: with an older Node 24, the bug above can fail these tests for sound RPCs too. On Node 24.13.0 and 20 of
+  them, 1 or 2 runs in 100 failed, and about 1 in 5 when the RPCs' Schemas had records with any string as a key. The
+  message shows a key that came back as `"\\"`. The tests make no exception for it, since the server has the same bug:
+  update Node.
+
 ## 0.8.0 — 2026-12-14
 
 Since 0.7.0. No rule is new or stricter, no engine moved, and there is nothing to baseline. The version is a minor

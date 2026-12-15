@@ -36,7 +36,7 @@ Warnings, by rule (--warnings lists each one):
 The repo is also a [Copier](https://copier.readthedocs.io/) template. It creates a project that passes `check` as
 created: a pnpm workspace with `apps/server` (Node, Effect RPC over HTTP), `apps/ui` (Effect UI on Vite), a shared
 `protocol/`, a `platform/` in each app, the context map in `standard.json`, one example feature (`hello`) end to end,
-and an `AGENTS.md` for coding agents. It needs [uv](https://docs.astral.sh/uv/), Node 24 and pnpm 10.
+and an `AGENTS.md` for coding agents. It needs [uv](https://docs.astral.sh/uv/), Node 24 (24.22.1 or later) and pnpm 10.
 
 ```sh
 uvx --from copier==9.19.1 copier copy https://github.com/rileylum/standard.git my-app
