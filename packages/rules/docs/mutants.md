@@ -13,6 +13,7 @@ no remote, which keeps them away from your repository's git state, not from the 
 
 ```sh
 pnpm exec mutants                       # the branch's changes since its merge-base with main
+pnpm exec mutants --vitest-project unit # with several vitest projects: the tests of one
 pnpm exec mutants --base v1.2.0         # since a tag or a commit
 pnpm exec mutants --format json         # every mutant, the new tests and the warnings
 ```
@@ -30,7 +31,7 @@ line the tests never reach.
 | Flag | Meaning |
 | --- | --- |
 | `--base <ref>` | what the branch is compared with: its changes count from the merge-base of `HEAD` and this branch, tag or commit (default `main`, or `origin/main` when there is no local `main`) |
-| `--vitest-project <name>` | the one vitest project whose tests run: fallow's `--runner-project` and vitest's `--project`. Default: every project, for fallow (as its committed config selects them) and for the related and new-test runs, which is fine for a project with one vitest project. One run covers one project; there is no merging of several |
+| `--vitest-project <name>` | the one vitest project whose tests run: fallow's `--runner-project` and vitest's `--project`. Default: every project, for fallow (as its committed config selects them) and for the related and new-test runs, which is fine for a project with one vitest project. With several, name one: fallow's setup of all of them at once can outlast its watchdog, and the error then says to pass `--vitest-project`. One run covers one project; there is no merging of several |
 | `--max <n>` | the most mutants that a test covers to run, in fallow's rank order; `0` runs all (default `60`) |
 | `--format human\|json` | `human`: what wasn't killed, a line each; `json`: the whole report (default `human`) |
 
@@ -48,7 +49,7 @@ mutants, 99ddca1 → 7c2e4f0: 60 of 1473 run (fallow 3.52.0, project unit)
   killed 56 · survived 4 · timeout 0 · error 0 · no coverage 41 · pruned 14
   not run: 1358 left out (--max 60, or the committed per-line limit)
 survived  src/billing/total.ts:44:9  condition  === → !==
-no coverage  src/billing/refund.ts  no test runs these lines  (6 mutants)
+no coverage  src/billing/refund.ts  no test in project unit runs these lines  (6 mutants)
 new tests: 32 · never named as a killer 3 (sample: 60 of 1473) · failed in some of 10 runs 0
 note: the tests changed git state in the scratch clone (a tag): kills after it may be false
 survived: every test that runs the mutant's line passed with the mutant in it.
@@ -62,7 +63,9 @@ third, only when some mutants are pending, says how many were left out by `--max
 how many fallow's time cap stopped. Then come the mutants that ran and weren't killed (survivors first, then
 timeouts and errors), one line per file whose changed lines no test runs, the new tests, the files fallow skipped, and
 the warnings, each as a `note:`. With no changed source lines it says `no changed source lines to mutate`; with changed
-lines that gave no mutant, `the changed source lines gave no mutants`.
+lines that gave no mutant, `the changed source lines gave no mutants` (not when fallow didn't run: nothing was tried).
+With `--vitest-project`, a line no test runs says `no test in project <name> runs these lines`: the tests of another
+project may run it.
 
 ### Statuses
 
@@ -72,7 +75,7 @@ lines that gave no mutant, `the changed source lines gave no mutants`.
 | `survived` | `survived` | every test that runs the mutant's line passed with it in |
 | `timeout` | `timeout` | the tests didn't finish in time with the mutant in, as with a loop that no longer ends |
 | `error` | `runtime_error`, `compile_error`, `flaky`, `equivalent`, `not_killed_by_target`, and any status fallow adds later | something other than a test's verdict decided the mutant. The reason gives fallow's status and its message, or `fallow status <name>` for one this version of `mutants` doesn't know |
-| `noCoverage` | `no_coverage` | no test runs the line, so no test ran (`"no test runs this line"`) |
+| `noCoverage` | `no_coverage` | no test runs the line, so no test ran (`"no test runs this line"`, or with `--vitest-project`, `"no test in project <name> runs this line"`) |
 | `pruned` | `pruned` | fallow didn't run it, and says why: `pruned: dead-code`, `pruned: side-effect-sink` and so on |
 
 `noCoverage` and `pruned` are counted apart from each other and from `survived`: they are fallow's reach, mutants it
@@ -95,10 +98,10 @@ reached, so `mutants` tells them apart by why fallow says the run is partial.
 | `summary` | how many listed mutants have each status, under `killed`, `survived`, `timeout`, `error`, `noCoverage` and `pruned` |
 | `mutants[]` | one per mutant: `id` (fallow's `mutant_id`), `file` (relative to the git root), `line` and `column` (where it starts, from 1), `operator`, `edit`, `status`, `statusReason` (`null` for `killed`, `survived` and `timeout`), `killedBy` (fallow's id of the first test that failed with it, absent when none) and `durationMs` (how long its tests took, in fallow's words; `null` when no test ran it: `noCoverage` and `pruned` mutants) |
 | `newTests[]` | the tests the branch adds: `id`, `file`, `runs`, `failures`, `incomplete` and `namedAsKiller` (see [New tests](#new-tests)) |
-| `newTestsUnavailable` | present only when the new-test check couldn't run at all (no lockfile at the merge-base, an install that failed there), with the reason |
-| `newTestsUnavailableFiles[]` | `{ file, at, reason }`: a test file whose tests couldn't be listed or trusted, at `"head"` or at the merge-base (`"base"`); its tests are left out. A file is left out when it doesn't load, a test of it fails, or it fails outside its tests (an `afterAll` that throws: `fails outside its tests: …`), there or in any of its 10 runs. A file that fails at the merge-base is left out entirely, since all its tests would otherwise look new |
+| `newTestsUnavailable` | present only when the new-test check couldn't run at all, with the reason: no lockfile at the merge-base, an install that failed there, or fallow didn't run (`"fallow didn't run"`; the exit is 2 then) |
+| `newTestsUnavailableFiles[]` | `{ file, at, reason }`: a test file whose tests couldn't be listed or trusted, at `"head"` or at the merge-base (`"base"`); its tests are left out. A file is left out when it doesn't load, a test of it fails, or it fails outside its tests (an `afterAll` that throws: `fails outside its tests: …`), there or in any of its 10 runs; and when, in any of its 10 runs, vitest fails with every test of the file passed (an unhandled error or rejection: `vitest failed with every test of the file passed in n of 10 runs: …`). A file that fails at the merge-base is left out entirely, since all its tests would otherwise look new |
 | `notRun` | `uncommitted`: changed files not mutated because the changes aren't committed; `skipped[]`: `{ file, reason }` for each file fallow didn't mutate, in fallow's words |
-| `warnings[]` | what makes the evidence less sure: git state the tests changed, files they changed, a test that fails without any mutant, fallow's own errors (`fallow: <code>: <message>`), the time cap, a related run that failed outside any test file, a scope that couldn't be killed |
+| `warnings[]` | what makes the evidence less sure: git state the tests changed, files they changed, what they changed under `node_modules`, a test that fails without any mutant, fallow's own errors (`fallow: <code>: <message>`), the time cap, a vitest run stopped at mutants' 10-minute cap, a related run that failed outside any test file, a scope that couldn't be killed |
 
 `edit` is fallow's description of the change, `from → to`, which may be a placeholder such as `<condition>`: it is
 fallow's text, not the source text. `killedBy` keeps fallow's form, `<file>::<titles joined by " > ">`, with
@@ -128,24 +131,33 @@ the time cap), a good test can go unnamed, so the human line gives the sample an
   can fail; the human report says so once, and the exit is still 0.
 - `2`: `mutants` couldn't make a report, or fallow couldn't run. Without a report, one line on stderr says why: `--base` isn't a ref, the scratch clone or its install
   failed (an install that needs a newer lockfile, or one that changes tracked files, says `update and commit
-  pnpm-lock.yaml`), fallow exited 2 (an unknown `--vitest-project`, its setup watchdog) or printed something that
-  isn't a report, or a systemd user scope couldn't be started. When fallow couldn't start at all (the clone has no
+  pnpm-lock.yaml`; one that makes files git doesn't ignore names them apart, and says to add `node_modules` to
+  `.gitignore` when they are under it), the temporary folder is inside a workspace (`set TMPDIR to a folder outside
+  it`), fallow exited 2 (an unknown `--vitest-project`, its setup watchdog, which with several vitest projects and none
+  named says to pass `--vitest-project`) or printed something that isn't a report, or a systemd user scope couldn't be
+  started. When fallow couldn't start at all (the clone has no
   fallow, say), the report is printed all the same, with `engine.version` `null` and the reason in its warnings and on
   stderr: a consumer that reads exit 2 as "no report" should still try stdout.
 - `130`, `143`, `129`, `131`: stopped by SIGINT, SIGTERM, SIGHUP or SIGQUIT, after the same cleanup.
 
 ## Isolation
 
-The tests can do anything you can do, so `mutants` keeps them away from your repository, not from your machine.
+The tests can do anything you can do, so `mutants` keeps them away from your repository, not from your machine. What
+it guards against is what a mutant makes the tests do by accident to your repository, your pnpm store and your
+processes: a check turned off, a path or a branch name changed. It doesn't defend against a test written to escape:
+the tests are your project's own code, and they run with your rights.
 
 What it does:
 
 - It clones `HEAD` into a temporary folder (`git clone --no-hardlinks`), removes the clone's remote, gives it hooks of
   its own (an empty folder, so your global hooks don't run in it) and no reflog, and installs it with
   `pnpm install --offline --frozen-lockfile --package-import-method=copy` from your pnpm store: the packages are copies,
-  so a test that writes into a dependency in the clone doesn't change the store, or the projects linked to it. fallow,
-  the related run and the new-test runs all run in the clone; your checkout isn't touched. A second clone, of the
-  merge-base, lists the tests there.
+  so a test that writes into a dependency in the clone doesn't change the store, or the projects linked to it. A
+  commit without a `pnpm-workspace.yaml` of its own is installed with `--ignore-workspace`, and a temporary folder
+  inside another workspace (a `pnpm-workspace.yaml`, `lerna.json` or `package.json` with `workspaces` above it) is an
+  exit 2: pnpm would install that workspace, and vitest would keep its cache there. fallow, the related run and the
+  new-test runs all run in the clone; your checkout isn't touched. A second clone, of the merge-base, lists the tests
+  there.
 - What it starts doesn't see git's repository variables (`GIT_DIR`, `GIT_WORK_TREE` and the rest, which a git hook
   would pass on), pnpm's `NPM_CONFIG_WORKSPACE_DIR` (either spelling, which would send the clone's install into your
   checkout) or `NODE_PATH`. The tests also get `GIT_ALLOW_PROTOCOL=file`, `GIT_TERMINAL_PROMPT=0`,
@@ -153,17 +165,25 @@ What it does:
   `DBUS_SESSION_BUS_ADDRESS` or `XDG_RUNTIME_DIR`: git in a test uses local repositories only, asks for no password and
   reads none of your git config, and a plain `systemd-run --user` in a test fails.
 - Before fallow, before each run that lists the tests, and before each new-test file's 10 runs, it puts the clone's
-  files back as its commit has them, and removes every file a test left, even one git ignores (`git clean -x`),
-  keeping only what the install made (`node_modules`).
+  work tree back as its commit has it, and removes every file a test left there, even one git ignores (`git clean -x`),
+  keeping what the install made (`node_modules`) as it is.
 - It reads the clone's refs, `HEAD`, local config and the files under `.git/info` (where an `exclude` can make git
-  ignore a file) before any test runs and after the last. A change is a warning,
+  ignore a file), `.git/hooks`, `.git/objects/info` (where `alternates` can point git at another object store) and
+  `.git/shallow` before any test runs and after the last. A change is a warning,
   `the tests changed git state in the scratch clone (…): kills after it may be false`: fallow runs every mutant in the
-  same clone, so the state can't be put back between mutants. Files the tests change are a warning too.
+  same clone, so the state can't be put back between mutants. A hook a test writes doesn't run for `mutants`' own git
+  commands, but does for a test's. Files the tests change in the work tree, as fallow reports them, are a warning too.
+- It compares every entry under the install's `node_modules` (its type, size, time, inode and mode) at the same two
+  points, but for what vitest and fallow write there on every run (vitest's `.vite` and `.vitest-cache`, fallow's
+  `.fallow-verified`). A change is a warning, `the tests changed what the install made in the scratch clone (…)`: it
+  isn't put back, so fallow's later mutants and the new-test runs ran with it.
 - With a user systemd (`systemctl --user` answers), each command it starts runs in a systemd user scope of its own,
   `standard-mutants-<run>-<n>.scope`, which is killed as soon as the command is done and when `mutants` stops. So a
-  process a test starts, even one in a session of its own (`setsid`), doesn't outlive the run. A command counts as done
-  when it exits: its output goes to files, so a process it started that still holds that output open doesn't keep the
-  run waiting.
+  process a test starts, even one in a session of its own (`setsid`), doesn't outlive the run, unless it leaves the
+  scope (below). A command counts as done when it exits: the command's own output goes to files, so a process it
+  started that still holds that output open doesn't keep `mutants` waiting. That is the command's output only: a
+  process that a test starts and leaves holding its vitest worker's output keeps that vitest run going until
+  `mutants`' cap of 10 minutes on one vitest run, which then stops it and says so in a warning.
 - The install in the clone is stopped after 30 minutes, and fallow after 4 hours (a time budget in the committed fallow
   config, or a smaller `--max`, ends it sooner); either is an exit 2.
 - It removes its clones and temporary folders at the end, and names on stderr any it couldn't remove.
@@ -175,9 +195,12 @@ What it doesn't stop:
 - A process a test asks your service manager to start (`systemd-run --user`, or anything else over D-Bus) runs
   outside the scope, so the scope's kill doesn't end it. The tests' environment has no session bus, but a test that
   finds the bus by itself (`/run/user/<uid>/bus`) can still ask.
+- A process can move itself out of the scope into another cgroup you own, by writing its pid to that cgroup's
+  `cgroup.procs`; the scope's kill doesn't end it then. Only a test written to escape does that.
+- A test that writes into `node_modules` changes the runs after it: `mutants` warns, and doesn't undo it.
 - Without a user systemd (a container, macOS, some CI), a process a test starts can outlive the run when it is in a
-  session of its own (`setsid`), or when the command that started it finished normally. Only an interrupted command is
-  killed, with its process group.
+  session or process group of its own (`setsid`). What is left in a command's own process group is stopped with it,
+  whether the command ended by itself or was interrupted: SIGTERM, then SIGKILL 5 seconds later.
 - pnpm's install records each clone it installs under your store's `projects/` folder. The links point at the removed
   clones afterwards; `pnpm store prune` clears them. Nothing else in the store changes: fallow writes nothing there.
 

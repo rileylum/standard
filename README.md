@@ -260,15 +260,16 @@ and says so. Fix it in one of these ways:
 ## Run mutants
 
 ```sh
-pnpm exec mutants                  # which changes to this branch's code its tests don't notice, since its merge-base with main
-pnpm exec mutants --format json    # every mutant, the tests the branch adds, and the warnings
+pnpm exec mutants --vitest-project unit                  # which changes to this branch's code the unit tests don't notice, since its merge-base with main
+pnpm exec mutants --vitest-project unit --format json    # every mutant, the tests the branch adds, and the warnings
 ```
 
 `mutants` runs `fallow mutation` on the lines the branch changed, in a scratch clone of `HEAD`, and lists the mutants
 the tests don't kill, with those no test runs and those fallow pruned counted apart. It also runs each test the branch
 adds 10 times and says whether fallow named it as a killer. It takes minutes and it is advice: it exits 0 with the
 report whatever the report says (2 when it can't make one, or when fallow couldn't run), and neither the guard's check
-at Stop nor CI runs it. In this repo, `pnpm mutants` runs it on the `unit` project.
+at Stop nor CI runs it. In this repo, `pnpm mutants` runs the first line. With several vitest projects, name one:
+fallow's setup of all of them at once can outlast its watchdog.
 
 The tests run with your rights, your network and the tokens in your environment: a mutant that turns off a check in
 the code they run can make that code publish, delete or send what it otherwise wouldn't. They run in a scratch clone
