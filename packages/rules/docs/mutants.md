@@ -95,7 +95,7 @@ fallow says the run is partial.
 | --- | --- |
 | `base`, `head` | the merge-base of `HEAD` and `--base`, and `HEAD`, as full SHAs |
 | `engine` | `{ "name": "fallow", "version": "3.52.0" }`; `version` is `null` when fallow didn't run (with nothing to mutate, or when it couldn't start: then a warning says why, and the exit is 2) |
-| `sampled` | `mutants`: every mutant fallow made but those in tests and the files that serve them (see [What it can't find](#what-it-cant-find)), pending ones included; `run`: those it ran (neither pending, `noCoverage` nor `pruned`); `notRun`: the pending ones fallow's time cap or time budget stopped; `leftOut`: the pending ones past `--max` or the committed per-line limit; `max`: `--max` (`0`: no limit). Each mutant is in one place: `mutants` is the length of `mutants[]`, plus `notRun`, plus `leftOut` |
+| `sampled` | `mutants`: every mutant fallow made (none in tests or the files that serve them: see [What it can't find](#what-it-cant-find)), pending ones included; `run`: those it ran (neither pending, `noCoverage` nor `pruned`); `notRun`: the pending ones fallow's time cap or time budget stopped; `leftOut`: the pending ones past `--max` or the committed per-line limit; `max`: `--max` (`0`: no limit). Each mutant is in one place: `mutants` is the length of `mutants[]`, plus `notRun`, plus `leftOut` |
 | `summary` | how many listed mutants have each status, under `killed`, `survived`, `timeout`, `error`, `noCoverage` and `pruned` |
 | `mutants[]` | one per mutant: `id` (fallow's `mutant_id`), `file` (relative to the git root), `line` and `column` (where it starts, from 1), `operator`, `edit`, `status`, `statusReason` (`null` for `killed`, `survived` and `timeout`), `killedBy` (fallow's id of the first test that failed with it, absent when none) and `durationMs` (how long its tests took, in fallow's words; `null` when no test ran it: `noCoverage` and `pruned` mutants) |
 | `newTests[]` | the tests the branch adds: `id`, `file`, `runs`, `failures`, `incomplete` and `namedAsKiller` (see [New tests](#new-tests)) |
@@ -120,8 +120,8 @@ test 10 times, with retries off, and gives each new test:
 - `runs`: in how many of the 10 runs it ran (a run that skips it doesn't count), and `incomplete`: how many of the
   runs gave no result for its file;
 - `failures`: in how many it failed. A new test that fails in some runs and passes in others is flaky;
-- `namedAsKiller`: whether fallow named it as the test that killed some mutant, a mutant the report drops (in a test
-  helper, say) included.
+- `namedAsKiller`: whether fallow named it as the test that killed some mutant. fallow makes no mutant in a test
+  helper, so a test whose only kills would be there is never named.
 
 fallow names only the first test that fails for each mutant, so `namedAsKiller: false` means fallow never named the test,
 not that the test can't fail; the human line says "never named as a killer". When some mutants didn't run (`--max`, or
@@ -215,12 +215,12 @@ What it doesn't stop:
 
 ## What it can't find
 
-fallow doesn't mutate test files (`*.test.ts`), and `mutants` drops the mutants fallow makes in the other files
-that are tests or serve them, by path, whatever the extension: `*.test.*` and `*.spec.*` files, declaration files
-(`*.d.ts`) and files under a `test/`, `tests/`, `testing/`, `fixtures/`, `dist/` or `node_modules/` folder, such as a
-module's test helpers in `testing/`. They are left out of `mutants[]` and every count, and one warning gives how many
-and names up to five of their files; they still take places in fallow's `--max`, and a kill of one still names its
-test as a killer. Every other file fallow mutates stays, `.vue`, `.svelte` and `.astro` files included; but `mutants`
+fallow doesn't mutate test files (`*.test.ts`), and `mutants` gives fallow (as `--diff-file`) only the changed lines
+of the files that aren't tests and don't serve them, by path, whatever the extension: not those of `*.test.*` and
+`*.spec.*` files, declaration files (`*.d.ts`) or files under a `test/`, `tests/`, `testing/`, `fixtures/`, `dist/` or
+`node_modules/` folder, such as a module's test helpers in `testing/`. So fallow makes no mutant there, and none takes
+a place of `--max`. Should fallow report one anyway, it is left out of `mutants[]` and every count, and one warning
+gives how many and names up to five of their files. Every other file fallow mutates stays, `.vue`, `.svelte` and `.astro` files included; but `mutants`
 starts fallow only when the branch changes a JavaScript or TypeScript file (or a test), so a branch that changes only
 such files says `no changed source lines to mutate`. So `mutants` finds gaps in the code a branch changes, not in a test harness. The template's `protocol/src/wire.test.ts` is such a harness. The three gaps found in it so far are caught by
 its own calibration rows and by the standard's tests that render and run the template; `mutants` reports none of them,
