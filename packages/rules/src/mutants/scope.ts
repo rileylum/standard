@@ -19,9 +19,9 @@ import { oneLine } from "./text.ts"
  * one that moves a process of its own into another cgroup the user owns (by writing its pid to that cgroup's
  * cgroup.procs): the kill is of the scope, and such a process is no longer in it. mutants guards against what a mutant
  * makes the tests do by accident, not against a test written to escape; both are documented limits.
- * Without a user systemd (containers, macOS, some CI), only Process.run's kill of the command's process group on an
- * interrupt stays, and a descendant in a session of its own, or one that a command left when it ended, can outlive the
- * run.
+ * Without a user systemd (containers, macOS, some CI), only the command's process group is stopped when the command
+ * ends or is interrupted (Process.layerWith: SIGTERM, then SIGKILL), and a descendant in a session or process group of
+ * its own (setsid) can outlive the run.
  */
 
 export interface Children {
