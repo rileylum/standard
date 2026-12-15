@@ -41,8 +41,6 @@ for a new command, `mutants`. It adds no dependency: it runs the fallow 3.52.0 t
 - The CPU budgets of `spec.workspace` (`workspace-speed.test.ts`) run by themselves now, as the vitest project `speed`:
   `pnpm test:speed`, which CI runs after `pnpm test`, and after the real tests in `pnpm test:real`. Beside the other unit
   tests, a thread's CPU time grew with the suite and with the machine's load.
-- A command that this package starts and then stops (a timeout, an interrupt) now gets SIGKILL 5 seconds after SIGTERM
-  if it is still there, with everything in its process group (`forceKillAfter`).
 
 ## 0.9.0 — 2026-12-15
 

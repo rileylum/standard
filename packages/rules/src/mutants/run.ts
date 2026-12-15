@@ -83,18 +83,19 @@ const inScratch = Effect.fnUntraced(function*(
   yield* reset(vitest).pipe(Effect.mapError(({ message }) => new MutantsFailed({ message })))
   const { failed, fallow } = yield* fallowIn(vitest, base, options.max)
   const killers = new Set(Option.match(fallow, { onNone: () => [], onSome: ({ mutants }) => mutants.flatMap(({ killedBy }) => killedBy ?? []) }))
-  const tests = Option.isSome(failed)
-    ? { ...NO_TESTS, newTestsUnavailable: "fallow didn't run" }
+  const searched = Option.isSome(failed)
+    ? { tests: { ...NO_TESTS, newTestsUnavailable: "fallow didn't run" }, warnings: [] }
     : yield* newTests({ ...commits, vitest, paths: new Set([...testCode, ...reached.tests]), killers })
   const changes = gitStateChanges(before, yield* gitState(vitest))
   const outcome: InScratch = {
     fallow,
     failed,
-    tests,
+    tests: searched.tests,
     warnings: [
       ...Option.toArray(reached.warning),
       ...Option.match(fallow, { onNone: () => [], onSome: ({ warnings }) => warnings }),
-      ...(changes.length === 0 ? [] : [`the tests changed git state in the scratch clone (${changes.join(", ")}): kills after it may be false`])
+      ...searched.warnings,
+      ...changes
     ]
   }
   return outcome

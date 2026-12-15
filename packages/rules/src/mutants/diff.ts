@@ -13,7 +13,8 @@ interface Changes {
   readonly uncommitted: ReadonlyArray<string>
 }
 
-const SOURCE = /\.(?:tsx?|[cm]ts|[cm]?js)$/u
+/** JavaScript and TypeScript, JSX included: the extensions of vitest's default include, ?(c|m)[jt]s?(x). */
+const SOURCE = /\.[cm]?[jt]sx?$/u
 const TEST_SUPPORT = /\.(?:test|spec)\.[^/]*$|\.d\.ts$|(?:^|\/)(?:tests?|testing|fixtures|dist|node_modules)\//u
 
 /** Whether the path is code whose changes are mutated: not a test, a declaration file, or in a folder that serves tests. */

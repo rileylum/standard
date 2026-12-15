@@ -1,5 +1,6 @@
-import { join } from "node:path"
-import { Cause, Console, Effect, Exit, Option, Schema, Scope } from "effect"
+import { dirname, join } from "node:path"
+import { Cause, Console, Effect, Exit, FileSystem, Option, Schema, Scope } from "effect"
+import type { PlatformError } from "effect"
 import { Files, Git, Process } from "../platform/index.ts"
 import type { ProcessResult } from "../platform/index.ts"
 import { MutantsFailed } from "./model.ts"
@@ -97,12 +98,17 @@ const pnpmError = ({ stderr, stdout }: ProcessResult): string => {
   return /ERR_PNPM_(?:OUTDATED|LOCKFILE)/u.test(said) ? `${said}; ${LOCKFILE_ADVICE}` : said
 }
 
+/** pnpm's workspace manifest. */
+const WORKSPACE = "pnpm-workspace.yaml"
+
 /**
  * Installs the commit's own lockfile from the project's store, with the project's pnpm settings: no flag here lets a
  * script run that the project's own install wouldn't. The store is named because pnpm picks one by the disk a project
  * is on, and the temporary folder can be on another, whose store is empty. The reporter is, because `pnpm -s` would
  * pass its silence on. The packages are copied from the store, not linked: on the store's disk pnpm would hard-link
  * them, and a test that writes into a dependency in the clone would change the store, and every project linked to it.
+ * A commit without a workspace manifest of its own is installed with --ignore-workspace: pnpm would otherwise look for
+ * one in the folders above the clone, and with the temporary folder inside another project's workspace, install that.
  */
 const install = Effect.fnUntraced(function*(children: Children, root: string, folder: string, commit: string) {
   const process = yield* Process
@@ -110,13 +116,15 @@ const install = Effect.fnUntraced(function*(children: Children, root: string, fo
   if (store.code !== 0) {
     return yield* new MutantsFailed({ message: `pnpm store path failed: ${pnpmError(store)}` })
   }
+  const ownWorkspace = yield* (yield* Files).exists(join(folder, WORKSPACE))
   const args = [
     "install",
     "--offline",
     "--frozen-lockfile",
     "--reporter=append-only",
     "--package-import-method=copy",
-    `--store-dir=${store.stdout.trim()}`
+    `--store-dir=${store.stdout.trim()}`,
+    ...(ownWorkspace ? [] : ["--ignore-workspace"])
   ]
   const ended = yield* children.run("pnpm", args, folder).pipe(Effect.timeoutOption(INSTALL_LIMIT))
   if (Option.isNone(ended)) {
@@ -128,9 +136,32 @@ const install = Effect.fnUntraced(function*(children: Children, root: string, fo
   }
 })
 
-/** The paths `git status --porcelain -z` names: what differs from HEAD, or is new and not ignored. */
-const statusPaths = (status: string): ReadonlyArray<string> =>
-  status.split("\0").filter((entry) => entry.length > 3).map((entry) => entry.slice(3))
+/** An entry of `git status --porcelain=v1 -z`: its two status letters, a space and the path. "??" is a new file. */
+const statusEntries = (status: string): ReadonlyArray<{ readonly path: string; readonly untracked: boolean }> =>
+  status.split("\0").filter((entry) => entry.length > 3).map((entry) => ({ path: entry.slice(3), untracked: entry.startsWith("??") }))
+
+const NODE_MODULES = /(?:^|\/)node_modules(?:\/|$)/u
+
+/**
+ * Why the install left the clone dirty, from git status, for the message: the tracked files it changed (with the
+ * lockfile advice), and the files it made that git doesn't ignore, apart; for those under node_modules, the advice is
+ * to make git ignore node_modules.
+ */
+const namesOf = (paths: ReadonlyArray<{ readonly path: string }>): string => paths.map(({ path }) => oneLine(path)).join(", ")
+
+const dirtyInstall = (status: string): Option.Option<string> => {
+  const entries = statusEntries(status)
+  const tracked = entries.filter(({ untracked }) => !untracked)
+  const untracked = entries.filter(({ untracked }) => untracked)
+  const modules = untracked.some(({ path }) => NODE_MODULES.test(path))
+  const parts = [
+    ...(tracked.length === 0 ? [] : [`the install changed tracked files: ${namesOf(tracked)}; ${LOCKFILE_ADVICE}`]),
+    ...(untracked.length === 0
+      ? []
+      : [`the install made files git doesn't ignore: ${namesOf(untracked)}; ${modules ? "add node_modules to .gitignore" : "make git ignore them in .gitignore"}`])
+  ]
+  return parts.length === 0 ? Option.none() : Option.some(parts.join("; "))
+}
 
 /**
  * fallow refuses a clone whose files differ from its commit, and its kills would be judged on what the install made of
@@ -138,9 +169,9 @@ const statusPaths = (status: string): ReadonlyArray<string> =>
  * the end of the run. git's ignored files, node_modules among them, don't count.
  */
 const checkInstalled = Effect.fnUntraced(function*(folder: string) {
-  const changed = statusPaths(yield* git(folder, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]))
-  if (changed.length > 0) {
-    return yield* new MutantsFailed({ message: `the install changed tracked files: ${changed.map((path) => oneLine(path)).join(", ")}; ${LOCKFILE_ADVICE}` })
+  const dirty = dirtyInstall(yield* git(folder, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]))
+  if (Option.isSome(dirty)) {
+    return yield* new MutantsFailed({ message: dirty.value })
   }
 })
 
@@ -161,6 +192,32 @@ const ignoredIn = Effect.fnUntraced(function*(folder: string) {
   return listed.split("\0").filter((path) => path !== "")
 })
 
+/** What makes a folder a workspace's root, for pnpm and for vite, whose root vitest keeps its module cache in. */
+const WORKSPACE_ROOTS = [WORKSPACE, "lerna.json"]
+
+const Workspaces = Schema.Struct({ workspaces: Schema.Unknown })
+const hasWorkspaces = Schema.decodeUnknownOption(Schema.fromJsonString(Workspaces))
+
+/**
+ * The workspace root above folder, if there is one: a folder with a pnpm-workspace.yaml or lerna.json, or a
+ * package.json with workspaces. A clone in it would be taken for one of its projects: vitest, fallow's included, puts
+ * its module cache in the workspace root's node_modules.
+ */
+const enclosingWorkspace = Effect.fnUntraced(function*(folder: string) {
+  const files = yield* Files
+  for (let at = folder; ; at = dirname(at)) {
+    const marked = yield* Effect.findFirst(WORKSPACE_ROOTS, (name) => files.exists(join(at, name)))
+    const manifest = join(at, "package.json")
+    const listed = (yield* files.isFile(manifest)) && Option.isSome(hasWorkspaces(yield* Effect.orElseSucceed(files.read(manifest), () => "")))
+    if (Option.isSome(marked) || listed) {
+      return Option.some(at)
+    }
+    if (dirname(at) === at) {
+      return Option.none<string>()
+    }
+  }
+})
+
 /**
  * A clone of the commit, installed, and removed when the scope closes: after the report, a failure or an interrupt.
  * name tells one run's clones apart. Gives the clone's real path, which is how vitest names the files in it.
@@ -172,7 +229,15 @@ export const scratch = Effect.fnUntraced(function*(children: Children, root: str
     const advice = name === "head" ? `commit ${LOCKFILE}: ` : ""
     return yield* new MutantsFailed({ message: `${advice}${short} has no ${LOCKFILE}, and its scratch clone is installed from that` })
   }
-  const folder = join(yield* files.realPath(yield* folderForTests), `standard-mutants-${name}`)
+  const temporary = yield* files.realPath(yield* folderForTests)
+  const workspace = yield* enclosingWorkspace(temporary)
+  if (Option.isSome(workspace)) {
+    return yield* new MutantsFailed({
+      message: `the temporary folder ${oneLine(temporary)} is inside the workspace at ${oneLine(workspace.value)}, which the scratch clone's ` +
+        "install and tests would act on: set TMPDIR to a folder outside it"
+    })
+  }
+  const folder = join(temporary, `standard-mutants-${name}`)
   yield* cloneInto(root, folder, commit).pipe(
     Effect.mapError(({ message }) => new MutantsFailed({ message: `scratch clone failed: ${message}` }))
   )
@@ -200,27 +265,95 @@ export const reset = ({ commit, folder, installed }: Scratch) =>
   )
 
 /**
- * What git says of a clone that a test can change: its refs, where HEAD is, its own config and the files of .git/info
- * (exclude, which makes git ignore files, among them), each by its hash; or, when git couldn't say, why not.
+ * What a test can change in a clone that a reset doesn't put back: what git says of it (its refs, where HEAD is, its own
+ * config) and the files of .git that git reads beside them (.git/info, where exclude makes git ignore files; .git/hooks;
+ * .git/objects/info, where alternates point git at other object stores; .git/shallow), each by its hash; and what the
+ * install made under node_modules, each entry by what lstat says of it. When git or the files couldn't be read, why not.
  */
 interface GitState {
   readonly refs: ReadonlyMap<string, string>
   readonly head: string
   readonly config: ReadonlyMap<string, string>
-  readonly info: ReadonlyMap<string, string>
+  readonly files: ReadonlyMap<string, string>
+  readonly installed: ReadonlyMap<string, string>
   readonly unreadable?: string
 }
 
-/** The files under the clone's .git/info, each by its hash: none when there is no such folder, as after a clone. */
-const infoOf = Effect.fnUntraced(function*(folder: string) {
+/** The folders and files of .git, beside refs, HEAD and config, that a test can change and git then reads. */
+const GIT_FILES = [".git/info", ".git/hooks", ".git/objects/info", ".git/shallow"]
+
+/** The files at path, relative to the clone, each by its hash: path itself if it is a file, those under it if a folder. */
+const hashedAt = Effect.fnUntraced(function*(folder: string, path: string) {
   const files = yield* Files
-  const info = join(folder, ".git", "info")
-  if (!(yield* files.exists(info))) {
-    return new Map<string, string>()
+  const at = join(folder, path)
+  if (!(yield* files.exists(at))) {
+    return []
   }
-  const hashed = yield* Effect.forEach(yield* files.list(info), (name) =>
-    Effect.map(files.hash(join(info, name)), (hash) => [`.git/info/${name}`, hash] as const))
-  return new Map(hashed)
+  const names = (yield* files.isFile(at)) ? [""] : yield* files.list(at)
+  return yield* Effect.forEach(names, (name) => {
+    const file = name === "" ? path : `${path}/${name}`
+    return Effect.map(files.hash(join(folder, file)), (hash) => [file, hash] as const)
+  })
+})
+
+/** The files of GIT_FILES, each by its hash. */
+const gitFilesOf = (folder: string) =>
+  Effect.map(Effect.forEach(GIT_FILES, (path) => hashedAt(folder, path)), (all) => new Map(all.flat()))
+
+/**
+ * What lstat says of an entry that a write to it changes: its type, size, modification time, inode and mode. A folder's
+ * size and time change with the entries in it, which are compared themselves, so a folder's are left out.
+ */
+const entryOf = (info: FileSystem.File.Info): string =>
+  info.type === "Directory"
+    ? `${info.type} ${info.mode}`
+    : [info.type, info.size, Option.match(info.mtime, { onNone: () => "", onSome: (date) => date.getTime() }), Option.getOrElse(info.ino, () => ""), info.mode]
+      .join(" ")
+
+/**
+ * What the tools write under node_modules on every run, which isn't a test's doing: vitest's caches (its results under
+ * .vite/vitest, the transformed modules under .vitest-cache) at the top of a node_modules, and the file fallow's
+ * launcher leaves in its platform package once it has checked the binary.
+ */
+const TOOLS_OWN = { top: new Set([".vite", ".vitest-cache"]), anywhere: new Set([".fallow-verified"]) }
+
+const isToolsOwn = (name: string, top: boolean): boolean => TOOLS_OWN.anywhere.has(name) || (top && TOOLS_OWN.top.has(name))
+
+/**
+ * Every entry under the folder, relative to the clone, by what lstat says of it and, for a link, where it points, but
+ * the tools' own (TOOLS_OWN; top says whether the folder is a node_modules itself). Links aren't followed: pnpm's
+ * node_modules links each package into its own .pnpm folder, which is walked once.
+ */
+const treeAt = (
+  fs: FileSystem.FileSystem,
+  folder: string,
+  path: string,
+  top = true
+): Effect.Effect<ReadonlyArray<readonly [string, string]>, PlatformError.PlatformError> =>
+  Effect.gen(function*() {
+    const entries = (yield* fs.readDirectoryEntries(join(folder, path))).filter(({ name }) => !isToolsOwn(name, top))
+    const found = yield* Effect.forEach(entries, ({ name }) =>
+      Effect.gen(function*() {
+        const entry = `${path}/${name}`
+        const info = yield* fs.lstat(join(folder, entry))
+        const target = info.type === "SymbolicLink" ? ` → ${yield* fs.readLink(join(folder, entry))}` : ""
+        const own = [entry, `${entryOf(info)}${target}`] as const
+        return info.type === "Directory" ? [own, ...yield* treeAt(fs, folder, entry, false)] : [own]
+      }), { concurrency: 16 })
+    return found.flat()
+  })
+
+/** A folder that is a node_modules of the install's, as git lists it: "node_modules/", "packages/rules/node_modules/". */
+const isModules = (path: string): boolean => /(?:^|\/)node_modules\/$/u.test(path)
+
+/** What the install made under node_modules, entry by entry. */
+const installedOf = Effect.fnUntraced(function*({ folder, installed }: Scratch) {
+  const fs = yield* FileSystem.FileSystem
+  const roots = installed.filter(isModules).map((path) => path.slice(0, -1))
+  // One that is gone has no entries: a test that removes it shows as each entry removed.
+  const trees = yield* Effect.forEach(roots, (root) =>
+    Effect.flatMap(fs.exists(join(folder, root)), (present) => (present ? treeAt(fs, folder, root) : Effect.succeed([]))))
+  return new Map(trees.flat())
 })
 
 const pairs = (text: string, separator: string): ReadonlyMap<string, string> =>
@@ -229,18 +362,21 @@ const pairs = (text: string, separator: string): ReadonlyMap<string, string> =>
     return at === -1 ? [line, ""] : [line.slice(0, at), line.slice(at + 1)]
   }))
 
-/** The clone's git state now. */
-export const gitState = Effect.fnUntraced(function*({ folder }: Scratch) {
-  const refs = pairs(yield* git(folder, ["for-each-ref", "--format=%(refname) %(objectname)"]), " ")
-  const head = [
-    (yield* git(folder, ["rev-parse", "HEAD"])).trim(),
-    (yield* (yield* Process).run("git", [`--git-dir=${join(folder, ".git")}`, "symbolic-ref", "--quiet", "HEAD"], folder)).stdout.trim()
-  ].join(" ").trim()
-  const config = pairs(yield* git(folder, ["config", "--local", "--list"]), "=")
-  const state: GitState = { refs, head, config, info: yield* infoOf(folder) }
-  return state
-}, Effect.catchTag(["MutantsFailed", "ProcessFailed", "FileError"], ({ message }) =>
-  Effect.succeed<GitState>({ refs: new Map(), head: "", config: new Map(), info: new Map(), unreadable: message })))
+const NONE: GitState = { refs: new Map(), head: "", config: new Map(), files: new Map(), installed: new Map() }
+
+/** The clone's state now. */
+export const gitState = (scratch: Scratch) =>
+  Effect.gen(function*() {
+    const { folder } = scratch
+    const refs = pairs(yield* git(folder, ["for-each-ref", "--format=%(refname) %(objectname)"]), " ")
+    const head = [
+      (yield* git(folder, ["rev-parse", "HEAD"])).trim(),
+      (yield* (yield* Process).run("git", [`--git-dir=${join(folder, ".git")}`, "symbolic-ref", "--quiet", "HEAD"], folder)).stdout.trim()
+    ].join(" ").trim()
+    const config = pairs(yield* git(folder, ["config", "--local", "--list"]), "=")
+    const state: GitState = { refs, head, config, files: yield* gitFilesOf(folder), installed: yield* installedOf(scratch) }
+    return state
+  }).pipe(Effect.catch(({ message }) => Effect.succeed<GitState>({ ...NONE, unreadable: message })))
 
 /** What changed in one map: each name added, removed or changed. */
 const changesIn = (kind: string, before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): ReadonlyArray<string> => {
@@ -254,19 +390,46 @@ const changesIn = (kind: string, before: ReadonlyMap<string, string>, after: Rea
   })
 }
 
+/** The most changed node_modules entries a warning names. */
+const MOST_NAMED = 10
+
+/** What the hooks note says, once, when a test changed .git/hooks. */
+const HOOKS_NOTE = "mutants' own git commands run no hook (core.hooksPath=/dev/null), but a test's git commands in the clone do"
+
+/** The warning for what the tests changed in git's own state, when they changed any. */
+const gitWarning = (before: GitState, after: GitState): ReadonlyArray<string> => {
+  const changes = [
+    ...changesIn("ref", before.refs, after.refs),
+    ...(before.head === after.head ? [] : ["HEAD moved"]),
+    ...changesIn("config", before.config, after.config),
+    ...changesIn("file", before.files, after.files)
+  ]
+  if (changes.length === 0) {
+    return []
+  }
+  const hooks = changes.some((change) => change.startsWith("file .git/hooks/")) ? `; ${HOOKS_NOTE}` : ""
+  return [`the tests changed git state in the scratch clone (${changes.join(", ")}): kills after it may be false${hooks}`]
+}
+
+/** The warning for what the tests changed of what the install made, when they changed any: MOST_NAMED of them named. */
+const installedWarning = (before: GitState, after: GitState): ReadonlyArray<string> => {
+  const changes = changesIn("", before.installed, after.installed).map((change) => change.trimStart())
+  if (changes.length === 0) {
+    return []
+  }
+  const more = changes.length - MOST_NAMED
+  const named = `${changes.slice(0, MOST_NAMED).join(", ")}${more > 0 ? ` and ${more} more` : ""}`
+  return [`the tests changed what the install made in the scratch clone (${named}): the runs after it, fallow's and the new tests', ran with the change`]
+}
+
 /**
- * What the tests changed in the clone's git state, between before and after, for a warning: none when nothing did. A
- * state that couldn't be read is a change too.
+ * What the tests changed in the clone, between before and after, as warnings: none when nothing did. A state that
+ * couldn't be read is a change too.
  */
 export const gitStateChanges = (before: GitState, after: GitState): ReadonlyArray<string> => {
   const unreadable = before.unreadable ?? after.unreadable
   if (unreadable !== undefined) {
-    return [`its git state couldn't be read: ${oneLine(unreadable)}`]
+    return [`the tests changed git state in the scratch clone (its git state couldn't be read: ${oneLine(unreadable)}): kills after it may be false`]
   }
-  return [
-    ...changesIn("ref", before.refs, after.refs),
-    ...(before.head === after.head ? [] : ["HEAD moved"]),
-    ...changesIn("config", before.config, after.config),
-    ...changesIn("file", before.info, after.info)
-  ]
+  return [...gitWarning(before, after), ...installedWarning(before, after)]
 }

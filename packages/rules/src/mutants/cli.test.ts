@@ -114,6 +114,26 @@ describe("mutants: the scratch clone (review v4-1 Fix 3 and 4)", () => {
       }
     }).pipe(onProject()))
 
+  it.effect("review v4-2 Fix 5: a commit without a pnpm-workspace.yaml of its own is installed with --ignore-workspace", () =>
+    Effect.gen(function*() {
+      yield* printed([])
+      const installs = (yield* rawCalls).filter((call) => call.includes("pnpm") && call.includes("install"))
+      expect(installs).toHaveLength(2)
+      expect(installs.map((call) => call.includes("--ignore-workspace"))).toEqual([true, true])
+    }).pipe(onProject()))
+
+  it.effect("review v4-2 Fix 5: one with a pnpm-workspace.yaml is installed as its workspace", () =>
+    Effect.gen(function*() {
+      yield* printed([])
+      const installs = (yield* rawCalls).filter((call) => call.includes("pnpm") && call.includes("install"))
+      expect(installs).toHaveLength(2)
+      expect(installs.map((call) => call.includes("--ignore-workspace"))).toEqual([false, false])
+    }).pipe(onProject({
+      ...PROJECT,
+      head: { ...PROJECT.head, "pnpm-workspace.yaml": "packages: []\n" },
+      base: { ...PROJECT.base, "pnpm-workspace.yaml": "packages: []\n" }
+    })))
+
   it.effect("is put back with every file git ignores removed too, but for what the install made", () =>
     Effect.gen(function*() {
       yield* printed([])
@@ -255,10 +275,20 @@ describe("mutants: when it can't run", () => {
       expect(yield* printed([])).toEqual({
         code: 2,
         stdout: "",
-        stderr: "mutants: the install changed tracked files: pnpm-lock.yaml, made.txt; update and commit pnpm-lock.yaml"
+        stderr: "mutants: the install changed tracked files: pnpm-lock.yaml; update and commit pnpm-lock.yaml; " +
+          "the install made files git doesn't ignore: made.txt; make git ignore them in .gitignore"
       })
       expect((yield* commands).filter((line) => line.startsWith("vitest") || line.startsWith("fallow"))).toEqual([])
     }).pipe(onProject({ ...PROJECT, dirty: " M pnpm-lock.yaml\0?? made.txt\0" })))
+
+  it.effect("review v4-2 Fix 13: an install whose node_modules git doesn't ignore → exit 2, saying to ignore node_modules", () =>
+    Effect.gen(function*() {
+      expect(yield* printed([])).toEqual({
+        code: 2,
+        stdout: "",
+        stderr: "mutants: the install made files git doesn't ignore: node_modules/.pnpm-workspace-state-v1.json; add node_modules to .gitignore"
+      })
+    }).pipe(onProject({ ...PROJECT, dirty: "?? node_modules/.pnpm-workspace-state-v1.json\0" })))
 
   it.effect("outside a git repository → exit 2 with git's message", () =>
     Effect.gen(function*() {

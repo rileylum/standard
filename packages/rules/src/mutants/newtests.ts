@@ -2,8 +2,8 @@ import { join } from "node:path"
 import { Array as Arr, Effect, Option } from "effect"
 import { MutantsFailed } from "./model.ts"
 import { reset, scratch } from "./scratch.ts"
-import { oneLine } from "./text.ts"
-import { CAP, failedOutsideTests, runVitest } from "./vitest.ts"
+import { escaped, oneLine } from "./text.ts"
+import { atTheCap, CAP, failedOutsideTests, runVitest } from "./vitest.ts"
 import type { TestFile, Vitest } from "./vitest.ts"
 
 /**
@@ -108,6 +108,21 @@ const outcomeIn = (id: string) => ({ tests }: TestFile) => {
   return { failed, ran: failed || mine.some(({ status }) => status === "passed") }
 }
 
+/** One of a file's RUNS runs that has results for it: the file's results, and how vitest itself ended. */
+interface Repeat {
+  readonly file: TestFile
+  /** Whether vitest exited with 0. */
+  readonly passed: boolean
+  /** Why vitest failed, when it did. */
+  readonly reason: string
+}
+
+/** A file's RUNS runs: those with results for it, and how many reached the cap. */
+interface Runs {
+  readonly results: ReadonlyArray<Repeat>
+  readonly capped: number
+}
+
 /**
  * Runs a test file RUNS times, and gives its results in each run that has any: none, if it timed out or didn't load.
  * The clone is put back before the first run only: a test that fails once what it leaves has built up is flaky too.
@@ -115,10 +130,22 @@ const outcomeIn = (id: string) => ({ tests }: TestFile) => {
 const runAgain = (vitest: Vitest, path: string) =>
   reset(vitest).pipe(
     Effect.andThen(Effect.forEach(Arr.range(1, RUNS), () => runVitest(vitest, ["run", join(vitest.folder, path), "--retry=0"], CAP))),
-    Effect.map((runs) =>
-      runs.flatMap(({ files }) => Option.getOrElse(files, () => []).filter((file) => file.path === path && file.tests.length > 0))
-    )
+    Effect.map((runs): Runs => ({
+      results: runs.flatMap(({ files, passed, reason }) =>
+        Option.getOrElse(files, () => [])
+          .filter((file) => file.path === path && file.tests.length > 0)
+          .map((file) => ({ file, passed, reason }))
+      ),
+      capped: runs.filter(({ timedOut }) => timedOut).length
+    }))
   )
+
+/**
+ * Why vitest failed in a run where the file's own results don't say: an unhandled error or rejection fails the run
+ * with every assertion passed. None when vitest passed, or when a test of the file failed.
+ */
+const failedUnseen = ({ file, passed, reason }: Repeat): Option.Option<string> =>
+  passed || file.failed || file.tests.some((test) => test.status === "failed" || test.failedFirst) ? Option.none() : Option.some(reason)
 
 /**
  * Whether fallow's killer id is this test's. With more than one vitest project, fallow puts "<project>::" before it;
@@ -134,6 +161,17 @@ const isKiller = (killers: ReadonlySet<string>, id: string): boolean =>
 interface Repeated {
   readonly tests: ReadonlyArray<NewTest>
   readonly left: ReadonlyArray<UnavailableFile>
+  readonly warnings: ReadonlyArray<string>
+}
+
+/** The warning for a file whose runs reached the cap, when any did. */
+const cappedWarning = (path: string, capped: number): ReadonlyArray<string> =>
+  capped === 0 ? [] : [`${capped} of ${RUNS} runs of ${escaped(path)} gave no result: ${atTheCap(CAP)}`]
+
+/** The new tests and the warnings of the search: those of runs that reached the cap. */
+interface Searched {
+  readonly tests: NewTests
+  readonly warnings: ReadonlyArray<string>
 }
 
 const search = Effect.fnUntraced(function*({ base, killers, paths, root, vitest }: Search) {
@@ -150,15 +188,21 @@ const search = Effect.fnUntraced(function*({ base, killers, paths, root, vitest 
     .map((file) => ({ path: file.path, ids: idsOf(file).filter((id) => !known.has(id)) }))
     .filter(({ ids }) => ids.length > 0)
   const tested = yield* Effect.forEach(added, ({ ids, path }) =>
-    Effect.map(runAgain(vitest, path), (results): Repeated => {
-      const outside = results.flatMap((file) => Option.toArray(failedOutsideTests(file)))
+    Effect.map(runAgain(vitest, path), ({ capped, results }): Repeated => {
+      const warnings = cappedWarning(path, capped)
+      const outside = results.flatMap(({ file }) => Option.toArray(failedOutsideTests(file)))
       if (outside.length > 0) {
         const reason = `fails outside its tests in ${outside.length} of ${RUNS} runs: ${outside[0] ?? ""}`
-        return { tests: [], left: [{ file: path, at: "head", reason }] }
+        return { tests: [], left: [{ file: path, at: "head", reason }], warnings }
+      }
+      const unseen = results.flatMap((repeat) => Option.toArray(failedUnseen(repeat)))
+      if (unseen.length > 0) {
+        const reason = `vitest failed with every test of the file passed in ${unseen.length} of ${RUNS} runs: ${oneLine(unseen[0] ?? "")}`
+        return { tests: [], left: [{ file: path, at: "head", reason }], warnings }
       }
       return {
         tests: ids.map((id): NewTest => {
-          const outcomes = results.map(outcomeIn(id))
+          const outcomes = results.map(({ file }) => outcomeIn(id)(file))
           return {
             id,
             file: path,
@@ -168,12 +212,16 @@ const search = Effect.fnUntraced(function*({ base, killers, paths, root, vitest 
             namedAsKiller: isKiller(killers, id)
           }
         }),
-        left: []
+        left: [],
+        warnings
       }
     }))
-  const result: NewTests = {
-    newTests: tested.flatMap(({ tests }) => tests),
-    newTestsUnavailableFiles: [...atHead.left, ...atBase.left, ...tested.flatMap(({ left }) => left)]
+  const result: Searched = {
+    tests: {
+      newTests: tested.flatMap(({ tests }) => tests),
+      newTestsUnavailableFiles: [...atHead.left, ...atBase.left, ...tested.flatMap(({ left }) => left)]
+    },
+    warnings: tested.flatMap(({ warnings }) => warnings)
   }
   return result
 })
@@ -184,8 +232,8 @@ const search = Effect.fnUntraced(function*({ base, killers, paths, root, vitest 
  */
 export const newTests = (options: Search) =>
   options.paths.size === 0
-    ? Effect.succeed<NewTests>({ newTests: [], newTestsUnavailableFiles: [] })
+    ? Effect.succeed<Searched>({ tests: { newTests: [], newTestsUnavailableFiles: [] }, warnings: [] })
     : search(options).pipe(
       Effect.catchTag(["MutantsFailed", "NotPutBack"], ({ message }) =>
-        Effect.succeed<NewTests>({ newTests: [], newTestsUnavailable: message, newTestsUnavailableFiles: [] }))
+        Effect.succeed<Searched>({ tests: { newTests: [], newTestsUnavailable: message, newTestsUnavailableFiles: [] }, warnings: [] }))
     )

@@ -116,10 +116,11 @@ const ranLines = ({ mutants }: Report): ReadonlyArray<string> =>
   (["survived", "timeout", "error"] as const).flatMap((status) => mutants.filter((mutant) => mutant.status === status).map(mutantLine))
 
 /** Files whose changed lines no test runs, a line each with how many mutants. */
-const noCoverageLines = ({ mutants }: Report): ReadonlyArray<string> => {
+const noCoverageLines = ({ mutants }: Report, { project }: Said): ReadonlyArray<string> => {
   const uncovered = mutants.filter(({ status }) => status === "noCoverage")
+  const tests = project === undefined ? "no test" : `no test in project ${escaped(project)}`
   return [...new Set(uncovered.map(({ file }) => file))].map((file) =>
-    `no coverage  ${escaped(file)}  no test runs these lines  (${plural(uncovered.filter((mutant) => mutant.file === file).length, "mutant")})`)
+    `no coverage  ${escaped(file)}  ${tests} runs these lines  (${plural(uncovered.filter((mutant) => mutant.file === file).length, "mutant")})`)
 }
 
 /**
@@ -154,14 +155,15 @@ const notRunLines = ({ notRun: { skipped, uncommitted } }: Report): ReadonlyArra
 const SURVIVED_MEANS = "survived: every test that runs the mutant's line passed with the mutant in it."
 
 /** Why there are no mutants, when there are none. */
-const noneLines = ({ base, head, mutants, sampled }: Report, { changedSource }: Said): ReadonlyArray<string> => {
+const noneLines = ({ base, head, mutants, sampled }: Report, { changedSource, fallowFailed = false }: Said): ReadonlyArray<string> => {
   if (base === head) {
     return [`no commits since ${base.slice(0, SHORT_SHA)}: HEAD is the merge-base`]
   }
   if (!changedSource) {
     return ["no changed source lines to mutate"]
   }
-  return mutants.length === 0 && sampled.mutants === 0 ? ["the changed source lines gave no mutants"] : []
+  // When fallow didn't run, nothing was tried: its note says why.
+  return !fallowFailed && mutants.length === 0 && sampled.mutants === 0 ? ["the changed source lines gave no mutants"] : []
 }
 
 const human = (report: Report, said: Said): string => {
@@ -173,7 +175,7 @@ const human = (report: Report, said: Said): string => {
     ...noneLines(report, said),
     ...(said.scoreGateFailed === true ? ["fallow's score gate failed (a minimum score in the committed fallow config); mutants only reports it"] : []),
     ...ranLines(report),
-    ...noCoverageLines(report),
+    ...noCoverageLines(report, said),
     ...newTestLines(report, report.sampled.run + summary.noCoverage + summary.pruned === report.sampled.mutants),
     ...notRunLines(report),
     ...report.warnings.map((warning) => `note: ${oneLine(warning)}`),

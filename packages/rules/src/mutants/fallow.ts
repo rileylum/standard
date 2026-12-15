@@ -114,13 +114,13 @@ const messageFor = (report: FallowReport, id: string): Option.Option<string> =>
   Option.fromUndefinedOr(report.errors.find(({ mutant_id }) => mutant_id === id)?.message)
 
 /** Our status of a mutant and its reason, as §5's table says; a status fallow adds later is an error with its name. */
-const statusOf = (report: FallowReport, mutant: FallowMutant): Pick<MutantResult, "status" | "statusReason"> => {
+const statusOf = (report: FallowReport, mutant: FallowMutant, project: string | undefined): Pick<MutantResult, "status" | "statusReason"> => {
   const { status } = mutant
   if (isSame(status)) {
     return { status, statusReason: null }
   }
   if (status === "no_coverage") {
-    return { status: "noCoverage", statusReason: "no test runs this line" }
+    return { status: "noCoverage", statusReason: project === undefined ? "no test runs this line" : `no test in project ${oneLine(project)} runs this line` }
   }
   if (status === "pruned") {
     return { status: "pruned", statusReason: `pruned: ${mutant.prune_reason ?? "no reason given"}` }
@@ -131,7 +131,7 @@ const statusOf = (report: FallowReport, mutant: FallowMutant): Pick<MutantResult
   return { status: "error", statusReason: `fallow status ${oneLine(status)}` }
 }
 
-const toResult = (report: FallowReport) => (mutant: FallowMutant): MutantResult => {
+const toResult = (report: FallowReport, project: string | undefined) => (mutant: FallowMutant): MutantResult => {
   const result: MutantResult = {
     id: mutant.mutant_id,
     file: mutant.file,
@@ -139,7 +139,7 @@ const toResult = (report: FallowReport) => (mutant: FallowMutant): MutantResult 
     column: mutant.column,
     operator: mutant.operator,
     edit: mutant.change === undefined || mutant.change === null ? "" : `${mutant.change.from} → ${mutant.change.to}`,
-    ...statusOf(report, mutant),
+    ...statusOf(report, mutant, project),
     durationMs: mutant.duration_ms ?? null
   }
   const killer = mutant.killed_by
@@ -196,12 +196,12 @@ const baselineWarning = ({ file, message, test_id }: FallowReport["baseline_fail
   `fallow: a test fails without a mutant (${oneLine(test_id ?? file ?? "outside any test file")}${message === undefined || message === null ? "" : `: ${oneLine(message, 200)}`}): the mutants it covers ran without it`
 
 /** fallow's report in our terms (§5): the mutants it ran or couldn't, the pending ones counted only. */
-const mapReport = (report: FallowReport, code: number, max: number): Mutated => {
+const mapReport = (report: FallowReport, code: number, { max, project }: Decoding): Mutated => {
   const pending = pendingOf(report, max)
   const changed = report.worktree.changed_paths
   return {
     version: report.version,
-    mutants: report.mutants.filter(({ status }) => status !== "pending").map(toResult(report)),
+    mutants: report.mutants.filter(({ status }) => status !== "pending").map(toResult(report, project)),
     listed: report.mutants.length,
     run: report.mutants.filter(({ status }) => !NOT_RUN.has(status)).length,
     notRun: pending.capped + pending.outOfTime,
@@ -218,20 +218,36 @@ const mapReport = (report: FallowReport, code: number, max: number): Mutated => 
   }
 }
 
+/** What a report is read with: the run's --max (0: all), and the vitest project it named, if it named one. */
+interface Decoding {
+  readonly max: number
+  readonly project?: string | undefined
+}
+
 /**
- * fallow's report from a run asked for at most max mutants (0: all): exit 0, or 1 when its score gate failed; anything
- * else, or no report, is the end.
+ * What fallow says when its setup didn't start in time. With several vitest projects and none named, it starts them
+ * all, which can take longer than its watchdog allows.
  */
-export const decodeFallow = (result: ProcessResult, max = 0): Effect.Effect<Mutated, MutantsFailed> => {
+const WATCHDOG = /watchdog/iu
+
+const PROJECT_ADVICE = "with several vitest projects, pass --vitest-project <name> to run one"
+
+/**
+ * fallow's report from a run asked for at most max mutants (0: all) in project (none: every project): exit 0, or 1
+ * when its score gate failed; anything else, or no report, is the end. A watchdog failure with no project named says
+ * how to name one.
+ */
+export const decodeFallow = (result: ProcessResult, { max, project }: Decoding = { max: 0 }): Effect.Effect<Mutated, MutantsFailed> => {
   const report = result.code === 0 || result.code === 1 ? decodeReport(result.stdout) : Option.none()
   if (Option.isSome(report)) {
-    return Effect.succeed(mapReport(report.value, result.code, max))
+    return Effect.succeed(mapReport(report.value, result.code, { max, project }))
   }
-  const said = Option.match(decodeError(result.stdout), {
+  const said = oneLine(Option.match(decodeError(result.stdout), {
     onSome: ({ message }) => message,
     onNone: () => result.stderr.trim() || result.stdout.trim() || "no output"
-  })
-  return Effect.fail(new MutantsFailed({ message: `fallow mutation exited ${result.code}: ${oneLine(said, 600)}` }))
+  }), 600)
+  const advice = project === undefined && WATCHDOG.test(said) ? `; ${PROJECT_ADVICE}` : ""
+  return Effect.fail(new MutantsFailed({ message: `fallow mutation exited ${result.code}: ${said}${advice}` }))
 }
 
 /** fallow couldn't be found or started: there is no report of fallow's, so engine.version is null. */
@@ -317,5 +333,5 @@ export const runFallow = Effect.fnUntraced(function*(vitest: Vitest, { max, merg
   if (Option.isNone(ended)) {
     return yield* new MutantsFailed({ message: `fallow mutation was stopped after ${FALLOW_LIMIT}; a smaller --max, or a time budget in the committed fallow config, ends it sooner` })
   }
-  return yield* decodeFallow(ended.value, max)
+  return yield* decodeFallow(ended.value, { max, project: Option.getOrUndefined(vitest.project) })
 }, Effect.scoped, Effect.catchTag("FileError", ({ message }) => Effect.fail(new MutantsFailed({ message: `scratch folder failed: ${message}` }))))

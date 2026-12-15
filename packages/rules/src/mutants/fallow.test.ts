@@ -7,7 +7,7 @@ import { ONE, reported, TWO } from "./testing/index.ts"
 
 /** fallow's report, read and put in our terms (design §5's table), from recorded fallow 3.52.0 output. */
 
-const decoded = (report: Schema.Json, code = 0, max = 0) => decodeFallow(reported(report, code), max)
+const decoded = (report: Schema.Json, code = 0, max = 0) => decodeFallow(reported(report, code), { max })
 
 /** A report of ONE's with its mutants replaced. */
 const withMutants = (mutants: ReadonlyArray<Schema.Json>, more: { readonly [key: string]: Schema.Json } = {}) => ({ ...ONE, mutants, ...more })
@@ -157,9 +157,40 @@ describe("fallow's exit", () => {
 
   it.effect("output that isn't a report is MutantsFailed, with what fallow said", () =>
     Effect.gen(function*() {
-      const exit = yield* Effect.exit(decodeFallow({ stdout: "", stderr: "Error: the companion did not answer before the watchdog\n", code: 2 }))
-      expect(exit).toEqual(Exit.fail(expect.objectContaining({ message: "fallow mutation exited 2: Error: the companion did not answer before the watchdog" })))
+      const exit = yield* Effect.exit(decodeFallow({ stdout: "", stderr: "Error: the companion crashed\n", code: 2 }))
+      expect(exit).toEqual(Exit.fail(expect.objectContaining({ message: "fallow mutation exited 2: Error: the companion crashed" })))
       const garbled = yield* Effect.exit(decodeFallow({ stdout: "{", stderr: "", code: 0 }))
       expect(garbled).toEqual(Exit.fail(expect.objectContaining({ message: "fallow mutation exited 0: {" })))
+    }))
+})
+
+describe("fallow's report: what it says depends on --vitest-project (review v4-2 Fix 11 and 12)", () => {
+  const WATCHDOG = {
+    error: true,
+    message: "the mutation companion dry_run failed: the companion did not answer before the watchdog",
+    exit_code: 2,
+    code: "FALLOW_MUTATION_RUNNER_FAILED"
+  }
+
+  it.effect("its setup watchdog, with no project named → the message says to pass --vitest-project; with one named, it doesn't", () =>
+    Effect.gen(function*() {
+      const all = yield* Effect.exit(decodeFallow(reported(WATCHDOG, 2)))
+      expect(all).toEqual(Exit.fail(expect.objectContaining({
+        message: "fallow mutation exited 2: the mutation companion dry_run failed: the companion did not answer before the watchdog; " +
+          "with several vitest projects, pass --vitest-project <name> to run one"
+      })))
+      const one = yield* Effect.exit(decodeFallow(reported(WATCHDOG, 2), { max: 0, project: "unit" }))
+      expect(one).toEqual(Exit.fail(expect.objectContaining({
+        message: "fallow mutation exited 2: the mutation companion dry_run failed: the companion did not answer before the watchdog"
+      })))
+    }))
+
+  it.effect("no_coverage with a project named → the reason names the project, since another project's tests may run the line", () =>
+    Effect.gen(function*() {
+      const report = withMutants([{ ...MUTANT, status: "no_coverage" }])
+      const all = yield* decodeFallow(reported(report))
+      expect(all.mutants.map(({ statusReason }) => statusReason)).toEqual(["no test runs this line"])
+      const one = yield* decodeFallow(reported(report), { max: 0, project: "unit" })
+      expect(one.mutants.map(({ statusReason }) => statusReason)).toEqual(["no test in project unit runs this line"])
     }))
 })

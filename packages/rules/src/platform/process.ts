@@ -1,6 +1,6 @@
 import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
-import { Context, Effect, Layer, Schema, Stream } from "effect"
+import { Context, Duration, Effect, Layer, Schema, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
 export interface ProcessResult {
@@ -44,16 +44,17 @@ const resolveBin = Effect.fnUntraced(function*({ pkg, bin }: PackageBin) {
 
 const collect = <E>(stream: Stream.Stream<Uint8Array, E>) => stream.pipe(Stream.decodeText(), Stream.mkString)
 
-/** How long a command that is stopped has to end by itself before it is killed. */
-const GRACE = "5 seconds"
+/** How long a command of layerWith's that is stopped has to end by itself before it is killed. */
+const GRACE = Duration.seconds(5)
 
 /** What changes in a command's environment: a name and its value, or undefined to leave the name out. */
 type EnvironmentChanges = Readonly<Record<string, string | undefined>>
 
 /**
  * Runs commands and reports stdout, stderr and the exit code; a non-zero exit is a result, not a failure. Interrupting
- * a run, as a timeout does, stops the command and everything in its process group: SIGTERM first, then SIGKILL for
- * what is still there after GRACE. Without the second, a command that ignores the first would be waited on for ever.
+ * a run, as a timeout does, stops the command and everything in its process group with SIGTERM. With layerWith (the
+ * mutants command's), what is still there GRACE later gets SIGKILL, after an interrupt and when a command ends by
+ * itself alike: a command that ignores SIGTERM is never waited on for ever. check's commands (layer) get no SIGKILL.
  */
 export class Process extends Context.Service<Process, {
   readonly run: (cmd: string, args: ReadonlyArray<string>, cwd: string) => Effect.Effect<ProcessResult, ProcessFailed>
@@ -63,20 +64,23 @@ export class Process extends Context.Service<Process, {
   static readonly layer = Layer.effect(Process, Effect.suspend(() => make(undefined)))
 
   /**
-   * Every command gets this program's environment with the changes made: mutants leaves out the variables that would
-   * point git at a repository other than the one a command runs in.
+   * Every command gets this program's environment with the changes made, and SIGKILL GRACE after SIGTERM: mutants
+   * leaves out the variables that would point git at a repository other than the one a command runs in.
    */
   static readonly layerWith = (changes: EnvironmentChanges) => Layer.effect(Process, make(changes))
 }
 
-/** The service, whose commands get the environment changes, if there are any. */
+/**
+ * The service. With changes (layerWith), its commands get them and forceKillAfter; without, they are spawned with
+ * their folder only.
+ */
 const make = Effect.fnUntraced(function*(changes: EnvironmentChanges | undefined) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
-  const environment = changes === undefined ? {} : { env: changes, extendEnv: true }
+  const options = changes === undefined ? {} : { env: changes, extendEnv: true, forceKillAfter: GRACE }
   const run = (cmd: string, args: ReadonlyArray<string>, cwd: string) =>
     Effect.scoped(
       Effect.gen(function*() {
-        const handle = yield* spawner.spawn(ChildProcess.make(cmd, args, { cwd, forceKillAfter: GRACE, ...environment }))
+        const handle = yield* spawner.spawn(ChildProcess.make(cmd, args, { cwd, ...options }))
         const [stdout, stderr, code] = yield* Effect.all(
           [collect(handle.stdout), collect(handle.stderr), handle.exitCode],
           { concurrency: "unbounded" }

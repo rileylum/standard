@@ -133,6 +133,14 @@ const reasonOf = ({ code, stderr }: ProcessResult, files: Option.Option<Readonly
 const seconds = (cap: Duration.Duration): string => `${Math.round(Duration.toSeconds(cap))} s`
 
 /**
+ * Why a run that reached the cap has no results. A process that a test starts and leaves holding its worker's output
+ * keeps vitest running, so such a run ends only here.
+ */
+export const atTheCap = (cap: Duration.Duration): string =>
+  `vitest was still running at mutants' cap of ${seconds(cap)} on one run, and was stopped; a process a test starts that ` +
+  "holds a test worker's output open keeps vitest running until then"
+
+/**
  * Runs vitest with the given arguments, for at most cap: then it and everything it started are stopped. Each run has a
  * temporary folder of its own: for its results, so a run that leaves none can't be given an older run's, and for its
  * tests, which don't always remove what they put there. Bail and coverage are always given, so the project's own
@@ -164,7 +172,7 @@ export const runVitest = Effect.fnUntraced(function*(
     files,
     timedOut: Option.isNone(ended),
     passed: Option.isSome(files) && Option.exists(ended, ({ code }) => code === 0),
-    reason: Option.match(ended, { onNone: () => `no result after ${seconds(cap)}`, onSome: (result) => reasonOf(result, files) }),
+    reason: Option.match(ended, { onNone: () => atTheCap(cap), onSome: (result) => reasonOf(result, files) }),
     durationMs: Math.round(Duration.toMillis(took))
   }
   return run

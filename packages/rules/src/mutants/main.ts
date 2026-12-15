@@ -4,6 +4,7 @@ import { Console, Effect, Layer, Runtime, Schema } from "effect"
 import manifest from "../../package.json" with { type: "json" }
 import { Files, Git, Process } from "../platform/index.ts"
 import { cli, outsideTheRepository } from "./index.ts"
+import { flushed } from "./output.ts"
 
 /** The mutants command: node dist/mutants/main.js. It only runs cli and exits with its code, 0 or 2. */
 
@@ -20,11 +21,6 @@ class ExitWith extends Schema.TaggedError<ExitWith>()("ExitWith", { code: Schema
  * they would point a git command in the scratch clone, mutants' own or a test's, at the project's repository.
  */
 const platform = Layer.mergeAll(Files.layer, Git.layer.pipe(Layer.provideMerge(Process.layerWith(outsideTheRepository))))
-
-/** Waits until stderr has been handed to the system: the runtime exits at once on a 2, which could lose the reason. */
-const flushed = Effect.callback<void>((resume) => {
-  process.stderr.write("", () => resume(Effect.void))
-})
 
 const program = cli(process.argv.slice(2), manifest.version).pipe(
   // A defect is a bug in mutants, so there is no report: the same exit as any other failure to give one.

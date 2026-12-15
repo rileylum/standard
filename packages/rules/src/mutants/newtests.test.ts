@@ -125,6 +125,28 @@ describe("run: new tests, a file that fails outside its tests (review v4-1 Fix 5
     }))
 })
 
+describe("run: new tests, a run that fails with every assertion passed (review v4-2 Fix 6)", () => {
+  it.effect("an unhandled error in the 10 runs (vitest exits 1, every test passed) leaves the file out at HEAD, not 10 clean runs", () =>
+    Effect.gen(function*() {
+      const unhandled: Answer = { ...BOTH, code: 1, stderr: "Error: Unhandled Rejection: boom" }
+      const { newTests, newTestsUnavailableFiles } = yield* newTestsOf(changingTests(inTurn(OLD, [BOTH, ...times(9, BOTH), unhandled])))
+      expect(newTests).toEqual([])
+      expect(newTestsUnavailableFiles).toEqual([{
+        file: TEST_FILE,
+        at: "head",
+        reason: "vitest failed with every test of the file passed in 1 of 10 runs: Error: Unhandled Rejection: boom"
+      }])
+    }))
+
+  it.effect("a run that fails because a test failed counts as that test's failure, as before", () =>
+    Effect.gen(function*() {
+      const failing: Answer = { tests: { [TEST_FILE]: { old: "passed", added: "failed" } }, code: 1 }
+      const { newTests, newTestsUnavailableFiles } = yield* newTestsOf(changingTests(inTurn(OLD, [BOTH, failing, ...times(9, BOTH)])))
+      expect(newTests).toEqual([{ id: ADDED, file: TEST_FILE, runs: 10, failures: 1, incomplete: 0, namedAsKiller: false }])
+      expect(newTestsUnavailableFiles).toEqual([])
+    }))
+})
+
 describe("run: the related run (review v4-1 Fix 5 and 7)", () => {
   const SOURCE = "src/a.ts"
   const deleting: Project = {

@@ -5,7 +5,7 @@
  */
 
 export { cli } from "./cli.ts"
-export { changed } from "./diff.ts"
+export { changed, isSource, isTestCode } from "./diff.ts"
 export { forTests, outsideTheRepository } from "./env.ts"
 export { decodeFallow } from "./fallow.ts"
 export type { MutantResult, Mutated } from "./fallow.ts"

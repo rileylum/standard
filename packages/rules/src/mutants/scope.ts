@@ -15,7 +15,10 @@ import { oneLine } from "./text.ts"
  * and on a failure or an interrupt: nothing it started in the scope outlives the next step, not even a child in a
  * session of its own (setsid). What a test asks the user's service manager to start (systemd-run --user,
  * or anything else over D-Bus) runs outside the scope and isn't contained: the tests' environment leaves out the
- * session bus and the runtime folder, so the plain way fails, but a test that finds the bus by itself still can.
+ * session bus and the runtime folder, so the plain way fails, but a test that finds the bus by itself still can. So can
+ * one that moves a process of its own into another cgroup the user owns (by writing its pid to that cgroup's
+ * cgroup.procs): the kill is of the scope, and such a process is no longer in it. mutants guards against what a mutant
+ * makes the tests do by accident, not against a test written to escape; both are documented limits.
  * Without a user systemd (containers, macOS, some CI), only Process.run's kill of the command's process group on an
  * interrupt stays, and a descendant in a session of its own, or one that a command left when it ended, can outlive the
  * run.

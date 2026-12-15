@@ -80,7 +80,7 @@ describe("render, human", () => {
       "survived  packages/rules/src/guard/testing/index.ts:144:9  relational-operator  === → !==",
       "timeout   packages/rules/src/guard/testing/index.ts:144:9  relational-operator  === → !==",
       "error     packages/rules/src/guard/testing/index.ts:144:9  relational-operator  === → !==  (runtime_error: the companion reported a runtime error)",
-      "no coverage  src/b.ts  no test runs these lines  (2 mutants)",
+      "no coverage  src/b.ts  no test in project unit runs these lines  (2 mutants)",
       "new tests: 0 · never named as a killer 0 · failed in some of 10 runs 0",
       "survived: every test that runs the mutant's line passed with the mutant in it."
     ])
@@ -155,6 +155,21 @@ describe("render, human: what else it says", () => {
       "  not run: 2 left out (the committed per-line limit) · 3 stopped by fallow's time cap"
     )
     expect(linesOf({})[2]).not.toMatch(/^ {2}not run/u)
+  })
+
+  it("review v4-2 Fix 12: without --vitest-project, a file no test runs says no test; with one, no test in that project", () => {
+    const uncovered = { mutants: [mutant("noCoverage", { file: "src/b.ts", statusReason: "no test runs this line" })] }
+    expect(linesOf(uncovered, { changedSource: true })).toContain("no coverage  src/b.ts  no test runs these lines  (1 mutant)")
+    expect(linesOf(uncovered, { project: "unit", changedSource: true })).toContain("no coverage  src/b.ts  no test in project unit runs these lines  (1 mutant)")
+  })
+
+  it("review v4-2 Fix 10: when fallow didn't run, it doesn't say the changed lines gave no mutants", () => {
+    const empty = {
+      engine: { name: "fallow", version: null },
+      sampled: { mutants: 0, run: 0, notRun: 0, leftOut: 0, max: 60 },
+      summary: { killed: 0, survived: 0, timeout: 0, error: 0, noCoverage: 0, pruned: 0 }
+    } as const
+    expect(linesOf(empty, { changedSource: true, fallowFailed: true })).not.toContain("the changed source lines gave no mutants")
   })
 
   it("text from the project is printed safe: a newline or an escape in a path or an edit can't break a line", () => {

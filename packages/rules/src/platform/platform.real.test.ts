@@ -1,7 +1,7 @@
 import { NodeServices } from "@effect/platform-node"
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import { vi } from "vitest"
-import { Effect, FileSystem, Layer, Option, Schedule } from "effect"
+import { Duration, Effect, FileSystem, Layer, Option, Schedule } from "effect"
 import { copyFixture, realLayer } from "../../test/support/index.ts"
 import { Files, Git, Process, seenFiles, worktreeFolders, worktreeLayout } from "./index.ts"
 
@@ -53,11 +53,28 @@ describe("Process", () => {
     }).pipe(Effect.provide(realLayer)))
 })
 
-describe("Process: a run that is interrupted", () => {
-  it.live("ends a command that ignores SIGTERM, and what that command started", () =>
+describe("Process: a command that leaves a process in its group", () => {
+  it.live("layer (check's) returns soon after the command ends and leaves a SIGTERM-ignoring leftover alone, as before 0.10.0", () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem
-      const commands = yield* Process
+      const dir = yield* fs.makeTempDirectoryScoped()
+      // The leftover holds none of the command's output, so the run waits only for the command.
+      const script = `(trap '' TERM; exec sleep 44) >/dev/null 2>&1 </dev/null & echo $! > ${dir}/pid; exit 0`
+      const [took, result] = yield* Effect.timed((yield* Process).run("sh", ["-c", script], dir))
+      const pid = (yield* fs.readFileString(`${dir}/pid`)).trim()
+      const left = yield* (yield* Process).run("ps", ["-o", "args=", "-p", pid], dir)
+      yield* (yield* Process).run("kill", ["-KILL", pid], dir)
+      expect(result.code).toBe(0)
+      expect(left.stdout.trim()).toBe("sleep 44")
+      expect(Duration.toMillis(took)).toBeLessThan(3000)
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
+describe("Process: a run that is interrupted", () => {
+  it.live("with layerWith (mutants'), ends a command that ignores SIGTERM, and what that command started", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const commands = yield* Process.pipe(Effect.provide(Process.layerWith({}).pipe(Layer.provide(NodeServices.layer))))
       const dir = yield* fs.makeTempDirectoryScoped()
       const script = `${STAYS}; require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(STAYS)}])`
       const bothRun = fs.readFileString(`${dir}/pids`).pipe(
