@@ -22,6 +22,41 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.8.0 — 2026-12-14
+
+Since 0.7.0. No rule is new or stricter, no engine moved, and there is nothing to baseline. The version is a minor
+because the `name` values in what `check --complexity` prints, and so in its JSON, change, and in 0.x a change to the
+CLI is one. Without that flag, `check` runs and prints what it did before.
+
+- Check: a function's `name` in `check --complexity` now says where the function is in its file, so that two runs can be
+  compared by `file` and `name`. These functions have another name than in 0.7.0:
+  - A callback, or any other function that the code doesn't name, was `<arrow>` or `<anonymous>`. It now has a path from
+    the function around it, such as `decode › Effect.suspend callback`.
+  - A generator had the name of the function that returns it: `const walk = () => Effect.gen(function*() { … })` gave
+    two rows called `walk`. The generator's is now `walk › Effect.gen callback`.
+  - A callback somewhere in the value of a variable or a property often had its name: that of
+    `const path = lines.find((line) => …)?.trim()` was `path`. It now has a path, such as `decode › lines.find callback`.
+    Only the first argument of the call that is the value keeps the name, as in `const decode = memo(() => …)`, and none
+    does in a chain such as `const kept = xs.map(…).filter(…)`.
+  - A callback passed with text, such as `Effect.catchTag("GitFailed", …)`, had the two as its name, wherever it was. In
+    another function it now has a path: `decode › Effect.catchTag("GitFailed") callback`. Tests keep their names, except
+    inside a callback that isn't passed with text itself, such as that of `rows.forEach(…)`: there they have a path too.
+  - The callback of a suite such as `describe.each(rows)("adds", …)` or `layer(Live)("adds", …)`, and of a test such as
+    `it.each(rows)("adds", …)`, was `<arrow>`. It is now `describe.each()("adds")`, `layer()("adds")` or
+    `it.each()("adds")`.
+  - A method, or any other function in a class or an object, now has that in front: `total` is `Invoice.total`. When the
+    class or the object has no name, it has a path: `onSome` is `decode › <object>.onSome`.
+
+  Nearly every other name is the same. One that comes from a numeric or a computed key is now as the code has it:
+  `0x10`, where it was `16`. A key that isn't an identifier is cut after 40 characters, as a title is, and a whole name
+  at 300.
+- **If a script reads `name`**, expect the new values, and compare only lists that the same version made: between one
+  from 0.7.0 and one from 0.8.0, the functions above show as gone and as new.
+- Check: some rows still share a name, such as those of two `xs.map(…)` callbacks in one function. In this package that
+  is fewer than 1 row in 20, where it was more than half.
+- Check: when oxlint's run fails, or gives a function no name, the row has fallow's name, as in 0.7.0.
+- Docs: `docs/complexity.md` has the rules for names, and how to compare two runs by them.
+
 ## 0.7.0 — 2026-12-14
 
 Since 0.6.0. No rule is new, no engine moved, and there is nothing to baseline. `standard:unreadable-workspace` is

@@ -233,9 +233,11 @@ export const placeOf = ({ col, file, line }: Place): string => `${file}:${line}:
 
 /**
  * One function's complexity, as `--complexity` lists it: advice, never a finding. file is relative to the consumer
- * root, and line and col (both 1-based) are where the function starts. cyclomatic and npath are oxlint's numbers, null
- * when it gives none for the function. nesting is its deepest decision point's depth. fileFanIn is how many files
- * import the function's file, null when fallow doesn't score the file.
+ * root, and line and col (both 1-based) are where the function starts. name says where it is in the file, so that two
+ * runs can be compared by it: the standard/npath rule's name for it, or fallow's when that rule gives none.
+ * docs/complexity.md has the rules. cyclomatic and npath are oxlint's numbers, null when it gives none for the
+ * function. nesting is its deepest decision point's depth. fileFanIn is how many files import the function's file, null
+ * when fallow doesn't score the file.
  */
 const FunctionComplexity = Schema.Struct({
   file: Schema.NonEmptyString,
@@ -252,11 +254,12 @@ const FunctionComplexity = Schema.Struct({
 })
 export type FunctionComplexity = typeof FunctionComplexity.Type
 
-/** A function as fallow lists it: everything but oxlint's two numbers. */
+/** A function as fallow lists it: everything but oxlint's two numbers. Its name is fallow's, such as `<arrow>`. */
 export type FallowFunction = Omit<FunctionComplexity, "cyclomatic" | "npath">
 
-/** A function as oxlint reports it; npath is null when only its complexity rule reports one there. */
+/** A function as oxlint reports it; name and npath are null when only its complexity rule reports one there. */
 export interface OxlintFunction extends Place {
+  readonly name: string | null
   readonly cyclomatic: number
   readonly npath: number | null
 }
@@ -266,24 +269,25 @@ export interface ComplexityReading {
   readonly functions: ReadonlyArray<FunctionComplexity>
   /** Where oxlint reports a function and fallow lists none: a class field's initialiser, say. */
   readonly oxlintOnly: ReadonlyArray<Place>
-  /** Why oxlint's numbers couldn't be read: every function's cyclomatic and npath are then null. */
+  /** Why oxlint's numbers couldn't be read: every function's cyclomatic and npath are then null, and its name fallow's. */
   readonly oxlintUnavailable?: string
 }
 
 /**
- * fallow's functions with oxlint's numbers. The engines mean the same function when both say it starts at the same
- * place; one that only fallow lists stays, without the numbers, and one that only oxlint reports is set apart.
+ * fallow's functions with oxlint's names and numbers. The engines mean the same function when both say it starts at the
+ * same place; one that only fallow lists stays, with fallow's name and without the numbers, and one that only oxlint
+ * reports is set apart. A function that oxlint reports without a name keeps fallow's.
  */
 export const withOxlint = (
   listed: ReadonlyArray<FallowFunction>,
   reported: ReadonlyArray<OxlintFunction>
 ): ComplexityReading => {
-  const numbers = new Map(reported.map((one) => [placeOf(one), one]))
+  const reports = new Map(reported.map((one) => [placeOf(one), one]))
   const places = new Set(listed.map(placeOf))
   return {
     functions: listed.map((one) => {
-      const { cyclomatic, npath } = numbers.get(placeOf(one)) ?? { cyclomatic: null, npath: null }
-      return { ...one, cyclomatic, npath }
+      const { cyclomatic, name, npath } = reports.get(placeOf(one)) ?? { cyclomatic: null, name: null, npath: null }
+      return { ...one, name: name ?? one.name, cyclomatic, npath }
     }),
     oxlintOnly: reported.filter((one) => !places.has(placeOf(one)))
   }

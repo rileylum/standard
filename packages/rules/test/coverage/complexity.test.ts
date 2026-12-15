@@ -35,16 +35,18 @@ const FUNCTIONS = [
   { ...billing, name: "greet", line: 5, col: 54, cognitive: 1, cyclomatic: 2, npath: 2, lines: 4, params: 0 },
   { ...billing, name: "dayName", line: 11, col: 24, cognitive: 13, cyclomatic: 14, npath: 8192, lines: 42, params: 1 },
   { ...platform, name: "readEnv", line: 4, col: 24, lines: 1, params: 1 },
-  { ...platform, name: "<arrow>", line: 4, col: 89, lines: 1, params: 0 },
+  { ...platform, name: "readEnv › Effect.sync callback", line: 4, col: 89, lines: 1, params: 0 },
   { ...platform, name: "logLine", line: 7, col: 24, lines: 4, params: 1 },
-  { ...platform, name: "<arrow>", line: 8, col: 15, lines: 3, params: 0 }
+  { ...platform, name: "logLine › Effect.sync callback", line: 8, col: 15, lines: 3, params: 0 }
 ]
+/** What fallow calls the same functions, in the same order: a callback has no name of its own. */
+const FALLOW_NAMES = ["greet", "dayName", "readEnv", "<arrow>", "logLine", "<arrow>"]
 
 const byPlace = (a: { file: string; line: number; col: number }, b: { file: string; line: number; col: number }) =>
   a.file.localeCompare(b.file) || a.line - b.line || a.col - b.col
 
 describe("the complexity reading, over both engines", () => {
-  it.effect("gives each of fallow's functions oxlint's cyclomatic count and NPath", () =>
+  it.effect("gives each of fallow's functions oxlint's name, cyclomatic count and NPath", () =>
     Effect.gen(function*() {
       const { functions, ...rest } = yield* reading
       expect([...functions].sort(byPlace)).toEqual(FUNCTIONS)
@@ -92,10 +94,12 @@ describe("the complexity reading, over both engines", () => {
       ])
     }).pipe(Effect.provide(engines())))
 
-  it.effect("oxlint fails → fallow's columns, null for oxlint's two, and the reason", () =>
+  it.effect("oxlint fails → fallow's columns and its names, null for oxlint's two, and the reason", () =>
     Effect.gen(function*() {
       const { functions, ...rest } = yield* reading
-      expect([...functions].sort(byPlace)).toEqual(FUNCTIONS.map((one) => ({ ...one, cyclomatic: null, npath: null })))
+      expect([...functions].sort(byPlace)).toEqual(
+        FUNCTIONS.map((one, index) => ({ ...one, name: FALLOW_NAMES[index], cyclomatic: null, npath: null }))
+      )
       expect(rest).toEqual({ oxlintOnly: [], oxlintUnavailable: "oxlint exited 101: panic" })
     }).pipe(Effect.provide(engines({ oxlint: { stdout: "", stderr: "panic", code: 101 } }))))
 

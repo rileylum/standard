@@ -27,9 +27,9 @@ const Recording = Schema.fromJsonString(Schema.Struct({
 const placeOf = ({ col, file, line }: { readonly file: string; readonly line: number; readonly col: number }) =>
   `${file}:${line}:${col}`
 
-/** Each function's numbers by place, since oxlint's order changes from run to run. */
+/** Each function's name and numbers by place, since oxlint's order changes from run to run. */
 const byPlace = (functions: Effect.Success<ReturnType<typeof cyclomaticAndNpath>>) =>
-  Object.fromEntries(functions.map(({ cyclomatic, npath, ...place }) => [placeOf(place), { cyclomatic, npath }]))
+  Object.fromEntries(functions.map(({ cyclomatic, name, npath, ...place }) => [placeOf(place), { name, cyclomatic, npath }]))
 
 /** The reading on the project at root, and what each run of a process that it made gave. */
 const readingOf = (root: string) =>
@@ -48,7 +48,7 @@ const readingOf = (root: string) =>
 
 describe("the reading with real oxlint on fixture copies", () => {
   for (const fixture of Object.keys(complexityRecordings)) {
-    it.effect(`${fixture} gives the recorded numbers`, () =>
+    it.effect(`${fixture} gives the recorded names and numbers`, () =>
       Effect.gen(function*() {
         const fs = yield* FileSystem.FileSystem
         const root = yield* copyFixture(fixture)
@@ -63,7 +63,7 @@ describe("the reading with real oxlint on fixture copies", () => {
       }).pipe(Effect.provide(realLayer)))
   }
 
-  it.effect("a class field that holds a function has the function's numbers, and one that doesn't has no NPath", () =>
+  it.effect("a class field that holds a function has the function's name and numbers, and one that doesn't has no name or NPath", () =>
     Effect.gen(function*() {
       const root = yield* copyFixture("clean")
       yield* write(root, "src/billing/shapes.ts", [
@@ -79,9 +79,9 @@ describe("the reading with real oxlint on fixture copies", () => {
         ""
       ].join("\n"))
       const functions = byPlace(yield* cyclomaticAndNpath(root, []))
-      expect(functions["src/billing/shapes.ts:2:11"]).toEqual({ cyclomatic: 1, npath: null })
+      expect(functions["src/billing/shapes.ts:2:11"]).toEqual({ name: null, cyclomatic: 1, npath: null })
       // One path past the `if` and one through it, times the two of the `?:`.
-      expect(functions["src/billing/shapes.ts:3:20"]).toEqual({ cyclomatic: 3, npath: 4 })
+      expect(functions["src/billing/shapes.ts:3:20"]).toEqual({ name: "Shapes.total", cyclomatic: 3, npath: 4 })
     }).pipe(Effect.provide(realLayer)))
 
   it.effect("reads the project's own files alone, whatever its ignore files say, and leaves nothing in its tree", () =>
