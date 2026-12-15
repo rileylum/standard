@@ -27,8 +27,8 @@ The release script (`pnpm release`) refuses an engine bump with neither.
 No rule is new and no engine moved. `standard:unreadable-workspace` is stricter, so the version is a minor: it now
 warns on a `packages:` glob past either of two caps, which the previous release read and pnpm reads. That warning isn't
 baselinable (`standard:*` rules never are), so fix it before upgrading: write the glob with `*`, `?`, `**`, `{a,b}`
-and a leading `!` only, keep each glob to 1 024 characters and the file's expansions to 8 192, or leave the configs
-reported as unmapped. While the warning stands, no package root is exempt, so `standard:unmapped-file` errors follow
+and a leading `!` only, keep each glob to at most 1 024 characters and the file's expansions to at most 8 192, or
+leave the configs reported as unmapped. While the warning stands, no package root is exempt, so `standard:unmapped-file` errors follow
 for configs at a package's root.
 
 - Check: a `packages:` glob with many `{a,b}` groups no longer takes gigabytes of memory or aborts node. `check` built

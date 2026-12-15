@@ -33,7 +33,8 @@ read the file, it can tell neither, so it says so instead of passing the file un
   When only `packages:` is wrong, the overrides are still read and checked.
 - **warning**: a `packages:` glob uses syntax `check` can't match (it reads `*`, `?`, `**`, `{a,b}` and a
   leading `!`), such as `!apps/[w]eb`, or is past one of two caps:
-  - **too long**: the glob is longer than 1 024 UTF-16 code units, a leading `!` included. It isn't expanded.
+  - **too long**: the glob is longer than 1 024 UTF-16 code units, a leading `!` included. It isn't expanded. Its
+    syntax is checked first, so a long glob `check` can't match gets the warning above instead.
   - **too many expansions**: the file's globs expand to more than 8 192 globs in all. Each `{a,b}` group multiplies
     its glob's expansions by its options (`apps/{a,b}{c,d}` is 4), and every glob counts at least 1, a refused one
     included. `check` counts them before it expands any, so the glob whose count takes the file past 8 192 is named,
@@ -101,8 +102,8 @@ file overrides: Map keys must be unique`.
 
 The warnings for a glob past a cap (`longer than check reads (1 024 UTF-16 code units)`, or `takes it past` 8 192
 expansions) carry their own fix: Write the glob with `*`, `?`, `**`, `{a,b}` and a leading `!` only, keep each glob
-under 1 024 characters and the file's expansions under 8 192, or leave the configs reported as unmapped. Until then,
-the `standard:unmapped-file` errors for configs at a package's root come from this warning.
+to at most 1 024 characters and the file's expansions to at most 8 192, or leave the configs reported as unmapped.
+Until then, the `standard:unmapped-file` errors for configs at a package's root come from this warning.
 
 **Baselinable:** No: `standard:*` rules are never baselined.
 

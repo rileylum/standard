@@ -28,9 +28,9 @@ describe("packages: globs past the caps (package-glob-cost)", () => {
           `options multiplied out), and this one takes it past, so it exempts no package root's *.config.* files: ${GROUPS_22}`
       )
       expect(named?.fix).toBe(
-        "Write the glob with *, ?, **, {a,b} and a leading ! only, keep each glob under 1 024 characters and the file's " +
-          "expansions under 8 192, or leave the configs reported as unmapped. Until then, the standard:unmapped-file " +
-          "errors for configs at a package's root come from this warning."
+        "Write the glob with *, ?, **, {a,b} and a leading ! only, keep each glob to at most 1 024 characters " +
+          "and the file's expansions to at most 8 192, or leave the configs reported as unmapped. Until then, the " +
+          "standard:unmapped-file errors for configs at a package's root come from this warning."
       )
       expect(run.code).toBe(1)
       expect(ms).toBeLessThan(10_000)

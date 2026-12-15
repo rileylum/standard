@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest"
+import { readFileSync } from "node:fs"
 import type { Finding } from "../findings/index.ts"
 import { workspaceFile } from "../pins/index.ts"
 import type { WorkspaceFile } from "../pins/index.ts"
@@ -30,9 +31,9 @@ const TOO_LONG = "this packages: glob is longer than check reads (1 024 UTF-16 c
 const UNSUPPORTED = "check can't match this packages: glob (it reads *, ?, **, {a,b} and a leading !), so it exempts no " +
   "package root's *.config.* files: "
 const MAIN_FIX = "Write the glob with *, ?, **, {a,b} and a leading ! only, or leave the configs reported as unmapped."
-const CAP_FIX = "Write the glob with *, ?, **, {a,b} and a leading ! only, keep each glob under 1 024 characters and the " +
-  "file's expansions under 8 192, or leave the configs reported as unmapped. Until then, the standard:unmapped-file " +
-  "errors for configs at a package's root come from this warning."
+const CAP_FIX = "Write the glob with *, ?, **, {a,b} and a leading ! only, keep each glob to at most 1 024 characters and " +
+  "the file's expansions to at most 8 192, or leave the configs reported as unmapped. Until then, the " +
+  "standard:unmapped-file errors for configs at a package's root come from this warning."
 
 /** A warning as the rows expect it. */
 const warning = (line: number, message: string, fix: string): Finding => ({
@@ -78,7 +79,7 @@ describe("packageRootsOf: the expansion cap", () => {
     })
   })
 
-  it("8 193 plain globs → the 8 193rd is refused, and the message tells it to use no fewer groups", () => {
+  it("8 193 plain globs → the 8 193rd is refused, and the message doesn't tell it to use fewer groups", () => {
     const globs = Array.from({ length: 8193 }, (_, index) => `p/${index}`)
     const found = rootsOf(globs, ["p/0"])
     expect(found).toEqual({ roots: [], findings: [warning(8194, `${TOO_MANY}p/8192`, CAP_FIX)] })
@@ -139,11 +140,25 @@ describe("packageRootsOf: unsupported globs, as on main", () => {
     ])
   })
 
-  it("an unsupported glob 2 000 units long is \"too long\": the length is checked first", () => {
+  it("an unsupported glob 2 000 units long → main's warning, echoed whole: the syntax is checked first", () => {
     const glob = `[${"a".repeat(1999)}`
-    expect(rootsOf([glob], []).findings).toEqual([
-      warning(2, `${TOO_LONG}[${"a".repeat(119)}… (1880 more UTF-16 code units)`, CAP_FIX)
+    const found = rootsOf([glob], [])
+    expect(found).toEqual({ roots: [], findings: [warning(2, UNSUPPORTED + glob, MAIN_FIX)] })
+    expect(found).toEqual(mainPackageRootsOf(fileOf([glob]), []))
+  })
+
+  it("an unsupported glob counts 1 toward the expansion cap: 13 groups after it take the file past", () => {
+    expect(rootsOf(["apps/[w]eb", grouped(13)], []).findings).toEqual([
+      warning(2, `${UNSUPPORTED}apps/[w]eb`, MAIN_FIX),
+      warning(3, TOO_MANY + grouped(13), CAP_FIX)
     ])
+  })
+})
+
+describe("packageRootsOf: the rule's doc", () => {
+  it("gives the cap warnings' fix word for word", () => {
+    const doc = readFileSync(new URL("../../docs/rules/standard/unreadable-workspace.md", import.meta.url), "utf8")
+    expect(doc.replaceAll("`", "").replaceAll(/\s+/gu, " ")).toContain(`carry their own fix: ${CAP_FIX}`)
   })
 })
 

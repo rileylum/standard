@@ -101,19 +101,20 @@ interface GlobRead {
 }
 
 /**
- * One glob: past the length cap, or with syntax check can't read, it is refused and counts 1; otherwise it counts its
- * expansions, and is expanded (once) only if they fit in the room left.
+ * One glob: with syntax check can't read, or then past the length cap, it is refused and counts 1; otherwise it counts
+ * its expansions, and is expanded (once) only if they fit in the room left. The syntax is checked first, in one pass
+ * with no expansion, so a glob main refused gets main's warning whatever its length.
  */
 const parseGlob = (from: Glob, room: number): GlobRead => {
   const { glob } = from
-  if (glob.length > MAX_GLOB_LENGTH) {
-    return { parsed: { from, refusal: "too long" }, uses: 1 }
-  }
   const negated = glob.startsWith("!")
   const body = negated ? glob.slice(1) : glob
   const count = expansionCount(body)
   if (count === -1 || !SUPPORTED_GLOB.test(body)) {
     return { parsed: { from, refusal: "unsupported" }, uses: 1 }
+  }
+  if (glob.length > MAX_GLOB_LENGTH) {
+    return { parsed: { from, refusal: "too long" }, uses: 1 }
   }
   const expanded = count > room ? undefined : expandBraces(body)
   return {
@@ -125,7 +126,7 @@ const parseGlob = (from: Glob, room: number): GlobRead => {
 /**
  * Every glob of the file, parsed once, in order. The glob whose count takes the file's running total past
  * MAX_EXPANSIONS is refused as too many expansions, and so is each later one (the total is past by then), unless it is
- * refused as too long or unsupported first; the globs before it keep their expansions.
+ * refused as unsupported or too long first; the globs before it keep their expansions.
  */
 const parseGlobs = (globs: ReadonlyArray<Glob>): ReadonlyArray<Parsed> => {
   let used = 0
@@ -148,9 +149,9 @@ const echoed = (glob: string): string => {
 }
 
 /** The fix for a glob past a cap. An unsupported glob keeps main's own. */
-const CAP_FIX = "Write the glob with *, ?, **, {a,b} and a leading ! only, keep each glob under 1 024 characters and the " +
-  "file's expansions under 8 192, or leave the configs reported as unmapped. Until then, the standard:unmapped-file " +
-  "errors for configs at a package's root come from this warning."
+const CAP_FIX = "Write the glob with *, ?, **, {a,b} and a leading ! only, keep each glob to at most 1 024 characters and " +
+  "the file's expansions to at most 8 192, or leave the configs reported as unmapped. Until then, the " +
+  "standard:unmapped-file errors for configs at a package's root come from this warning."
 
 const EXEMPTS = "so it exempts no package root's *.config.* files"
 
