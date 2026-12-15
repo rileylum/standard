@@ -41,6 +41,22 @@ pnpm build     # the UI, into apps/ui/dist
 
 The server runs from its sources on Node's type stripping (`node apps/server/src/main.ts`), so it has no build.
 
+## Run mutants
+
+```sh
+pnpm exec mutants                  # which changes to this branch's code its tests don't notice, since its merge-base with main
+pnpm exec mutants --format json    # every mutant, the tests the branch adds, and the warnings
+```
+
+`mutants` comes with `@standard/rules`. It runs `fallow mutation` on the lines the branch changed, in a scratch clone
+of `HEAD`, and lists the mutants the tests don't kill. It takes minutes and it is advice: it exits 0 whatever it finds,
+and neither the guard's check at Stop nor CI runs it. Commit first: uncommitted changes aren't mutated.
+
+The tests run with your rights, your network and the tokens in your environment: a mutant that turns off a check in
+the code they run can make that code publish, delete or send what it otherwise wouldn't. They run in a scratch clone
+with no remote, which keeps them away from your repository's git state, not from the rest of your machine.
+`node_modules/@standard/rules/docs/mutants.md` has the report, its flags and what the isolation does and doesn't stop.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on GitHub Actions, on every pull request and every push to `main`, read-only. It
