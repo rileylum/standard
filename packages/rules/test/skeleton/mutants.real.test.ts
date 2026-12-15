@@ -19,13 +19,7 @@ const Report = Schema.Struct({
   newTests: Schema.Array(Schema.Struct({ id: Schema.String, runs: Schema.Int, failures: Schema.Int })),
   warnings: Schema.Array(Schema.String)
 })
-const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Report))
-
-/**
- * The report on stdout, without pnpm's own warnings, which it prints there before it runs the bin (for a Node that
- * engines doesn't allow, say), between thin spaces.
- */
-const decodeReport = (stdout: string) => decodeJson(stdout.split("\n").filter((line) => !/^\s*WARN\s/u.test(line)).join("\n"))
+const decodeReport = Schema.decodeUnknownSync(Schema.fromJsonString(Report))
 
 layer(Layer.provideMerge(Project.layer, realLayer), { timeout: 600_000 })("mutants in a generated project", (it) => {
   it.effect("a new export in protocol/src/index.ts: fallow's mutants of it, and its wire test is new and steady", () =>
