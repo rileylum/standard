@@ -105,6 +105,59 @@ describe("run: new tests, a file that fails is left out alone (review 2, For you
     }))
 })
 
+describe("run: new tests, a file that fails outside its tests (review v4-1 Fix 5)", () => {
+  const TEARDOWN = "Error: teardown boom"
+
+  it.effect("in the 10 runs: an afterAll that throws, with every test passed, leaves the file out at HEAD, not 10 clean runs", () =>
+    Effect.gen(function*() {
+      const torn: Answer = { ...BOTH, failsOutside: { [TEST_FILE]: TEARDOWN }, code: 1 }
+      const { newTests, newTestsUnavailableFiles } = yield* newTestsOf(changingTests(inTurn(OLD, [BOTH, ...times(10, torn)])))
+      expect(newTests).toEqual([])
+      expect(newTestsUnavailableFiles).toEqual([{ file: TEST_FILE, at: "head", reason: `fails outside its tests in 10 of 10 runs: ${TEARDOWN}` }])
+    }))
+
+  it.effect("in the run that finds them: the file is left out, named with vitest's message", () =>
+    Effect.gen(function*() {
+      const torn: Answer = { ...BOTH, failsOutside: { [TEST_FILE]: TEARDOWN }, code: 1 }
+      const { newTests, newTestsUnavailableFiles } = yield* newTestsOf(changingTests(inTurn(OLD, [torn])))
+      expect(newTests).toEqual([])
+      expect(newTestsUnavailableFiles).toEqual([{ file: TEST_FILE, at: "head", reason: `fails outside its tests: ${TEARDOWN}` }])
+    }))
+})
+
+describe("run: the related run (review v4-1 Fix 5 and 7)", () => {
+  const SOURCE = "src/a.ts"
+  const deleting: Project = {
+    head: { ...LOCKED, [SOURCE]: "x", [TEST_FILE]: "y" },
+    base: { ...LOCKED, [SOURCE]: "x", [TEST_FILE]: "y" },
+    // The branch only deletes a line of the source file: a filter in front of a test.each list, say.
+    changed: { [SOURCE]: "@@ -3 +2,0 @@" },
+    vitest: ({ asked, at }) =>
+      at === "base"
+        ? { tests: { [TEST_FILE]: { one: "passed" } } }
+        : { tests: { [TEST_FILE]: asked[0] === "related" ? { one: "passed" } : { one: "passed", two: "passed" } } }
+  }
+
+  it.effect("a source change that only deletes lines still runs it, and the new tests it finds count", () =>
+    Effect.gen(function*() {
+      const { newTests, runs, warnings } = yield* newTestsOf(deleting)
+      expect(runs[0]).toBe(`vitest (head) related ${SOURCE}`)
+      expect(newTests.map(({ id }) => id)).toEqual([`${TEST_FILE}::group > two`])
+      expect(warnings).toEqual([])
+    }))
+
+  it.effect("one that fails outside any test file (a global setup that throws) is a warning", () =>
+    Effect.gen(function*() {
+      const { warnings } = yield* newTestsOf({
+        ...deleting,
+        vitest: ({ asked }) => (asked[0] === "related" ? { tests: {}, code: 1, stderr: "Error: globalSetup boom" } : { tests: {} })
+      })
+      expect(warnings).toEqual([
+        "the related run failed outside any test file (Error: globalSetup boom): new tests that only it would find are missing"
+      ])
+    }))
+})
+
 describe("run: new tests, named as killers", () => {
   const SOURCE = "src/strong.ts"
   const STRONG_TEST = "src/strong.test.ts"

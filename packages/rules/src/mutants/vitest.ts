@@ -32,12 +32,22 @@ interface TestResult {
   readonly failedFirst: boolean
 }
 
-/** A test file in a run's results. message says why vitest couldn't load it, and is empty when it could. */
+/**
+ * A test file in a run's results. message says why vitest couldn't load it or why it failed, and is empty when it
+ * didn't. failed is vitest's word for the file: it can fail with every test passed, in an afterAll hook, say.
+ */
 export interface TestFile {
   readonly path: string
   readonly message: string
+  readonly failed: boolean
   readonly tests: ReadonlyArray<TestResult>
 }
+
+/** Why the file failed when none of its tests did, as a hook outside them can make it: none when it didn't. */
+export const failedOutsideTests = ({ failed, message, tests }: TestFile): Option.Option<string> =>
+  failed && !tests.some((test) => test.status === "failed" || test.failedFirst)
+    ? Option.some(message === "" ? "vitest says it failed, and none of its tests did" : oneLine(message))
+    : Option.none()
 
 interface VitestRun {
   /** The files it ran, or none when it left no results to read: it was stopped, crashed, or never started. */
@@ -57,6 +67,7 @@ const Results = Schema.Struct({
   testResults: Schema.Array(Schema.Struct({
     name: Schema.String,
     message: Schema.String,
+    status: Schema.optionalKey(Schema.String),
     assertionResults: Schema.Array(Schema.Struct({
       ancestorTitles: Schema.Array(Schema.String),
       title: Schema.String,
@@ -95,6 +106,7 @@ const readResults = Effect.fnUntraced(function*(folder: string, output: string) 
   const files = Object.entries(Arr.groupBy(testResults, ({ name }) => relative(folder, name))).map(([path, results]): TestFile => ({
     path,
     message: results.find(({ message }) => message !== "")?.message ?? "",
+    failed: results.some(({ status }) => status === "failed"),
     tests: results.flatMap(({ assertionResults }) => testsOf(path, assertionResults))
   }))
   return Arr.sort(files, byPath)

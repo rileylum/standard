@@ -38,7 +38,10 @@ interface Commits {
   readonly head: string
 }
 
-/** The changed files: source files with new lines, and files that can be tests. */
+/**
+ * The changed files: source files, and files that can be tests. Every changed source file counts for the related run,
+ * even one whose change only deletes lines, since a deletion can add tests (a filter in front of a test.each list).
+ */
 interface Changed {
   readonly sources: ReadonlyArray<string>
   readonly testCode: ReadonlyArray<string>
@@ -115,12 +118,12 @@ export const run = Effect.fnUntraced(function*(options: Options) {
   const { head, root } = yield* locate
   const { base, files, uncommitted } = yield* changed(root, options.base, head)
   const commits: Commits = { root, base, head }
-  const sources = files.filter(({ path, ranges }) => isSource(path) && ranges.length > 0).map(({ path }) => path)
+  const sources = files.filter(({ path }) => isSource(path))
   const testCode = files.map(({ path }) => path).filter(isTestCode)
   const kids = yield* children
   const { failed, fallow, tests, warnings } = base === head || sources.length + testCode.length === 0
     ? NOTHING
-    : yield* inScratch(commits, options, kids, { sources, testCode })
+    : yield* inScratch(commits, options, kids, { sources: sources.map(({ path }) => path), testCode })
   const mutants = Option.match(fallow, { onNone: () => [], onSome: (found) => found.mutants })
   const report: Report = {
     schemaVersion: 1,
@@ -131,6 +134,7 @@ export const run = Effect.fnUntraced(function*(options: Options) {
       mutants: Option.match(fallow, { onNone: () => 0, onSome: ({ listed }) => listed }),
       run: Option.match(fallow, { onNone: () => 0, onSome: (found) => found.run }),
       notRun: Option.match(fallow, { onNone: () => 0, onSome: (found) => found.notRun }),
+      leftOut: Option.match(fallow, { onNone: () => 0, onSome: (found) => found.leftOut }),
       max: options.max
     },
     summary: summaryOf(mutants),
@@ -142,7 +146,8 @@ export const run = Effect.fnUntraced(function*(options: Options) {
   const said: Said = {
     ...Option.match(options.project, { onNone: () => ({}), onSome: (project) => ({ project }) }),
     scoreGateFailed: Option.exists(fallow, ({ scoreGateFailed }) => scoreGateFailed),
-    changedSource: sources.length > 0
+    fallowFailed: Option.isSome(failed),
+    changedSource: sources.some(({ ranges }) => ranges.length > 0)
   }
   const outcome: Outcome = { report, said, failed }
   return outcome

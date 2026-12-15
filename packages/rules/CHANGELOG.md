@@ -35,14 +35,16 @@ for a new command, `mutants`. It adds no dependency: it runs the fallow 3.52.0 t
   HEAD with its own offline install, and reports which mutants the tests don't kill: killed, survived, timeout, error,
   no coverage (no test runs the line) and pruned, each counted apart. It also finds the tests the branch adds, runs each
   test file that holds one 10 times, and says whether fallow named each test as a killer. It is advice: it exits 0
-  whatever the report says, and 2 only when there is no report. It takes minutes, so neither the guard's check at Stop
-  nor CI runs it. The tests run with your rights, your network and the tokens in your environment, in a scratch clone
+  whatever the report says, and 2 when there is no report or fallow couldn't run (the report is printed then, and says
+  why). It takes minutes, so neither the guard's check at Stop nor CI runs it. The tests run with your rights, your network and the tokens in your environment, in a scratch clone
   with no remote; `--help` says what that allows.
 - The CPU budgets of `spec.workspace` (`workspace-speed.test.ts`) run by themselves now, as the vitest project `speed`:
   `pnpm test:speed`, which CI runs after `pnpm test`, and after the real tests in `pnpm test:real`. Beside the other unit
   tests, a thread's CPU time grew with the suite and with the machine's load.
 - A command that this package starts and then stops (a timeout, an interrupt) now gets SIGKILL 5 seconds after SIGTERM
-  if it is still there, with everything in its process group (`forceKillAfter`).
+  if it is still there, with everything in its process group (`forceKillAfter`). And once a command has exited, its
+  output is read for at most 5 seconds more, so a process it left running with that output open (`sleep 60 &`) no
+  longer keeps `check` or `mutants` waiting.
 
 ## 0.9.0 — 2026-12-15
 

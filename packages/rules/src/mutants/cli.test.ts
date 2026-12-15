@@ -48,7 +48,7 @@ describe("mutants: the report", () => {
       const human = yield* printed([])
       expect([human.code, human.stderr]).toEqual([0, ""])
       expect(human.stdout.split("\n").slice(0, 3)).toEqual([
-        "mutants, f2b5942 → 1efa5b1: 15 of 19 run (fallow 3.52.0)",
+        "mutants, f2b5942 → 1efa5b1: 15 of 19 run (fallow 3.52.0, every vitest project)",
         "  killed 6 · survived 6 · timeout 1 · error 2 · no coverage 2 · pruned 2",
         "survived  src/slow.ts:3:12  relational-operator  < → !="
       ])
@@ -100,6 +100,28 @@ describe("mutants: the report", () => {
         "pnpm install (base)",
         `vitest (base) run ${TEST_FILE}`
       ])
+    }).pipe(onProject()))
+})
+
+describe("mutants: the scratch clone (review v4-1 Fix 3 and 4)", () => {
+  it.effect("is installed with the packages copied from the store, never linked to it", () =>
+    Effect.gen(function*() {
+      yield* printed([])
+      const installs = (yield* rawCalls).filter((call) => call.includes("pnpm") && call.includes("install"))
+      expect(installs).toHaveLength(2)
+      for (const call of installs) {
+        expect(call).toContain("--package-import-method=copy")
+      }
+    }).pipe(onProject()))
+
+  it.effect("is put back with every file git ignores removed too, but for what the install made", () =>
+    Effect.gen(function*() {
+      yield* printed([])
+      const cleans = (yield* rawCalls).filter((call) => call[0] === "git" && call.includes("clean"))
+      expect(cleans.length).toBeGreaterThan(0)
+      for (const call of cleans) {
+        expect(call.slice(call.indexOf("clean"))).toEqual(["clean", "-ffdx", "--quiet", "-e", "/node_modules/"])
+      }
     }).pipe(onProject()))
 })
 
@@ -155,7 +177,15 @@ describe("mutants: flags", () => {
       const { code, stderr, stdout } = yield* printed(["--help"])
       expect([code, stderr]).toEqual([0, ""])
       const said = stdout.replaceAll(/\s+/gu, " ")
-      expect(said).toContain("run it by hand, before review. Neither the guard's check at Stop nor CI runs it, and it never fails a build.")
+      expect(said).toContain("run it by hand, before review. Neither the guard's check at Stop nor CI runs it.")
+      // review v4-1 Fix 9: the exit codes as they are, a report printed with a 2 included.
+      expect(said).toContain(
+        "It exits 0 with the report, whatever the report says, fallow's own score gate included; 2 when it can't make a " +
+          "report, or when fallow couldn't run: the report is still printed then, and says why."
+      )
+      expect(said).not.toContain("never fails")
+      // The orchestrator's ruling on review v4-1's For you 2: --vitest-project is how to match fallow's runner selection.
+      expect(said).toContain("A committed fallow config that sets mutation.runnerProjects or mutation.runnerConfig limits fallow only")
       expect(said).toContain(
         "The tests run with your rights, your network and the tokens in your environment: a mutant that turns off a check in " +
           "the code they run can make that code publish, delete or send what it otherwise wouldn't."

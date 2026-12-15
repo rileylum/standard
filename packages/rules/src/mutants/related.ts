@@ -26,7 +26,12 @@ export const related = Effect.fnUntraced(function*(vitest: Vitest, sources: Read
       tests: [],
       warning: Option.some(`the related run left no results (${run.reason}): new tests are looked for in the changed test files only`)
     }),
-    onSome: (files) => ({ tests: files.map(({ path }) => path), warning: Option.none() })
+    onSome: (files) => ({
+      tests: files.map(({ path }) => path),
+      warning: run.passed || files.some(({ failed }) => failed)
+        ? Option.none()
+        : Option.some(`the related run failed outside any test file (${run.reason}): new tests that only it would find are missing`)
+    })
   })
   return found
 })

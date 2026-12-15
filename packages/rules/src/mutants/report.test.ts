@@ -35,7 +35,7 @@ const REPORT: Report = {
   base: BASE,
   head: HEAD,
   engine: { name: "fallow", version: "3.52.0" },
-  sampled: { mutants: 1473, run: 60, notRun: 0, max: 60 },
+  sampled: { mutants: 1473, run: 60, notRun: 0, leftOut: 0, max: 60 },
   summary: { killed: 56, survived: 4, timeout: 0, error: 0, noCoverage: 41, pruned: 14 },
   mutants: [],
   newTests: [],
@@ -67,7 +67,7 @@ describe("render, human", () => {
 
   it("survivors, then timeouts and errors with their reasons, then one line per file no test runs", () => {
     expect(linesOf({
-      sampled: { mutants: 5, run: 3, notRun: 0, max: 60 },
+      sampled: { mutants: 5, run: 3, notRun: 0, leftOut: 0, max: 60 },
       summary: { killed: 0, survived: 1, timeout: 1, error: 1, noCoverage: 2, pruned: 0 },
       mutants: [
         mutant("error", { statusReason: "runtime_error: the companion reported a runtime error" }),
@@ -88,7 +88,7 @@ describe("render, human", () => {
 
   it("R2-Fix 13: when every mutant ran, the new tests never named are listed by name, ten at most", () => {
     const idle = Array.from({ length: 12 }, (_, at) => newTest(`idle${at}`, { namedAsKiller: false }))
-    const lines = linesOf({ sampled: { mutants: 3, run: 1, notRun: 0, max: 0 }, summary: { ...REPORT.summary, noCoverage: 1, pruned: 1 }, newTests: idle })
+    const lines = linesOf({ sampled: { mutants: 3, run: 1, notRun: 0, leftOut: 0, max: 0 }, summary: { ...REPORT.summary, noCoverage: 1, pruned: 1 }, newTests: idle })
     expect(lines.filter((line) => line.startsWith("new tests:") || line.startsWith("  "))).toEqual([
       "  killed 56 · survived 4 · timeout 0 · error 0 · no coverage 1 · pruned 1",
       "new tests: 12 · never named as a killer 12 · failed in some of 10 runs 0",
@@ -122,7 +122,7 @@ describe("render, human: what else it says", () => {
   })
 
   it("R2-Fix 12: no changed source line, changed lines with no mutant, and no commits each say so", () => {
-    const empty = { sampled: { mutants: 0, run: 0, notRun: 0, max: 60 }, summary: { killed: 0, survived: 0, timeout: 0, error: 0, noCoverage: 0, pruned: 0 } }
+    const empty = { sampled: { mutants: 0, run: 0, notRun: 0, leftOut: 0, max: 60 }, summary: { killed: 0, survived: 0, timeout: 0, error: 0, noCoverage: 0, pruned: 0 } }
     expect(linesOf(empty, { changedSource: false })[2]).toBe("no changed source lines to mutate")
     expect(linesOf(empty, { changedSource: true })[2]).toBe("the changed source lines gave no mutants")
     expect(linesOf({ ...empty, head: BASE }, { changedSource: false })[2]).toBe("no commits since f2b5942: HEAD is the merge-base")
@@ -131,12 +131,30 @@ describe("render, human: what else it says", () => {
   it("fallow's score gate, skipped files and uncommitted changes are said once each; a fallow that didn't run is named", () => {
     const lines = linesOf(
       { notRun: { uncommitted: ["src/x.ts"], skipped: [{ file: "src/big.ts", reason: "too-large" }] }, engine: { name: "fallow", version: null } },
-      { changedSource: true, scoreGateFailed: true }
+      { changedSource: true, scoreGateFailed: true, fallowFailed: true }
     )
     expect(lines[0]).toBe("mutants, f2b5942 → 1efa5b1: 60 of 1473 run (fallow didn't run)")
     expect(lines).toContain("fallow's score gate failed (a minimum score in the committed fallow config); mutants only reports it")
     expect(lines).toContain("not mutated, fallow skipped it: src/big.ts (too-large)")
     expect(lines).toContain("uncommitted changes, not mutated: src/x.ts")
+  })
+
+  it("review v4-1 Fix 10: a branch that gave fallow nothing to run says so, not that fallow didn't run", () => {
+    const nothing = { engine: { name: "fallow", version: null }, sampled: { mutants: 0, run: 0, notRun: 0, leftOut: 0, max: 60 } } as const
+    expect(linesOf(nothing, { changedSource: false })[0]).toBe("mutants, f2b5942 → 1efa5b1: 0 of 0 run (nothing for fallow to run)")
+  })
+
+  it("review v4-1 Fix 11: without --vitest-project, the heading says every vitest project ran", () => {
+    expect(linesOf({}, { changedSource: true })[0]).toBe("mutants, f2b5942 → 1efa5b1: 60 of 1473 run (fallow 3.52.0, every vitest project)")
+  })
+
+  it("review v4-1 Fix 1: the mutants left out by a limit, and those fallow's time cap stopped, get one line", () => {
+    const line = (sampled: Report["sampled"]) => linesOf({ sampled })[2]
+    expect(line({ mutants: 1668, run: 5, notRun: 0, leftOut: 1520, max: 5 })).toBe("  not run: 1520 left out (--max 5, or the committed per-line limit)")
+    expect(line({ mutants: 30, run: 5, notRun: 3, leftOut: 2, max: 0 })).toBe(
+      "  not run: 2 left out (the committed per-line limit) · 3 stopped by fallow's time cap"
+    )
+    expect(linesOf({})[2]).not.toMatch(/^ {2}not run/u)
   })
 
   it("text from the project is printed safe: a newline or an escape in a path or an edit can't break a line", () => {

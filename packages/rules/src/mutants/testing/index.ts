@@ -43,6 +43,8 @@ export interface Answer {
   readonly tests?: Readonly<Record<string, Readonly<Record<string, string>>>>
   /** The test files that don't load, and vitest's message for each. */
   readonly broken?: Tree
+  /** The test files that fail outside their tests (an afterAll hook that throws), and vitest's message for each. */
+  readonly failsOutside?: Tree
   readonly code?: number
   readonly stderr?: string
   /** Whether the tests are at the top of their file; they are in a describe named group otherwise. */
@@ -82,12 +84,13 @@ export const reported = (report: Schema.Json, code = 0): ProcessResult => ({ std
 /** The clone a folder is: mutants names it standard-mutants-head or standard-mutants-base. */
 const nameOf = (folder: string): string => basename(folder).replace("standard-mutants-", "")
 
-const jsonOf = (folder: string, { broken = {}, tests = {}, topLevel = false }: Answer): string =>
+const jsonOf = (folder: string, { broken = {}, failsOutside = {}, tests = {}, topLevel = false }: Answer): string =>
   JSON.stringify({
     testResults: [
       ...Object.entries(tests).map(([path, results]) => ({
         name: join(folder, path),
-        message: "",
+        message: failsOutside[path] ?? "",
+        status: path in failsOutside || Object.values(results).includes("failed") ? "failed" : "passed",
         assertionResults: Object.entries(results).map(([title, status]) => ({
           ancestorTitles: topLevel ? [] : ["group"],
           title: title.replace(/ #\d+$/u, ""),
@@ -95,7 +98,7 @@ const jsonOf = (folder: string, { broken = {}, tests = {}, topLevel = false }: A
           failureMessages: status === "failed" || status === "passed on a retry" ? ["AssertionError: expected false to be true"] : []
         }))
       })),
-      ...Object.entries(broken).map(([path, message]) => ({ name: join(folder, path), message, assertionResults: [] }))
+      ...Object.entries(broken).map(([path, message]) => ({ name: join(folder, path), message, status: "failed", assertionResults: [] }))
     ]
   })
 
@@ -156,6 +159,10 @@ const fakeProcess = Effect.fnUntraced(function*(project: Project) {
     }
     if (subcommand === "status") {
       return Effect.succeed({ ...OK, stdout: project.dirty ?? "" })
+    }
+    if (subcommand === "ls-files") {
+      // What git ignores right after the install.
+      return Effect.succeed({ ...OK, stdout: "node_modules/\0" })
     }
     if (subcommand === "rev-parse") {
       return Effect.succeed({ ...OK, stdout: `${HEAD}\n` })

@@ -1,3 +1,5 @@
+import { existsSync, realpathSync, statSync } from "node:fs"
+import { homedir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, FileSystem, Schedule, Schema } from "effect"
@@ -74,11 +76,19 @@ const gitOf = Effect.fnUntraced(function*(root: string) {
   }
 })
 
-/** Runs mutants on root's last commit and gives what it printed and what it left behind. */
-const mutantsOn = Effect.fnUntraced(function*(root: string, flags: ReadonlyArray<string> = []) {
-  const temporary = yield* folder
+/**
+ * Runs mutants on root's last commit and gives what it printed and what it left behind. env is more of its
+ * environment (NAME=value), and temporary its temporary folder, a new one unless given.
+ */
+const mutantsOn = Effect.fnUntraced(function*(
+  root: string,
+  flags: ReadonlyArray<string> = [],
+  { env = [], temporary: given }: { readonly env?: ReadonlyArray<string>; readonly temporary?: string } = {}
+) {
+  const temporary = given ?? (yield* folder)
   const before = yield* gitOf(root)
-  const { code, stderr, stdout } = yield* exec("env", [`TMPDIR=${temporary}`, "node", MAIN, "--base", "HEAD~1", "--format", "json", ...flags], root)
+  const command = ["node", MAIN, "--base", "HEAD~1", "--format", "json", ...flags]
+  const { code, stderr, stdout } = yield* exec("env", [`TMPDIR=${temporary}`, ...env, ...command], root)
   const processes = yield* exec("ps", ["-A", "-o", "args="], root)
   const left = {
     git: yield* gitOf(root),
@@ -246,6 +256,87 @@ describe("mutants on a project: what its tests start", () => {
         const processes = yield* exec("ps", ["-A", "-o", "args="], root)
         expect(processes.stdout.split("\n").filter((line) => line.includes(temporary))).toEqual([])
       }
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
+/** A test of strong.ts's add that does more first, with these imports. */
+const doing = (name: string, body: string, imports: ReadonlyArray<string>) =>
+  test(name, `${body}\n  expect(add(2, 3)).toBe(5)`, [...imports, "import { add } from \"./strong.ts\"", ""].join("\n"))
+
+describe("mutants on a project: what its tests can reach (review v4-1)", () => {
+  it.effect("Fix 2: a test's systemd-run --user fails, and its setsid child is still ended by the scope's kill", () =>
+    Effect.gen(function*() {
+      if (!(yield* hasUserSystemd)) {
+        // Without a user systemd there is no service manager to ask.
+        return
+      }
+      const root = yield* project
+      const probe = join(yield* folder, "probe")
+      const asking = doing("asks systemd", [
+        "  const asked = spawnSync(\"systemd-run\", [\"--user\", \"--quiet\", \"--collect\", \"sleep\", \"3173\"], { stdio: \"ignore\" })",
+        "  appendFileSync(process.env.MUTANTS_PROBE, `${asked.status}\\n`)",
+        "  spawn(\"setsid\", [\"sleep\", \"3174\"], { detached: true, stdio: \"ignore\" }).unref()"
+      ].join("\n"), ["import { spawn, spawnSync } from \"node:child_process\"", "import { appendFileSync } from \"node:fs\""])
+      yield* writeAll(root, { "src/strong.ts": CHANGES["src/strong.ts"], "src/strong.test.ts": asking })
+      yield* commitAll(root, "change")
+      const sleeping = Effect.map(exec("ps", ["-A", "-o", "args="], root), ({ stdout }) =>
+        stdout.split("\n").filter((line) => /^(?:\/usr\/bin\/)?sleep 317[34]$/u.test(line.trim())))
+      const { code, stderr } = yield* mutantsOn(root, ["--max", "2"], { env: [`MUTANTS_PROBE=${probe}`] })
+      const left = yield* sleeping
+      expect([code, stderr]).toEqual([0, ""])
+      const statuses = (yield* read(probe)).trim().split("\n")
+      expect(statuses.length).toBeGreaterThan(0)
+      expect(statuses.filter((status) => status === "0")).toEqual([])
+      expect(left).toEqual([])
+    }).pipe(
+      // A sleeper that got out is ended here, so a failure leaves none behind.
+      Effect.ensuring(Effect.ignore(exec("pkill", ["-f", "^(/usr/bin/)?sleep 317[34]$"], "/"))),
+      Effect.scoped,
+      Effect.provide(realLayer)
+    ))
+
+  it.effect("Fix 3: a test that hides a file it leaves through .git/info/exclude → a git-state warning that names the file", () =>
+    Effect.gen(function*() {
+      const root = yield* project
+      const hiding = doing("hides a file", [
+        "  writeFileSync(\"leftover.txt\", \"x\")",
+        String.raw`  appendFileSync(".git/info/exclude", "leftover.txt\n")`
+      ].join("\n"), ["import { appendFileSync, mkdirSync, writeFileSync } from \"node:fs\"", "mkdirSync(\".git/info\", { recursive: true })"])
+      yield* writeAll(root, { "src/strong.ts": CHANGES["src/strong.ts"], "src/strong.test.ts": hiding })
+      yield* commitAll(root, "change")
+      const { before, code, left, stderr, stdout } = yield* mutantsOn(root, ["--max", "2"])
+      expect([code, stderr]).toEqual([0, ""])
+      expect(decodeReport(stdout).warnings).toContainEqual(
+        "the tests changed git state in the scratch clone (file .git/info/exclude added): kills after it may be false"
+      )
+      expect(left).toEqual({ git: before, ...NO_PROCESS })
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
+
+  it.effect("Fix 4: on the store's disk, the clone's packages are copies, not links to the store's files", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      // This repository's vitest is linked to the store when they share a disk; a folder there shows what an install links.
+      const ours = statSync(realpathSync(join(packageDir, "../../node_modules/vitest/package.json")))
+      const cache = join(homedir(), ".cache")
+      if (ours.nlink <= 1 || !existsSync(cache) || statSync(cache).dev !== ours.dev) {
+        // No folder of the user's on the store's disk, or this repository's install copied: no link to look for.
+        return
+      }
+      const temporary = yield* fs.makeTempDirectoryScoped({ directory: cache, prefix: "standard-mutants-test-" })
+      const root = yield* project
+      const probe = join(yield* folder, "probe")
+      const looking = doing("looks at vitest", [
+        "  const { dev, ino } = statSync(realpathSync(\"node_modules/vitest/package.json\"))",
+        "  appendFileSync(process.env.MUTANTS_PROBE, `${dev} ${ino}\\n`)"
+      ].join("\n"), ["import { appendFileSync, realpathSync, statSync } from \"node:fs\""])
+      yield* writeAll(root, { "src/strong.ts": CHANGES["src/strong.ts"], "src/strong.test.ts": looking })
+      yield* commitAll(root, "change")
+      const { code, stderr } = yield* mutantsOn(root, ["--max", "2"], { env: [`MUTANTS_PROBE=${probe}`], temporary })
+      expect([code, stderr]).toEqual([0, ""])
+      const seen = [...new Set((yield* read(probe)).trim().split("\n"))]
+      expect(seen.length).toBeGreaterThan(0)
+      expect(seen.map((line) => line.split(" ")[0])).toEqual(seen.map(() => String(ours.dev)))
+      expect(seen).not.toContain(`${ours.dev} ${ours.ino}`)
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 

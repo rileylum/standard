@@ -8,10 +8,14 @@ import { oneLine } from "./text.ts"
 /**
  * The commands mutants starts that run the project's code: the install, the related run, fallow and each new-test
  * run. With a user systemd, each runs in a systemd user scope of its own, and the scope is killed as soon as the
- * command ends (it ends once its output streams close, so a descendant that holds them open is ended by the command's
- * timeout), and on a failure or an interrupt: nothing it started outlives the next step, not even a child in a session
- * of its own (setsid). Without one (containers, macOS, some CI), only Process.run's kill of the command's process group
- * on an interrupt stays, and a descendant in a session of its own can outlive the run.
+ * command ends (Process.run returns at most a few seconds after the command exits, though a descendant still holds its
+ * output open), and on a failure or an interrupt: nothing it started in the scope outlives the next step, not even a
+ * child in a session of its own (setsid). What a test asks the user's service manager to start (systemd-run --user,
+ * or anything else over D-Bus) runs outside the scope and isn't contained: the tests' environment leaves out the
+ * session bus and the runtime folder, so the plain way fails, but a test that finds the bus by itself still can.
+ * Without a user systemd (containers, macOS, some CI), only Process.run's kill of the command's process group on an
+ * interrupt stays, and a descendant in a session of its own, or one that a command left when it ended, can outlive the
+ * run.
  */
 
 export interface Children {

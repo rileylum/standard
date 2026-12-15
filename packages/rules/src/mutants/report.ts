@@ -12,13 +12,21 @@ export interface Report extends NewTests {
   /** The merge-base of HEAD and --base. */
   readonly base: string
   readonly head: string
-  /** What made and ran the mutants. version is null when fallow didn't run. */
+  /** What made and ran the mutants. version is null when fallow didn't run: there was nothing for it, or it failed. */
   readonly engine: { readonly name: "fallow"; readonly version: string | null }
   /**
    * mutants: every mutant fallow listed, pending ones included; run: those it ran (neither pending, noCoverage nor
-   * pruned); notRun: those still pending at fallow's time cap; max: --max (0: no limit).
+   * pruned); notRun: the pending ones that fallow's time limits stopped (its per-mutant cap or the run's time budget);
+   * leftOut: the pending ones left out of the run (past --max, or past the committed per-line limit); max: --max (0: no
+   * limit). Each mutant is in one place: mutants is the length of the mutants list, plus notRun, plus leftOut.
    */
-  readonly sampled: { readonly mutants: number; readonly run: number; readonly notRun: number; readonly max: number }
+  readonly sampled: {
+    readonly mutants: number
+    readonly run: number
+    readonly notRun: number
+    readonly leftOut: number
+    readonly max: number
+  }
   /** How many of the listed mutants have each status; pending ones aren't listed. */
   readonly summary: Readonly<Record<Status, number>>
   readonly mutants: ReadonlyArray<MutantResult>
@@ -26,9 +34,15 @@ export interface Report extends NewTests {
   readonly warnings: ReadonlyArray<string>
 }
 
-/** What the human report says beside the JSON's fields: the project, and whether fallow's score gate failed. */
+/**
+ * What the human report says beside the JSON's fields: the vitest project, whether fallow's score gate failed, and
+ * whether fallow failed to run.
+ */
 export interface Said {
+  /** The one vitest project that ran, when --vitest-project named one; every project ran otherwise. */
   readonly project?: string
+  /** Whether fallow couldn't run: told apart from a branch that gave it nothing to run. */
+  readonly fallowFailed?: boolean
   readonly scoreGateFailed?: boolean
   /** Whether the branch changed any source line: told apart from changed lines that gave no mutant. */
   readonly changedSource: boolean
@@ -69,9 +83,27 @@ const listed = (paths: ReadonlyArray<string>): string => {
   return `${paths.slice(0, MOST_LISTED).map(escaped).join(", ")}${more > 0 ? ` and ${more} more` : ""}`
 }
 
-const heading = ({ base, engine, head, sampled }: Report, { project }: Said): string => {
-  const by = engine.version === null ? "fallow didn't run" : `fallow ${engine.version}${project === undefined ? "" : `, project ${escaped(project)}`}`
-  return `mutants, ${base.slice(0, SHORT_SHA)} → ${head.slice(0, SHORT_SHA)}: ${sampled.run} of ${sampled.mutants} run (${by})`
+/** What ran the mutants, and the vitest projects that fallow's runs and mutants' own (related, new tests) used. */
+const ranBy = ({ engine }: Report, { fallowFailed = false, project }: Said): string => {
+  if (engine.version === null) {
+    return fallowFailed ? "fallow didn't run" : "nothing for fallow to run"
+  }
+  return `fallow ${engine.version}, ${project === undefined ? "every vitest project" : `project ${escaped(project)}`}`
+}
+
+const heading = (report: Report, said: Said): string => {
+  const { base, head, sampled } = report
+  return `mutants, ${base.slice(0, SHORT_SHA)} → ${head.slice(0, SHORT_SHA)}: ${sampled.run} of ${sampled.mutants} run (${ranBy(report, said)})`
+}
+
+/** The pending mutants, when any: those left out by a limit, and those fallow's time limits stopped. */
+const pendingLines = ({ sampled: { leftOut, max, notRun } }: Report): ReadonlyArray<string> => {
+  const limits = max === 0 ? "the committed per-line limit" : `--max ${max}, or the committed per-line limit`
+  const parts = [
+    ...(leftOut === 0 ? [] : [`${leftOut} left out (${limits})`]),
+    ...(notRun === 0 ? [] : [`${notRun} stopped by fallow's time cap`])
+  ]
+  return parts.length === 0 ? [] : [`  not run: ${parts.join(" · ")}`]
 }
 
 const mutantLine = ({ column, edit, file, line, operator, status, statusReason }: MutantResult): string => {
@@ -137,6 +169,7 @@ const human = (report: Report, said: Said): string => {
   return [
     heading(report, said),
     `  ${STATUSES.map((status) => `${WORDS[status]} ${summary[status]}`).join(" · ")}`,
+    ...pendingLines(report),
     ...noneLines(report, said),
     ...(said.scoreGateFailed === true ? ["fallow's score gate failed (a minimum score in the committed fallow config); mutants only reports it"] : []),
     ...ranLines(report),

@@ -28,19 +28,28 @@ const REPOSITORY_VARIABLES = [
   "GIT_WORK_TREE"
 ]
 
+/**
+ * pnpm's setting of the workspace's folder, which an install in the clone would take, and install into the project's
+ * own checkout instead; pnpm reads either spelling.
+ */
+const WORKSPACE_VARIABLES = ["NPM_CONFIG_WORKSPACE_DIR", "npm_config_workspace_dir"]
+
 /** The change to the environment of every command mutants starts (Process.layerWith). */
 export const outsideTheRepository: Readonly<Record<string, undefined>> = Object.fromEntries(
-  [...REPOSITORY_VARIABLES, "NODE_PATH"].map((name) => [name, undefined])
+  [...REPOSITORY_VARIABLES, ...WORKSPACE_VARIABLES, "NODE_PATH"].map((name) => [name, undefined])
 )
 
 /**
  * What the project's tests get beside that, as env(1)'s arguments: git uses local repositories only, so nothing is
  * pushed or fetched over ssh or https, asks for no password, and reads no config of the user's or the system's; the
- * SSH agent and the programs that ask for a password are left out. The tests still have the network and the
- * environment's other tokens, and a test can still push to a path.
+ * SSH agent and the programs that ask for a password are left out. So are the user's D-Bus session and runtime folder,
+ * through which a test could ask the user's systemd to start a process outside the run's scope (systemd-run --user),
+ * which the scope's kill wouldn't end; mutants' own systemd-run and systemctl keep them. The tests still have the
+ * network and the environment's other tokens, a test can still push to a path, and one that finds the user's bus by
+ * itself (it is at /run/user/<uid>/bus) can still reach systemd.
  */
 const FOR_TESTS = [
-  ...["SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS"].flatMap((name) => ["-u", name]),
+  ...["SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"].flatMap((name) => ["-u", name]),
   "GIT_ALLOW_PROTOCOL=file",
   "GIT_TERMINAL_PROMPT=0",
   "GIT_CONFIG_NOSYSTEM=1",

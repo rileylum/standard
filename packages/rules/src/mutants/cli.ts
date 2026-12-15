@@ -9,7 +9,7 @@ import { oneLine } from "./text.ts"
 
 /**
  * 0: the report is printed, whatever it says, fallow's own score gate included. 2: there is none, and one line on
- * stderr says why; or fallow couldn't start, and the report says so.
+ * stderr says why; or fallow couldn't start, and the report is printed and says so.
  */
 type ExitCode = 0 | 2
 
@@ -23,7 +23,9 @@ const RISK = "The tests run with your rights, your network and the tokens in you
 
 const ABOUT = "Changes the code of this branch a little at a time, with fallow mutation, and reports which changes its " +
   "tests don't notice. It takes minutes and it is advice: run it by hand, before review. Neither the guard's check at " +
-  `Stop nor CI runs it, and it never fails a build. ${RISK}`
+  "Stop nor CI runs it. It exits 0 with the report, whatever the report says, fallow's own score gate included; 2 when " +
+  "it can't make a report, or when fallow couldn't run: the report is still printed then, and says why. " +
+  RISK
 
 const flags = {
   base: Flag.String("base").pipe(
@@ -44,7 +46,12 @@ const flags = {
   ),
   vitestProject: Flag.String("vitest-project").pipe(
     Flag.optional,
-    Flag.withDescription("The one vitest project whose tests run (fallow's --runner-project, vitest's --project). Default: fallow's choice.")
+    Flag.withDescription(
+      "The one vitest project whose tests run (fallow's --runner-project, vitest's --project). Default: every project, " +
+        "for fallow (as its committed config selects) and for mutants' own runs of the new tests. A committed fallow " +
+        "config that sets mutation.runnerProjects or mutation.runnerConfig limits fallow only: name its project here " +
+        "to run the same tests everywhere."
+    )
   )
 }
 

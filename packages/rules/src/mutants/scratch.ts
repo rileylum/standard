@@ -95,7 +95,8 @@ const pnpmError = ({ stderr, stdout }: ProcessResult): string => {
  * Installs the commit's own lockfile from the project's store, with the project's pnpm settings: no flag here lets a
  * script run that the project's own install wouldn't. The store is named because pnpm picks one by the disk a project
  * is on, and the temporary folder can be on another, whose store is empty. The reporter is, because `pnpm -s` would
- * pass its silence on.
+ * pass its silence on. The packages are copied from the store, not linked: on the store's disk pnpm would hard-link
+ * them, and a test that writes into a dependency in the clone would change the store, and every project linked to it.
  */
 const install = Effect.fnUntraced(function*(children: Children, root: string, folder: string, commit: string) {
   const process = yield* Process
@@ -103,7 +104,14 @@ const install = Effect.fnUntraced(function*(children: Children, root: string, fo
   if (store.code !== 0) {
     return yield* new MutantsFailed({ message: `pnpm store path failed: ${pnpmError(store)}` })
   }
-  const args = ["install", "--offline", "--frozen-lockfile", "--reporter=append-only", `--store-dir=${store.stdout.trim()}`]
+  const args = [
+    "install",
+    "--offline",
+    "--frozen-lockfile",
+    "--reporter=append-only",
+    "--package-import-method=copy",
+    `--store-dir=${store.stdout.trim()}`
+  ]
   const installed = yield* children.run("pnpm", args, folder)
   if (installed.code !== 0) {
     return yield* new MutantsFailed({ message: `pnpm install failed in the scratch clone of ${commit}: ${pnpmError(installed)}` })
@@ -126,11 +134,22 @@ const checkInstalled = Effect.fnUntraced(function*(folder: string) {
   }
 })
 
-/** A scratch clone: its folder, and the commit it is at. */
+/** A scratch clone: its folder, the commit it is at, and what its install made that git ignores. */
 export interface Scratch {
   readonly folder: string
   readonly commit: string
+  /** The paths, relative to the clone, of the files and folders git ignores right after the install: node_modules. */
+  readonly installed: ReadonlyArray<string>
 }
+
+/**
+ * The files and folders git ignores in the clone, a folder as one path ending in "/". Read right after the install,
+ * before any test runs, they are what the install made.
+ */
+const ignoredIn = Effect.fnUntraced(function*(folder: string) {
+  const listed = yield* git(folder, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])
+  return listed.split("\0").filter((path) => path !== "")
+})
 
 /**
  * A clone of the commit, installed, and removed when the scope closes: after the report, a failure or an interrupt.
@@ -149,33 +168,50 @@ export const scratch = Effect.fnUntraced(function*(children: Children, root: str
   )
   yield* install(children, root, folder, short)
   yield* checkInstalled(folder)
-  const made: Scratch = { folder, commit }
+  const made: Scratch = { folder, commit, installed: yield* ignoredIn(folder) }
   return made
 }, Effect.catchTag(["FileError", "GitFailed", "ProcessFailed"], (error) => Effect.fail(new MutantsFailed({ message: `scratch clone failed: ${error.message}` }))))
 
+/** A path as a pattern of git's that matches it alone, from the top of the clone. */
+const asPattern = (path: string): string => `/${path.replaceAll(/[\\*?[\]!# ]/gu, (char) => `\\${char}`)}`
+
 /**
- * Puts the clone's files back as its commit has them, before a run: no file that a test made, changed or removed, and
- * git doesn't ignore, reaches the next. node_modules, and the rest that git ignores, stay as they are.
+ * Puts the clone's files back as its commit has them, before a run: no file that a test made, changed or removed
+ * reaches the next, even one that git ignores, since a test can make git ignore a file (in .git/info/exclude, say).
+ * What the install made (node_modules) stays as it is.
  */
-export const reset = ({ commit, folder }: Scratch) =>
+export const reset = ({ commit, folder, installed }: Scratch) =>
   Effect.gen(function*() {
     yield* git(folder, ["read-tree", "--reset", "-u", commit])
-    yield* git(folder, ["clean", "-ffd", "--quiet"])
+    yield* git(folder, ["clean", "-ffdx", "--quiet", ...installed.flatMap((path) => ["-e", asPattern(path)])])
   }).pipe(
     Effect.catchTag(["MutantsFailed", "ProcessFailed"], ({ message }) =>
       Effect.fail(new NotPutBack({ message: `the scratch clone couldn't be put back: ${message}` })))
   )
 
 /**
- * What git says of a clone that a test can change: its refs, where HEAD is, and its own config; or, when git couldn't
- * say, why not.
+ * What git says of a clone that a test can change: its refs, where HEAD is, its own config and the files of .git/info
+ * (exclude, which makes git ignore files, among them), each by its hash; or, when git couldn't say, why not.
  */
 interface GitState {
   readonly refs: ReadonlyMap<string, string>
   readonly head: string
   readonly config: ReadonlyMap<string, string>
+  readonly info: ReadonlyMap<string, string>
   readonly unreadable?: string
 }
+
+/** The files under the clone's .git/info, each by its hash: none when there is no such folder, as after a clone. */
+const infoOf = Effect.fnUntraced(function*(folder: string) {
+  const files = yield* Files
+  const info = join(folder, ".git", "info")
+  if (!(yield* files.exists(info))) {
+    return new Map<string, string>()
+  }
+  const hashed = yield* Effect.forEach(yield* files.list(info), (name) =>
+    Effect.map(files.hash(join(info, name)), (hash) => [`.git/info/${name}`, hash] as const))
+  return new Map(hashed)
+})
 
 const pairs = (text: string, separator: string): ReadonlyMap<string, string> =>
   new Map(text.split("\n").filter((line) => line !== "").map((line) => {
@@ -191,10 +227,10 @@ export const gitState = Effect.fnUntraced(function*({ folder }: Scratch) {
     (yield* (yield* Process).run("git", [`--git-dir=${join(folder, ".git")}`, "symbolic-ref", "--quiet", "HEAD"], folder)).stdout.trim()
   ].join(" ").trim()
   const config = pairs(yield* git(folder, ["config", "--local", "--list"]), "=")
-  const state: GitState = { refs, head, config }
+  const state: GitState = { refs, head, config, info: yield* infoOf(folder) }
   return state
-}, Effect.catchTag(["MutantsFailed", "ProcessFailed"], ({ message }) =>
-  Effect.succeed<GitState>({ refs: new Map(), head: "", config: new Map(), unreadable: message })))
+}, Effect.catchTag(["MutantsFailed", "ProcessFailed", "FileError"], ({ message }) =>
+  Effect.succeed<GitState>({ refs: new Map(), head: "", config: new Map(), info: new Map(), unreadable: message })))
 
 /** What changed in one map: each name added, removed or changed. */
 const changesIn = (kind: string, before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): ReadonlyArray<string> => {
@@ -220,6 +256,7 @@ export const gitStateChanges = (before: GitState, after: GitState): ReadonlyArra
   return [
     ...changesIn("ref", before.refs, after.refs),
     ...(before.head === after.head ? [] : ["HEAD moved"]),
-    ...changesIn("config", before.config, after.config)
+    ...changesIn("config", before.config, after.config),
+    ...changesIn("file", before.info, after.info)
   ]
 }

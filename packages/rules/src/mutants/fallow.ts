@@ -35,6 +35,7 @@ export interface MutantResult {
   readonly statusReason: string | null
   /** The test fallow names as the first to fail with the mutant in, in fallow's form; absent when none. */
   readonly killedBy?: string
+  /** How long the mutant's tests took, in fallow's words; null when no test ran it (noCoverage, pruned). */
   readonly durationMs: number | null
 }
 
@@ -52,8 +53,10 @@ export interface Mutated {
   readonly listed: number
   /** Those it ran: neither pending, nor without a test (noCoverage), nor pruned. */
   readonly run: number
-  /** The pending mutants that fallow's time cap stopped. */
+  /** The pending mutants that fallow's time limits stopped: its per-mutant cap, or the run's time budget. */
   readonly notRun: number
+  /** The pending mutants left out of the run: past --max (fallow's mutant limit), or its per-line limit. */
+  readonly leftOut: number
   /** Whether some mutant is pending: then not every mutant ran. */
   readonly sampled: boolean
   readonly skipped: ReadonlyArray<SkippedFile>
@@ -148,40 +151,81 @@ const toResult = (report: FallowReport) => (mutant: FallowMutant): MutantResult 
 
 const NOT_RUN = new Set(["pending", "no_coverage", "pruned"])
 
+/** How fallow's pending mutants divide: stopped by a time limit (notRun), or left out by a mutant limit (leftOut). */
+interface Pending {
+  readonly capped: number
+  readonly outOfTime: number
+  readonly leftOut: number
+}
+
+/**
+ * Why each pending mutant wasn't run. fallow names two reasons: its per-line limit (sampled-out, left out) and its
+ * per-mutant time cap (mutant-time-cap, stopped). It names none for a mutant past --max-mutants or one the run's time
+ * budget never reached; the run's completion reasons tell those apart: without time-budget they are all left out,
+ * without mutant-limit they are all the time budget's, and with both, those that --max let in but that didn't run (max
+ * less those that ran or met the cap) are the time budget's. A reason fallow adds later counts as stopped: the mutant
+ * was meant to run.
+ */
+const reasonOf = ({ pending_reason }: FallowMutant) => pending_reason ?? null
+
+const pendingOf = (report: FallowReport, max: number): Pending => {
+  const pending = report.mutants.filter(({ status }) => status === "pending")
+  const capped = pending.filter((mutant) => reasonOf(mutant) === "mutant-time-cap").length
+  const sampledOut = pending.filter((mutant) => reasonOf(mutant) === "sampled-out").length
+  const unnamed = pending.filter((mutant) => reasonOf(mutant) === null).length
+  const other = pending.length - capped - sampledOut - unnamed
+  const ran = report.mutants.filter(({ status }) => !NOT_RUN.has(status)).length
+  const budgetLeft = !report.completion.reasons.includes("time-budget")
+    ? 0
+    : !report.completion.reasons.includes("mutant-limit")
+    ? unnamed
+    : Math.min(unnamed, Math.max(0, max - ran - capped))
+  return { capped, outOfTime: budgetLeft + other, leftOut: sampledOut + unnamed - budgetLeft }
+}
+
+/** The one warning for mutants that fallow's time limits stopped, when any did. */
+const timeWarning = ({ capped, outOfTime }: Pending): ReadonlyArray<string> =>
+  capped + outOfTime === 0
+    ? []
+    : [
+      `fallow's time cap stopped ${capped + outOfTime} mutant${capped + outOfTime === 1 ? "" : "s"} before they finished (${capped} at the per-mutant cap, mutation.mutantTimeCap; ` +
+      `${outOfTime} when the run's time budget ran out, mutation.timeBudget): the committed fallow config sets both`
+    ]
+
 const baselineWarning = ({ file, message, test_id }: FallowReport["baseline_failures"][number]): string =>
   `fallow: a test fails without a mutant (${oneLine(test_id ?? file ?? "outside any test file")}${message === undefined || message === null ? "" : `: ${oneLine(message, 200)}`}): the mutants it covers ran without it`
 
 /** fallow's report in our terms (§5): the mutants it ran or couldn't, the pending ones counted only. */
-const mapReport = (report: FallowReport, code: number): Mutated => {
-  const pending = report.mutants.filter(({ status }) => status === "pending")
-  const capped = pending.filter(({ pending_reason }) => pending_reason === "mutant-time-cap").length
-  const stoppedByTime = capped > 0 || report.completion.reasons.includes("time-budget")
+const mapReport = (report: FallowReport, code: number, max: number): Mutated => {
+  const pending = pendingOf(report, max)
   const changed = report.worktree.changed_paths
   return {
     version: report.version,
     mutants: report.mutants.filter(({ status }) => status !== "pending").map(toResult(report)),
     listed: report.mutants.length,
     run: report.mutants.filter(({ status }) => !NOT_RUN.has(status)).length,
-    notRun: capped,
-    sampled: pending.length > 0,
+    notRun: pending.capped + pending.outOfTime,
+    leftOut: pending.leftOut,
+    sampled: report.mutants.some(({ status }) => status === "pending"),
     skipped: report.skipped_files.map(({ path, reason }) => ({ file: path, reason })),
     warnings: [
       ...(changed.length === 0 ? [] : [`fallow: the tests changed files in the scratch clone (${changed.map((path) => oneLine(path)).join(", ")}): kills after it may be false`]),
       ...report.baseline_failures.map(baselineWarning),
       ...report.errors.filter(({ code }) => code !== "runtime-error").map(({ code, message }) => `fallow: ${oneLine(code)}: ${oneLine(message, 600)}`),
-      ...(stoppedByTime
-        ? [`fallow's time cap stopped the run before every mutant ran (${capped} pending at the cap): the committed fallow config sets it (mutation.mutantTimeCap, mutation.timeBudget)`]
-        : [])
+      ...timeWarning(pending)
     ],
     scoreGateFailed: code === 1
   }
 }
 
-/** fallow's report from a run: exit 0, or 1 when its score gate failed; anything else, or no report, is the end. */
-export const decodeFallow = (result: ProcessResult): Effect.Effect<Mutated, MutantsFailed> => {
+/**
+ * fallow's report from a run asked for at most max mutants (0: all): exit 0, or 1 when its score gate failed; anything
+ * else, or no report, is the end.
+ */
+export const decodeFallow = (result: ProcessResult, max = 0): Effect.Effect<Mutated, MutantsFailed> => {
   const report = result.code === 0 || result.code === 1 ? decodeReport(result.stdout) : Option.none()
   if (Option.isSome(report)) {
-    return Effect.succeed(mapReport(report.value, result.code))
+    return Effect.succeed(mapReport(report.value, result.code, max))
   }
   const said = Option.match(decodeError(result.stdout), {
     onSome: ({ message }) => message,
@@ -262,5 +306,5 @@ export const runFallow = Effect.fnUntraced(function*(vitest: Vitest, { max, merg
   const result = yield* vitest.children.run(cmd, command, vitest.folder).pipe(
     Effect.catchTag("ProcessFailed", ({ message }) => Effect.fail(new FallowNotStarted({ message: `fallow couldn't start: ${oneLine(message)}` })))
   )
-  return yield* decodeFallow(result)
+  return yield* decodeFallow(result, max)
 }, Effect.scoped, Effect.catchTag("FileError", ({ message }) => Effect.fail(new MutantsFailed({ message: `scratch folder failed: ${message}` }))))

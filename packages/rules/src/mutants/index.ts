@@ -6,9 +6,9 @@
 
 export { cli } from "./cli.ts"
 export { changed } from "./diff.ts"
-export { outsideTheRepository } from "./env.ts"
+export { forTests, outsideTheRepository } from "./env.ts"
 export { decodeFallow } from "./fallow.ts"
-export type { MutantResult } from "./fallow.ts"
+export type { MutantResult, Mutated } from "./fallow.ts"
 export { render } from "./report.ts"
 export type { Report } from "./report.ts"
 export { run } from "./run.ts"

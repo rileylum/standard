@@ -2,11 +2,12 @@ import { describe, expect, it } from "@effect/vitest"
 import { Effect, Exit } from "effect"
 import type { Schema } from "effect"
 import { decodeFallow } from "./index.ts"
+import type { Mutated } from "./index.ts"
 import { ONE, reported, TWO } from "./testing/index.ts"
 
 /** fallow's report, read and put in our terms (design §5's table), from recorded fallow 3.52.0 output. */
 
-const decoded = (report: Schema.Json, code = 0) => decodeFallow(reported(report, code))
+const decoded = (report: Schema.Json, code = 0, max = 0) => decodeFallow(reported(report, code), max)
 
 /** A report of ONE's with its mutants replaced. */
 const withMutants = (mutants: ReadonlyArray<Schema.Json>, more: { readonly [key: string]: Schema.Json } = {}) => ({ ...ONE, mutants, ...more })
@@ -55,6 +56,15 @@ describe("fallow's report: a real one (proof B)", () => {
     }))
 })
 
+/** A pending mutant, with fallow's reason when it gives one. */
+const pending = (reason: string | null = null) => ({ ...MUTANT, status: "pending", pending_reason: reason })
+
+/** Where a report's mutants went: listed, counted, run, stopped by time, left out; and whether some is pending. */
+const counts = ({ leftOut, listed, mutants, notRun, run, sampled }: Mutated) => ({ listed: mutants.length, mutants: listed, run, notRun, leftOut, sampled })
+
+/** A run's completion, partial for these reasons. */
+const completion = (...reasons: ReadonlyArray<string>) => ({ completion: { status: reasons.length === 0 ? "complete" : "partial", reasons } })
+
 describe("fallow's report: the table, row by row", () => {
   it.effect.each<readonly [fallow: string, ours: string, reason: string | null]>([
     ["killed", "killed", null],
@@ -80,18 +90,32 @@ describe("fallow's report: the table, row by row", () => {
       expect(mutants.map(({ statusReason }) => statusReason)).toEqual(rules.map((rule) => `pruned: ${rule}`))
     }))
 
-  it.effect("pending is not listed: counted in mutants, and in notRun with one warning when fallow's time cap stopped it", () =>
+  it.effect("pending is not listed: counted in mutants, and in leftOut or notRun, by fallow's reasons (review v4-1 Fix 1)", () =>
     Effect.gen(function*() {
-      const limited = yield* decoded(withMutants([{ ...MUTANT, status: "killed" }, { ...MUTANT, status: "pending" }]))
-      expect([limited.mutants.length, limited.listed, limited.run, limited.notRun, limited.sampled, limited.warnings]).toEqual([1, 2, 1, 0, true, []])
-      const capped = yield* decoded(withMutants([
-        { ...MUTANT, status: "pending", pending_reason: "mutant-time-cap" },
-        { ...MUTANT, status: "pending", pending_reason: "mutant-time-cap" }
-      ]))
-      expect([capped.mutants.length, capped.listed, capped.run, capped.notRun]).toEqual([0, 2, 0, 2])
+      const unexplained = yield* decoded(withMutants([{ ...MUTANT, status: "killed" }, pending()]))
+      expect(counts(unexplained)).toEqual({ listed: 1, mutants: 2, run: 1, notRun: 0, leftOut: 1, sampled: true })
+      expect(unexplained.warnings).toEqual([])
+
+      const capped = yield* decoded(withMutants([pending("mutant-time-cap"), pending("mutant-time-cap"), pending("sampled-out")]))
+      expect(counts(capped)).toEqual({ listed: 0, mutants: 3, run: 0, notRun: 2, leftOut: 1, sampled: true })
       expect(capped.warnings).toEqual([
-        "fallow's time cap stopped the run before every mutant ran (2 pending at the cap): the committed fallow config sets it (mutation.mutantTimeCap, mutation.timeBudget)"
+        "fallow's time cap stopped 2 mutants before they finished (2 at the per-mutant cap, mutation.mutantTimeCap; " +
+        "0 when the run's time budget ran out, mutation.timeBudget): the committed fallow config sets both"
       ])
+
+      // The time budget leaves the mutants it never reached with no reason.
+      const budget = yield* decoded(withMutants([{ ...MUTANT, status: "killed" }, pending(), pending()], completion("time-budget")))
+      expect(counts(budget)).toEqual({ listed: 1, mutants: 3, run: 1, notRun: 2, leftOut: 0, sampled: true })
+      expect(budget.warnings).toEqual([expect.stringMatching(/^fallow's time cap stopped 2 mutants .+ 2 when the run's time budget ran out/u)])
+
+      const limit = yield* decoded(withMutants([{ ...MUTANT, status: "killed" }, pending(), pending(), pending()], completion("mutant-limit")), 0, 1)
+      expect(counts(limit)).toEqual({ listed: 1, mutants: 4, run: 1, notRun: 0, leftOut: 3, sampled: true })
+      expect(limit.warnings).toEqual([])
+
+      // --max 3: one ran and one met the cap, so one more was let in and the budget stopped it; the other three were past --max.
+      const mutants = [{ ...MUTANT, status: "killed" }, pending("mutant-time-cap"), pending(), pending(), pending(), pending()]
+      const both = yield* decoded(withMutants(mutants, completion("mutant-limit", "mutant-time-cap", "time-budget")), 0, 3)
+      expect(counts(both)).toEqual({ listed: 1, mutants: 6, run: 1, notRun: 2, leftOut: 3, sampled: true })
     }))
 
   it.effect("a file the tests changed, a test that fails without a mutant, and a skipped file each become part of the report", () =>

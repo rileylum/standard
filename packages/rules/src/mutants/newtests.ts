@@ -3,7 +3,7 @@ import { Array as Arr, Effect, Option } from "effect"
 import { MutantsFailed } from "./model.ts"
 import { reset, scratch } from "./scratch.ts"
 import { oneLine } from "./text.ts"
-import { CAP, runVitest } from "./vitest.ts"
+import { CAP, failedOutsideTests, runVitest } from "./vitest.ts"
 import type { TestFile, Vitest } from "./vitest.ts"
 
 /**
@@ -63,13 +63,16 @@ interface Found {
   readonly left: ReadonlyArray<UnavailableFile>
 }
 
-/** Why a file of a discovery run can't be trusted: it didn't load, or one of its tests failed. */
-const whyLeftOut = ({ message, tests }: TestFile): Option.Option<string> => {
+/** Why a file of a discovery run can't be trusted: it didn't load, one of its tests failed, or it failed outside them. */
+const whyLeftOut = (file: TestFile): Option.Option<string> => {
+  const { message, tests } = file
   if (tests.length === 0 && message !== "") {
     return Option.some(`doesn't load: ${oneLine(message)}`)
   }
   const failed = tests.find(({ status }) => status === "failed")
-  return failed === undefined ? Option.none() : Option.some(`${oneLine(failed.id)} fails`)
+  return failed === undefined
+    ? Option.map(failedOutsideTests(file), (why) => `fails outside its tests: ${why}`)
+    : Option.some(`${oneLine(failed.id)} fails`)
 }
 
 /**
@@ -124,6 +127,15 @@ const runAgain = (vitest: Vitest, path: string) =>
 const isKiller = (killers: ReadonlySet<string>, id: string): boolean =>
   [...killers].some((killer) => killer === id || (killer.endsWith(`::${id}`) && !killer.slice(0, -id.length - 2).includes("::")))
 
+/**
+ * A file's new tests over its RUNS runs; or, when the file failed outside its tests in some run (an afterAll hook that
+ * throws, say), none of them, and the file left out: its tests' own results can't say how it went.
+ */
+interface Repeated {
+  readonly tests: ReadonlyArray<NewTest>
+  readonly left: ReadonlyArray<UnavailableFile>
+}
+
 const search = Effect.fnUntraced(function*({ base, killers, paths, root, vitest }: Search) {
   const atHead = yield* testFilesIn(vitest, paths, "head")
   const atBase = yield* Effect.scoped(
@@ -138,19 +150,31 @@ const search = Effect.fnUntraced(function*({ base, killers, paths, root, vitest 
     .map((file) => ({ path: file.path, ids: idsOf(file).filter((id) => !known.has(id)) }))
     .filter(({ ids }) => ids.length > 0)
   const tested = yield* Effect.forEach(added, ({ ids, path }) =>
-    Effect.map(runAgain(vitest, path), (results) =>
-      ids.map((id): NewTest => {
-        const outcomes = results.map(outcomeIn(id))
-        return {
-          id,
-          file: path,
-          runs: outcomes.filter(({ ran }) => ran).length,
-          failures: outcomes.filter(({ failed }) => failed).length,
-          incomplete: RUNS - results.length,
-          namedAsKiller: isKiller(killers, id)
-        }
-      })))
-  const result: NewTests = { newTests: tested.flat(), newTestsUnavailableFiles: [...atHead.left, ...atBase.left] }
+    Effect.map(runAgain(vitest, path), (results): Repeated => {
+      const outside = results.flatMap((file) => Option.toArray(failedOutsideTests(file)))
+      if (outside.length > 0) {
+        const reason = `fails outside its tests in ${outside.length} of ${RUNS} runs: ${outside[0] ?? ""}`
+        return { tests: [], left: [{ file: path, at: "head", reason }] }
+      }
+      return {
+        tests: ids.map((id): NewTest => {
+          const outcomes = results.map(outcomeIn(id))
+          return {
+            id,
+            file: path,
+            runs: outcomes.filter(({ ran }) => ran).length,
+            failures: outcomes.filter(({ failed }) => failed).length,
+            incomplete: RUNS - results.length,
+            namedAsKiller: isKiller(killers, id)
+          }
+        }),
+        left: []
+      }
+    }))
+  const result: NewTests = {
+    newTests: tested.flatMap(({ tests }) => tests),
+    newTestsUnavailableFiles: [...atHead.left, ...atBase.left, ...tested.flatMap(({ left }) => left)]
+  }
   return result
 })
 

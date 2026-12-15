@@ -1,7 +1,7 @@
 import { NodeServices } from "@effect/platform-node"
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import { vi } from "vitest"
-import { Effect, FileSystem, Layer, Option, Schedule } from "effect"
+import { Duration, Effect, FileSystem, Layer, Option, Schedule } from "effect"
 import { copyFixture, realLayer } from "../../test/support/index.ts"
 import { Files, Git, Process, seenFiles, worktreeFolders, worktreeLayout } from "./index.ts"
 
@@ -41,6 +41,16 @@ describe("Process", () => {
       const seen = yield* Effect.flatMap(Process, (process) => process.run("sh", probe, "/")).pipe(Effect.provide(changed))
       expect(seen.stdout).toBe("unset inherited set\n")
       expect((yield* (yield* Process).run("sh", probe, "/")).stdout).toBe("inherited inherited unset\n")
+    }).pipe(Effect.provide(realLayer)))
+
+  it.live("returns soon after the command exits, though a process it started holds its output open", () =>
+    Effect.gen(function*() {
+      const process = yield* Process
+      const [took, result] = yield* Effect.timed(process.run("sh", ["-c", "sleep 30 & echo $!; echo parent-exits >&2"], "/"))
+      const [pid = ""] = result.stdout.split("\n")
+      yield* process.run("kill", [pid], "/")
+      expect([result.code, result.stderr]).toEqual([0, "parent-exits\n"])
+      expect(Duration.toMillis(took)).toBeLessThan(15_000)
     }).pipe(Effect.provide(realLayer)))
 
   it.effect("fails with ProcessFailed for a command that can't start or a bin that doesn't exist", () =>
