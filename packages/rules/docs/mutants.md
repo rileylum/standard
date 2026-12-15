@@ -35,8 +35,8 @@ line the tests never reach.
 | `--max <n>` | the most mutants that a test covers to run, in fallow's rank order; `0` runs all (default `60`) |
 | `--format human\|json` | `human`: what wasn't killed, a line each; `json`: the whole report (default `human`) |
 
-The project's committed fallow config stays in force: which files fallow mutates, its limit per line, its time cap
-(`mutation.mutantTimeCap`, `mutation.timeBudget`) and any minimum score. Its `mutation.runnerProjects` and
+The project's committed fallow config stays in force: which files fallow mutates, its limit per line, its per-mutant
+time cap (`mutation.mutantTimeCap`) and any minimum score. Its `mutation.runnerProjects` and
 `mutation.runnerConfig`, which choose the vitest projects or config that fallow's own runs use, limit fallow only:
 `mutants` doesn't read them, and its related and new-test runs use every vitest project. To run the same tests
 everywhere, name the project with `--vitest-project`. Only committed changes are mutated: the clone is of `HEAD`, and
@@ -81,10 +81,11 @@ project may run it.
 `noCoverage` and `pruned` are counted apart from each other and from `survived`: they are fallow's reach, mutants it
 didn't run tests on. A mutant fallow left pending isn't listed and has no status; it counts in `sampled.mutants`, and in
 one of two places beside it. `sampled.notRun` has those fallow's time limits stopped: its per-mutant cap
-(`mutation.mutantTimeCap`), or the run's time budget (`mutation.timeBudget`) running out before it got to them; one
-warning then names both and the committed fallow config. `sampled.leftOut` has those left out by a limit: past `--max`,
-or past the committed per-line limit. fallow gives no reason for a mutant past `--max` or one the time budget never
-reached, so `mutants` tells them apart by why fallow says the run is partial.
+(`mutation.mutantTimeCap` in the committed fallow config), or a run's time budget running out before it got to them
+(fallow's `--time-budget` flag, which `mutants` doesn't pass; fallow's config has no such key); one warning then gives
+both counts. `sampled.leftOut` has those left out by a limit: past `--max`, or past the committed per-line limit. fallow
+gives no reason for a mutant past `--max` or one a time budget never reached, so `mutants` tells them apart by why
+fallow says the run is partial.
 
 ### JSON
 
@@ -94,14 +95,14 @@ reached, so `mutants` tells them apart by why fallow says the run is partial.
 | --- | --- |
 | `base`, `head` | the merge-base of `HEAD` and `--base`, and `HEAD`, as full SHAs |
 | `engine` | `{ "name": "fallow", "version": "3.52.0" }`; `version` is `null` when fallow didn't run (with nothing to mutate, or when it couldn't start: then a warning says why, and the exit is 2) |
-| `sampled` | `mutants`: every mutant fallow made, pending ones included; `run`: those it ran (neither pending, `noCoverage` nor `pruned`); `notRun`: the pending ones fallow's time cap or time budget stopped; `leftOut`: the pending ones past `--max` or the committed per-line limit; `max`: `--max` (`0`: no limit). Each mutant is in one place: `mutants` is the length of `mutants[]`, plus `notRun`, plus `leftOut` |
+| `sampled` | `mutants`: every mutant fallow made in source files (see [What it can't find](#what-it-cant-find)), pending ones included; `run`: those it ran (neither pending, `noCoverage` nor `pruned`); `notRun`: the pending ones fallow's time cap or time budget stopped; `leftOut`: the pending ones past `--max` or the committed per-line limit; `max`: `--max` (`0`: no limit). Each mutant is in one place: `mutants` is the length of `mutants[]`, plus `notRun`, plus `leftOut` |
 | `summary` | how many listed mutants have each status, under `killed`, `survived`, `timeout`, `error`, `noCoverage` and `pruned` |
 | `mutants[]` | one per mutant: `id` (fallow's `mutant_id`), `file` (relative to the git root), `line` and `column` (where it starts, from 1), `operator`, `edit`, `status`, `statusReason` (`null` for `killed`, `survived` and `timeout`), `killedBy` (fallow's id of the first test that failed with it, absent when none) and `durationMs` (how long its tests took, in fallow's words; `null` when no test ran it: `noCoverage` and `pruned` mutants) |
 | `newTests[]` | the tests the branch adds: `id`, `file`, `runs`, `failures`, `incomplete` and `namedAsKiller` (see [New tests](#new-tests)) |
 | `newTestsUnavailable` | present only when the new-test check couldn't run at all, with the reason: no lockfile at the merge-base, an install that failed there, or fallow didn't run (`"fallow didn't run"`; the exit is 2 then) |
 | `newTestsUnavailableFiles[]` | `{ file, at, reason }`: a test file whose tests couldn't be listed or trusted, at `"head"` or at the merge-base (`"base"`); its tests are left out. A file is left out when it doesn't load, a test of it fails, or it fails outside its tests (an `afterAll` that throws: `fails outside its tests: …`), there or in any of its 10 runs; and when, in any of its 10 runs, vitest fails with every test of the file passed (an unhandled error or rejection: `vitest failed with every test of the file passed in n of 10 runs: …`). A file that fails at the merge-base is left out entirely, since all its tests would otherwise look new |
 | `notRun` | `uncommitted`: changed files not mutated because the changes aren't committed; `skipped[]`: `{ file, reason }` for each file fallow didn't mutate, in fallow's words |
-| `warnings[]` | what makes the evidence less sure: git state the tests changed, files they changed, what they changed under `node_modules`, a test that fails without any mutant, fallow's own errors (`fallow: <code>: <message>`), the time cap, a vitest run stopped at mutants' 10-minute cap, a related run that failed outside any test file, a scope that couldn't be killed |
+| `warnings[]` | what makes the evidence less sure: git state the tests changed, files they changed, what they changed under `node_modules`, a test that fails without any mutant, the mutants dropped from files that aren't source, fallow's own errors (`fallow: <code>: <message>`), the time cap, a vitest run stopped at mutants' 10-minute cap, a related run that failed outside any test file, a scope that couldn't be killed |
 
 `edit` is fallow's description of the change, `from → to`, which may be a placeholder such as `<condition>`: it is
 fallow's text, not the source text. `killedBy` keeps fallow's form, `<file>::<titles joined by " > ">`, with
@@ -124,6 +125,8 @@ test 10 times, with retries off, and gives each new test:
 fallow names only the first test that fails for each mutant, so `namedAsKiller: false` means fallow never named the test,
 not that the test can't fail; the human line says "never named as a killer". When some mutants didn't run (`--max`, or
 the time cap), a good test can go unnamed, so the human line gives the sample and no names; the JSON has every test.
+When there are no mutants at all (a branch that only adds tests), the human line says `no mutants to kill` and names no
+test.
 
 ## Exit codes
 
@@ -131,8 +134,8 @@ the time cap), a good test can go unnamed, so the human line gives the sample an
   can fail; the human report says so once, and the exit is still 0.
 - `2`: `mutants` couldn't make a report, or fallow couldn't run. Without a report, one line on stderr says why: `--base` isn't a ref, the scratch clone or its install
   failed (an install that needs a newer lockfile, or one that changes tracked files, says `update and commit
-  pnpm-lock.yaml`; one that makes files git doesn't ignore names them apart, and says to add `node_modules` to
-  `.gitignore` when they are under it), the temporary folder is inside a workspace (`set TMPDIR to a folder outside
+  pnpm-lock.yaml`; one that makes files git doesn't ignore says to add `node_modules` to `.gitignore` when they are
+  under it; the advice comes first, then up to five of the paths of each kind and how many more), the temporary folder is inside a workspace (`set TMPDIR to a folder outside
   it`), fallow exited 2 (an unknown `--vitest-project`, its setup watchdog, which with several vitest projects and none
   named says to pass `--vitest-project`) or printed something that isn't a report, or a systemd user scope couldn't be
   started. When fallow couldn't start at all (the clone has no
@@ -174,8 +177,9 @@ What it does:
   same clone, so the state can't be put back between mutants. A hook a test writes doesn't run for `mutants`' own git
   commands, but does for a test's. Files the tests change in the work tree, as fallow reports them, are a warning too.
 - It compares every entry under the install's `node_modules` (its type, size, time, inode and mode) at the same two
-  points, but for what vitest and fallow write there on every run (vitest's `.vite` and `.vitest-cache`, fallow's
-  `.fallow-verified`). A change is a warning, `the tests changed what the install made in the scratch clone (…)`: it
+  points, but for what vitest and fallow write there on every run: vitest's `.vite`, `.vite-temp` and `.vitest-cache` at the
+  top of a `node_modules`, and anything named `.fallow-verified` at any depth (fallow's launcher leaves one in its
+  platform package). A change is a warning, `the tests changed what the install made in the scratch clone (…)`: it
   isn't put back, so fallow's later mutants and the new-test runs ran with it.
 - With a user systemd (`systemctl --user` answers), each command it starts runs in a systemd user scope of its own,
   `standard-mutants-<run>-<n>.scope`, which is killed as soon as the command is done and when `mutants` stops. So a
@@ -184,8 +188,8 @@ What it does:
   started that still holds that output open doesn't keep `mutants` waiting. That is the command's output only: a
   process that a test starts and leaves holding its vitest worker's output keeps that vitest run going until
   `mutants`' cap of 10 minutes on one vitest run, which then stops it and says so in a warning.
-- The install in the clone is stopped after 30 minutes, and fallow after 4 hours (a time budget in the committed fallow
-  config, or a smaller `--max`, ends it sooner); either is an exit 2.
+- The install in the clone is stopped after 30 minutes, and fallow after 4 hours (a smaller `--max` ends it sooner);
+  either is an exit 2.
 - It removes its clones and temporary folders at the end, and names on stderr any it couldn't remove.
 
 What it doesn't stop:
@@ -197,7 +201,9 @@ What it doesn't stop:
   finds the bus by itself (`/run/user/<uid>/bus`) can still ask.
 - A process can move itself out of the scope into another cgroup you own, by writing its pid to that cgroup's
   `cgroup.procs`; the scope's kill doesn't end it then. Only a test written to escape does that.
-- A test that writes into `node_modules` changes the runs after it: `mutants` warns, and doesn't undo it.
+- A test that writes into `node_modules` changes the runs after it: `mutants` warns, and doesn't undo it. A write
+  into the caches it doesn't compare (`.vite`, `.vite-temp` and `.vitest-cache` at the top of a `node_modules`, and
+  anything named `.fallow-verified`, folder and contents, at any depth) isn't warned.
 - Without a user systemd (a container, macOS, some CI), a process a test starts can outlive the run when it is in a
   session or process group of its own (`setsid`). What is left in a command's own process group is stopped with it,
   whether the command ended by itself or was interrupted: SIGTERM, then SIGKILL 5 seconds later.
@@ -206,8 +212,11 @@ What it doesn't stop:
 
 ## What it can't find
 
-fallow doesn't mutate test files (`*.test.ts`), so `mutants` finds gaps in the code a branch changes, not in a test
-harness. The template's `protocol/src/wire.test.ts` is such a harness. The three gaps found in it so far are caught by
+fallow doesn't mutate test files (`*.test.ts`), and `mutants` drops the mutants fallow makes in other files it
+doesn't count as source: declaration files (`*.d.ts`) and files under a `test/`, `tests/`, `testing/`, `fixtures/`,
+`dist/` or `node_modules/` folder, such as a module's test helpers in `testing/`. They are left out of `mutants[]` and
+every count, and one warning gives how many and names up to five of their files; they still take places in fallow's
+`--max`. So `mutants` finds gaps in the code a branch changes, not in a test harness. The template's `protocol/src/wire.test.ts` is such a harness. The three gaps found in it so far are caught by
 its own calibration rows and by the standard's tests that render and run the template; `mutants` reports none of them,
 in the standard's repository or in a project made from the template.
 
