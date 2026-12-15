@@ -2,8 +2,8 @@ import { Effect, Schema } from "effect"
 import type { Finding } from "../findings/index.ts"
 import { Files, seenFiles } from "../platform/index.ts"
 import type { FileError, Git, GitFailed } from "../platform/index.ts"
-import { fromRecord, isCommitSha, isVersionTag, parse as parseSpec, TOO_DEEP, TOO_MANY_MERGED, TOO_MANY_ORDERED } from "../spec/index.ts"
-import { workspace as readWorkspaceText } from "../spec/index.ts"
+import { fromRecord, isCommitSha, isVersionTag, parse as parseSpec } from "../spec/index.ts"
+import { TOO_DEEP, TOO_LONG, TOO_MANY_MERGED, TOO_MANY_ORDERED, workspace as readWorkspaceText } from "../spec/index.ts"
 import type { Override, UnreadableKind, Workspace as WorkspaceRead } from "../spec/index.ts"
 
 const ENGINE = "standard"
@@ -350,10 +350,13 @@ const WORKSPACE_FIXES: Record<UnreadableKind, (file: string) => string> = {
  * YAML invalid, or name another limit (mirrored in the rule's doc too).
  */
 const LIMIT_FIXES: ReadonlyMap<string | undefined, (file: string) => string> = new Map([
+  [TOO_LONG, (file: string) =>
+    `Keep ${file} to 1 000 000 characters at most; pnpm reads longer files, but check refuses them as too costly to read.`],
   [TOO_DEEP, (file: string) =>
-    `Nest the lists and mappings in ${file} less deep, a few hundred levels at most; check ran out of stack, at a depth ` +
-    `that depends on where it runs. pnpm reads deeper files, about 1 650 to 2 250 levels depending on how they are ` +
-    `written, and then runs out of stack too (flow lists at about 1 650).`],
+    `Nest the lists and mappings in ${file} less deep, a few hundred levels at most; they are nested deeper than check ` +
+    `reads. It refuses more than 1 000 flow lists and mappings open at once, and can run out of stack at fewer levels, ` +
+    `depending on where it runs. pnpm reads deeper files, about 1 650 to 2 250 levels depending on how they are written, ` +
+    `and then runs out of stack too (flow lists at about 1 650).`],
   [TOO_MANY_ORDERED, (file: string) =>
     `Keep the ordered maps in ${file} to 10 000 entries in total, or write them as plain mappings; pnpm reads the file, ` +
     `but check refuses it as too costly to read.`],
