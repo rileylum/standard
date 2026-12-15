@@ -150,8 +150,9 @@ describe("standard/npath", () => {
         ""
       ].join("\n"))
       const { cmd, prefix } = resolveCommand()
-      // The format is named, and colour is never forced, so that neither follows the shell the tests run in.
-      const args = ["-u", "FORCE_COLOR", ...prefix, "-c", `${folder}/oxlint.json`, "-f", "default", "decode.js"]
+      // The format is named, and colour is never forced, so that neither follows the shell the tests run in. CI=true
+      // (GitHub Actions) also turns colour and the unicode theme on, so it is unset too.
+      const args = ["-u", "FORCE_COLOR", "-u", "CI", ...prefix, "-c", `${folder}/oxlint.json`, "-f", "default", "decode.js"]
       const { stdout } = yield* process.run(cmd, args, root)
       expect(stdout.split("\n")).toContain("  ! standard(npath): npath 2 decode › Effect.suspend callback")
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
