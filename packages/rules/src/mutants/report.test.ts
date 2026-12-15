@@ -97,6 +97,14 @@ describe("render, human", () => {
     ])
   })
 
+  it("review v4-3 d: a branch that only adds tests has no mutants to kill, and no new test is listed as never named", () => {
+    const empty = { sampled: { mutants: 0, run: 0, notRun: 0, leftOut: 0, max: 60 }, summary: { killed: 0, survived: 0, timeout: 0, error: 0, noCoverage: 0, pruned: 0 } }
+    const lines = linesOf({ ...empty, newTests: [newTest("is big", { namedAsKiller: false })] }, { project: "unit", changedSource: false })
+    expect(lines.filter((line) => line.startsWith("new tests:") || line.includes("never named"))).toEqual([
+      "new tests: 1 · no mutants to kill · failed in some of 10 runs 0"
+    ])
+  })
+
   it("new tests that failed or didn't run every time, and files left out, each get a line", () => {
     const lines = linesOf({
       newTests: [newTest("flaky", { failures: 2 }), newTest("short", { runs: 9, incomplete: 1 })],

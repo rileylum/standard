@@ -29,13 +29,23 @@ const sleepersIn = (pids: string) =>
     Effect.map(Effect.forEach(all, (pid) => exec("ps", ["-o", "args=", "-p", pid], "/")), (seen) =>
       all.filter((_, at) => /^(?:\/usr\/bin\/)?sleep 3174$/u.test(seen[at]?.stdout.trim() ?? ""))))
 
+/** This repository's vitest is linked to the store when they share a disk; a folder there shows what an install links. */
+const ours = statSync(realpathSync(join(packageDir, "../../node_modules/vitest/package.json")))
+const cache = join(homedir(), ".cache")
+/** Whether there is a link to look for: this repository's install linked, and a folder of the user's on the store's disk. */
+const linkedStore = ours.nlink > 1 && existsSync(cache) && statSync(cache).dev === ours.dev
+
+
+/**
+ * Whether a user systemd answers here, asked once when the file loads, so a case that needs one skips with
+ * it.effect.skipIf, which the run's log names, rather than pass having run nothing (review v4-3 f).
+ */
+const userSystemd = await Effect.runPromise(hasUserSystemd.pipe(Effect.provide(realLayer)))
+
 describe("mutants on a project: what its tests can reach (review v4-1)", () => {
-  it.effect("Fix 2: a test's systemd-run --user fails, and its setsid child is still ended by the scope's kill", () =>
+  // Without a user systemd there is no service manager to ask.
+  it.effect.skipIf(!userSystemd)("Fix 2: a test's systemd-run --user fails, and its setsid child is still ended by the scope's kill (skipped without a user systemd)", () =>
     Effect.gen(function*() {
-      if (!(yield* hasUserSystemd)) {
-        // Without a user systemd there is no service manager to ask.
-        return
-      }
       const root = yield* project
       const probe = join(yield* folder, "probe")
       const pids = join(yield* folder, "pids")
@@ -81,16 +91,11 @@ describe("mutants on a project: what its tests can reach (review v4-1)", () => {
       expect(left).toEqual({ git: before, ...NO_PROCESS })
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
 
-  it.effect("Fix 4: on the store's disk, the clone's packages are copies, not links to the store's files", () =>
+  it.effect.skipIf(!linkedStore)(
+    "Fix 4: on the store's disk, the clone's packages are copies, not links to the store's files (skipped when this repository's install is copied, or ~/.cache isn't on the store's disk)",
+    () =>
     Effect.gen(function*() {
       const fs = yield* FileSystem.FileSystem
-      // This repository's vitest is linked to the store when they share a disk; a folder there shows what an install links.
-      const ours = statSync(realpathSync(join(packageDir, "../../node_modules/vitest/package.json")))
-      const cache = join(homedir(), ".cache")
-      if (ours.nlink <= 1 || !existsSync(cache) || statSync(cache).dev !== ours.dev) {
-        // No folder of the user's on the store's disk, or this repository's install copied: no link to look for.
-        return
-      }
       const temporary = yield* fs.makeTempDirectoryScoped({ directory: cache, prefix: "standard-mutants-test-" })
       const root = yield* project
       const probe = join(yield* folder, "probe")
@@ -115,9 +120,12 @@ describe("mutants on a project: what its tests leave (review v4-2)", () => {
       const root = yield* project
       const leaving = doing("leaves things", [
         "  writeFileSync(\"node_modules/vitest/leak.txt\", \"x\")",
+        // What vitest itself leaves when it bundles a vitest.config.ts: a tool's cache, not the tests' doing (review v4-3 b).
+        "  mkdirSync(\"node_modules/.vite-temp\", { recursive: true })",
+        "  writeFileSync(\"node_modules/.vite-temp/vitest.config.ts.timestamp-1.mjs\", \"x\")",
         String.raw`  writeFileSync(".git/hooks/pre-commit", "#!/bin/sh\n")`,
         String.raw`  writeFileSync(".git/objects/info/alternates", ` + "`${process.env.MUTANTS_OBJECTS}\\n`)"
-      ].join("\n"), ["import { writeFileSync } from \"node:fs\""])
+      ].join("\n"), ["import { mkdirSync, writeFileSync } from \"node:fs\""])
       yield* writeAll(root, { "src/strong.ts": CHANGES["src/strong.ts"], "src/strong.test.ts": leaving })
       yield* commitAll(root, "change")
       const { before, code, left, stderr, stdout } = yield* mutantsOn(root, ["--max", "2"], { env: [`MUTANTS_OBJECTS=${join(root, ".git/objects")}`] })

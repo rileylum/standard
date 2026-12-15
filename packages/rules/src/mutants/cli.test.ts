@@ -21,6 +21,8 @@ const printed = (argv: ReadonlyArray<string>) =>
 
 const SOURCE = "src/weak.ts"
 const TEST_FILE = "src/weak.test.ts"
+/** What an install leaves when nothing makes git ignore node_modules: far more paths than one line holds. */
+const MANY = Array.from({ length: 1200 }, (_, at) => `node_modules/.pnpm/package-${at}/index.js`)
 
 /** A branch that changes a source file and its test; fallow reports ONE, and the test is the same at the base. */
 const PROJECT: Project = {
@@ -255,7 +257,9 @@ describe("mutants: when it can't run", () => {
       expect(JSON.parse(stdout)).toMatchObject({ engine: { name: "fallow", version: null }, mutants: [], newTestsUnavailable: "fallow didn't run" })
       expect(warningsOf(stdout).warnings).toEqual([expect.stringMatching(new RegExp(`^${why.source}$`, "u"))])
     }).pipe(onProject({ ...PROJECT, installsFallow: false })))
+})
 
+describe("mutants: when the install in the clone, or git, fails", () => {
   it.effect("an install that fails → exit 2 with pnpm's message on one line; R2-Fix 11: an out-of-date lockfile gets the advice", () =>
     Effect.gen(function*() {
       const { code, stderr, stdout } = yield* printed(["--format", "json"])
@@ -275,8 +279,8 @@ describe("mutants: when it can't run", () => {
       expect(yield* printed([])).toEqual({
         code: 2,
         stdout: "",
-        stderr: "mutants: the install changed tracked files: pnpm-lock.yaml; update and commit pnpm-lock.yaml; " +
-          "the install made files git doesn't ignore: made.txt; make git ignore them in .gitignore"
+        stderr: "mutants: the install left the scratch clone dirty; update and commit pnpm-lock.yaml, and make git ignore the files it made " +
+          "in .gitignore. it changed tracked files: pnpm-lock.yaml; it made files git doesn't ignore: made.txt"
       })
       expect((yield* commands).filter((line) => line.startsWith("vitest") || line.startsWith("fallow"))).toEqual([])
     }).pipe(onProject({ ...PROJECT, dirty: " M pnpm-lock.yaml\0?? made.txt\0" })))
@@ -286,9 +290,20 @@ describe("mutants: when it can't run", () => {
       expect(yield* printed([])).toEqual({
         code: 2,
         stdout: "",
-        stderr: "mutants: the install made files git doesn't ignore: node_modules/.pnpm-workspace-state-v1.json; add node_modules to .gitignore"
+        stderr: "mutants: the install left the scratch clone dirty; add node_modules to .gitignore. " +
+          "it made files git doesn't ignore: node_modules/.pnpm-workspace-state-v1.json"
       })
     }).pipe(onProject({ ...PROJECT, dirty: "?? node_modules/.pnpm-workspace-state-v1.json\0" })))
+
+  it.effect("review v4-3 e: with no .gitignore, the advice comes first and the paths are cut to five and a count of the rest", () =>
+    Effect.gen(function*() {
+      const { code, stderr, stdout } = yield* printed([])
+      expect([code, stdout]).toEqual([2, ""])
+      expect(stderr).toBe(
+        "mutants: the install left the scratch clone dirty; add node_modules to .gitignore. it made files git doesn't ignore: " +
+          `${MANY.slice(0, 5).join(", ")} and 1195 more`
+      )
+    }).pipe(onProject({ ...PROJECT, dirty: MANY.map((path) => `?? ${path}\0`).join("") })))
 
   it.effect("outside a git repository → exit 2 with git's message", () =>
     Effect.gen(function*() {

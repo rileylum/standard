@@ -125,8 +125,8 @@ const noCoverageLines = ({ mutants }: Report, { project }: Said): ReadonlyArray<
 
 /**
  * The new tests that need a look: those that failed or didn't run every time, then those fallow never named as a
- * killer. When not every mutant ran, a good test can go unnamed, so the line says the sample and lists no names; the
- * JSON has every one.
+ * killer. When not every mutant ran, a good test can go unnamed, so the line says the sample and lists no names; with
+ * no mutants at all, it says there were none to kill. The JSON has every one.
  */
 const newTestLines = ({ newTests, newTestsUnavailable, newTestsUnavailableFiles, sampled }: Report, all: boolean): ReadonlyArray<string> => {
   if (newTestsUnavailable !== undefined) {
@@ -136,13 +136,17 @@ const newTestLines = ({ newTests, newTestsUnavailable, newTestsUnavailableFiles,
   const flaky = newTests.filter(({ failures }) => failures > 0)
   const partial = newTests.filter(({ runs }) => runs < RUNS)
   const more = idle.length - MOST_LISTED
+  // With no mutants there was nothing to kill, so no test is listed as never named (review v4-3 d).
+  const none = sampled.mutants === 0
+  const listing = all && !none
   const sample = all ? "" : ` (sample: ${sampled.run} of ${sampled.mutants})`
+  const killers = none ? "no mutants to kill" : `never named as a killer ${idle.length}${sample}`
   return [
-    `new tests: ${newTests.length} · never named as a killer ${idle.length}${sample} · failed in some of ${RUNS} runs ${flaky.length}`,
+    `new tests: ${newTests.length} · ${killers} · failed in some of ${RUNS} runs ${flaky.length}`,
     ...flaky.map(({ failures, id }) => `  failed in ${failures} of ${RUNS} runs  ${escaped(id)}`),
     ...partial.map(({ id, incomplete, runs }) => `  ran in ${runs} of ${RUNS} runs, ${incomplete} gave no result  ${escaped(id)}`),
-    ...(all ? idle.slice(0, MOST_LISTED).map(({ id }) => `  never named as a killer  ${escaped(id)}`) : []),
-    ...(all && more > 0 ? [`  and ${more} more never named as a killer (--format json lists them)`] : []),
+    ...(listing ? idle.slice(0, MOST_LISTED).map(({ id }) => `  never named as a killer  ${escaped(id)}`) : []),
+    ...(listing && more > 0 ? [`  and ${more} more never named as a killer (--format json lists them)`] : []),
     ...newTestsUnavailableFiles.map(({ at, file, reason }) => `  left out, ${at === "head" ? "at HEAD" : "at the merge-base"}: ${escaped(file)} ${oneLine(reason)}`)
   ]
 }

@@ -4,6 +4,7 @@ import { Effect, Option, Schema } from "effect"
 import { Files } from "../platform/index.ts"
 import type { ProcessResult } from "../platform/index.ts"
 import { forTests } from "./env.ts"
+import { isSource } from "./diff.ts"
 import { MutantsFailed } from "./model.ts"
 import { folderForTests } from "./scratch.ts"
 import type { Vitest } from "./vitest.ts"
@@ -188,15 +189,37 @@ const timeWarning = ({ capped, outOfTime }: Pending): ReadonlyArray<string> =>
   capped + outOfTime === 0
     ? []
     : [
-      `fallow's time cap stopped ${capped + outOfTime} mutant${capped + outOfTime === 1 ? "" : "s"} before they finished (${capped} at the per-mutant cap, mutation.mutantTimeCap; ` +
-      `${outOfTime} when the run's time budget ran out, mutation.timeBudget): the committed fallow config sets both`
+      `fallow's time cap stopped ${capped + outOfTime} mutant${capped + outOfTime === 1 ? "" : "s"} before they finished (${capped} at the per-mutant cap, ` +
+      `mutation.mutantTimeCap in the committed fallow config; ${outOfTime} when the run's time budget ran out)`
     ]
 
 const baselineWarning = ({ file, message, test_id }: FallowReport["baseline_failures"][number]): string =>
   `fallow: a test fails without a mutant (${oneLine(test_id ?? file ?? "outside any test file")}${message === undefined || message === null ? "" : `: ${oneLine(message, 200)}`}): the mutants it covers ran without it`
 
-/** fallow's report in our terms (§5): the mutants it ran or couldn't, the pending ones counted only. */
-const mapReport = (report: FallowReport, code: number, { max, project }: Decoding): Mutated => {
+/**
+ * The warning for the mutants fallow made in files mutants doesn't count as source (isSource: tests, declaration files,
+ * and files under tests/, testing/, fixtures/, dist/ or node_modules/), which the report leaves out (review v4-3 c).
+ * fallow mutates a test helper the branch changed like any other file; its gaps are the harness's, not the code's.
+ */
+const droppedWarning = (dropped: ReadonlyArray<FallowMutant>): ReadonlyArray<string> => {
+  if (dropped.length === 0) {
+    return []
+  }
+  const files = [...new Set(dropped.map(({ file }) => oneLine(file, 200)))]
+  const named = files.length > 5 ? `${files.slice(0, 5).join(", ")} and ${files.length - 5} more` : files.join(", ")
+  return [
+    `${dropped.length} mutant${dropped.length === 1 ? "" : "s"} fallow made in files mutants doesn't count as source (tests, test helpers, ` +
+    `fixtures, dist) dropped from the report and its counts: ${named}`
+  ]
+}
+
+/**
+ * fallow's report in our terms (§5): the mutants it ran or couldn't, the pending ones counted only. Mutants in files
+ * that aren't source are left out before anything is counted, so the counts add up without them.
+ */
+const mapReport = (all: FallowReport, code: number, { max, project }: Decoding): Mutated => {
+  const report: FallowReport = { ...all, mutants: all.mutants.filter(({ file }) => isSource(file)) }
+  const dropped = all.mutants.filter(({ file }) => !isSource(file))
   const pending = pendingOf(report, max)
   const changed = report.worktree.changed_paths
   return {
@@ -212,7 +235,8 @@ const mapReport = (report: FallowReport, code: number, { max, project }: Decodin
       ...(changed.length === 0 ? [] : [`fallow: the tests changed files in the scratch clone (${changed.map((path) => oneLine(path)).join(", ")}): kills after it may be false`]),
       ...report.baseline_failures.map(baselineWarning),
       ...report.errors.filter(({ code }) => code !== "runtime-error").map(({ code, message }) => `fallow: ${oneLine(code)}: ${oneLine(message, 600)}`),
-      ...timeWarning(pending)
+      ...timeWarning(pending),
+      ...droppedWarning(dropped)
     ],
     scoreGateFailed: code === 1
   }
@@ -300,9 +324,9 @@ interface Asked {
 }
 
 /**
- * How long fallow mutation may run before it and what it started are stopped. fallow has no time budget of its own
- * unless the project commits one, and a run of every mutant of a large branch can take an hour; one still running
- * after this is stuck.
+ * How long fallow mutation may run before it and what it started are stopped. fallow's time budget is its
+ * --time-budget flag, which mutants doesn't pass (fallow 3.52.0's config has no such key), and a run of every mutant
+ * of a large branch can take an hour; one still running after this is stuck.
  */
 const FALLOW_LIMIT = "4 hours"
 
@@ -331,7 +355,7 @@ export const runFallow = Effect.fnUntraced(function*(vitest: Vitest, { max, merg
     Effect.timeoutOption(FALLOW_LIMIT)
   )
   if (Option.isNone(ended)) {
-    return yield* new MutantsFailed({ message: `fallow mutation was stopped after ${FALLOW_LIMIT}; a smaller --max, or a time budget in the committed fallow config, ends it sooner` })
+    return yield* new MutantsFailed({ message: `fallow mutation was stopped after ${FALLOW_LIMIT}; a smaller --max ends it sooner` })
   }
   return yield* decodeFallow(ended.value, { max, project: Option.getOrUndefined(vitest.project) })
 }, Effect.scoped, Effect.catchTag("FileError", ({ message }) => Effect.fail(new MutantsFailed({ message: `scratch folder failed: ${message}` }))))

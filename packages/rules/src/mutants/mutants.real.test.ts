@@ -9,6 +9,13 @@ import { CHANGES, decodeReport, exec, folder, hasUserSystemd, MAIN, mutantsOn, N
 
 /** mutants over real tools: the built command on a small project of its own, with git, pnpm, systemd, fallow and vitest. */
 
+
+/**
+ * Whether a user systemd answers here, asked once when the file loads, so a case that needs one skips with
+ * it.effect.skipIf, which the run's log names, rather than pass having run nothing (review v4-3 f).
+ */
+const userSystemd = await Effect.runPromise(hasUserSystemd.pipe(Effect.provide(realLayer)))
+
 describe("mutants on a project", () => {
   it.effect("a weak function's mutants survive, a strong one's are killed, an uncalled one's have no coverage; nothing is left behind", () =>
     Effect.gen(function*() {
@@ -83,12 +90,9 @@ describe("mutants on a project", () => {
 })
 
 describe("mutants on a project: what its tests start", () => {
-  it.effect("R2-Fix 15: a test that starts setsid sleep leaves no such process after the run (with a user systemd)", () =>
+  // Without a user systemd, a child in a session of its own outlives the run: the documented limit.
+  it.effect.skipIf(!userSystemd)("R2-Fix 15: a test that starts setsid sleep leaves no such process after the run (skipped without a user systemd)", () =>
     Effect.gen(function*() {
-      if (!(yield* hasUserSystemd)) {
-        // Without a user systemd, a child in a session of its own outlives the run: the documented limit.
-        return
-      }
       const root = yield* project
       const sleeping = test("starts a sleeper", "  spawn(\"setsid\", [\"sleep\", \"3171\"], { detached: true, stdio: \"ignore\" }).unref()\n  expect(add(2, 3)).toBe(5)", [
         "import { spawn } from \"node:child_process\"",
@@ -126,7 +130,7 @@ describe("mutants on a project: what its tests start", () => {
       expect(code).toBe(129)
       const left = (yield* fs.readDirectory(temporary)).filter((name) => name !== "node-compile-cache")
       expect(left).toEqual([])
-      if (yield* hasUserSystemd) {
+      if (userSystemd) {
         const processes = yield* exec("ps", ["-A", "-o", "args="], root)
         expect(processes.stdout.split("\n").filter((line) => line.includes(temporary))).toEqual([])
       }

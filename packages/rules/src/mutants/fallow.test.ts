@@ -99,8 +99,8 @@ describe("fallow's report: the table, row by row", () => {
       const capped = yield* decoded(withMutants([pending("mutant-time-cap"), pending("mutant-time-cap"), pending("sampled-out")]))
       expect(counts(capped)).toEqual({ listed: 0, mutants: 3, run: 0, notRun: 2, leftOut: 1, sampled: true })
       expect(capped.warnings).toEqual([
-        "fallow's time cap stopped 2 mutants before they finished (2 at the per-mutant cap, mutation.mutantTimeCap; " +
-        "0 when the run's time budget ran out, mutation.timeBudget): the committed fallow config sets both"
+        "fallow's time cap stopped 2 mutants before they finished (2 at the per-mutant cap, " +
+        "mutation.mutantTimeCap in the committed fallow config; 0 when the run's time budget ran out)"
       ])
 
       // The time budget leaves the mutants it never reached with no reason.
@@ -116,6 +116,19 @@ describe("fallow's report: the table, row by row", () => {
       const mutants = [{ ...MUTANT, status: "killed" }, pending("mutant-time-cap"), pending(), pending(), pending(), pending()]
       const both = yield* decoded(withMutants(mutants, completion("mutant-limit", "mutant-time-cap", "time-budget")), 0, 3)
       expect(counts(both)).toEqual({ listed: 1, mutants: 6, run: 1, notRun: 2, leftOut: 3, sampled: true })
+    }))
+
+  it.effect("review v4-3 c: mutants in files that aren't source (a test helper, a fixture) are dropped before counting, and the count is said", () =>
+    Effect.gen(function*() {
+      const helper = { ...MUTANT, file: "packages/rules/src/mutants/testing/index.ts", status: "survived" }
+      const fixture = { ...MUTANT, file: "test/fixtures/a.ts", status: "no_coverage" }
+      const report = yield* decoded(withMutants([{ ...MUTANT, status: "killed" }, helper, helper, fixture, pending()]))
+      expect(report.mutants.map(({ file, status }) => [file, status])).toEqual([["src/a.ts", "killed"]])
+      expect(counts(report)).toEqual({ listed: 1, mutants: 2, run: 1, notRun: 0, leftOut: 1, sampled: true })
+      expect(report.warnings).toEqual([
+        "3 mutants fallow made in files mutants doesn't count as source (tests, test helpers, fixtures, dist) dropped from the report and its counts: " +
+        "packages/rules/src/mutants/testing/index.ts, test/fixtures/a.ts"
+      ])
     }))
 
   it.effect("a file the tests changed, a test that fails without a mutant, and a skipped file each become part of the report", () =>

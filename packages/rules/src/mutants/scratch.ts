@@ -143,24 +143,32 @@ const statusEntries = (status: string): ReadonlyArray<{ readonly path: string; r
 const NODE_MODULES = /(?:^|\/)node_modules(?:\/|$)/u
 
 /**
- * Why the install left the clone dirty, from git status, for the message: the tracked files it changed (with the
- * lockfile advice), and the files it made that git doesn't ignore, apart; for those under node_modules, the advice is
- * to make git ignore node_modules.
+ * Why the install left the clone dirty, from git status, for the message: the advice first (the lockfile's for a
+ * tracked file it changed; for a file it made that git doesn't ignore, to make git ignore node_modules when it is
+ * under one), then the tracked files and the made ones apart, each list cut to its first NAMED, so the advice survives
+ * the one-line cut of the error.
  */
-const namesOf = (paths: ReadonlyArray<{ readonly path: string }>): string => paths.map(({ path }) => oneLine(path)).join(", ")
+const NAMED = 5
+
+const namesOf = (paths: ReadonlyArray<{ readonly path: string }>): string => {
+  const names = paths.slice(0, NAMED).map(({ path }) => oneLine(path, 200)).join(", ")
+  return paths.length > NAMED ? `${names} and ${paths.length - NAMED} more` : names
+}
 
 const dirtyInstall = (status: string): Option.Option<string> => {
   const entries = statusEntries(status)
   const tracked = entries.filter(({ untracked }) => !untracked)
   const untracked = entries.filter(({ untracked }) => untracked)
   const modules = untracked.some(({ path }) => NODE_MODULES.test(path))
-  const parts = [
-    ...(tracked.length === 0 ? [] : [`the install changed tracked files: ${namesOf(tracked)}; ${LOCKFILE_ADVICE}`]),
-    ...(untracked.length === 0
-      ? []
-      : [`the install made files git doesn't ignore: ${namesOf(untracked)}; ${modules ? "add node_modules to .gitignore" : "make git ignore them in .gitignore"}`])
+  const advice = [
+    ...(tracked.length === 0 ? [] : [LOCKFILE_ADVICE]),
+    ...(untracked.length === 0 ? [] : [modules ? "add node_modules to .gitignore" : "make git ignore the files it made in .gitignore"])
   ]
-  return parts.length === 0 ? Option.none() : Option.some(parts.join("; "))
+  const parts = [
+    ...(tracked.length === 0 ? [] : [`it changed tracked files: ${namesOf(tracked)}`]),
+    ...(untracked.length === 0 ? [] : [`it made files git doesn't ignore: ${namesOf(untracked)}`])
+  ]
+  return parts.length === 0 ? Option.none() : Option.some(`the install left the scratch clone dirty; ${advice.join(", and ")}. ${parts.join("; ")}`)
 }
 
 /**
@@ -312,10 +320,11 @@ const entryOf = (info: FileSystem.File.Info): string =>
 
 /**
  * What the tools write under node_modules on every run, which isn't a test's doing: vitest's caches (its results under
- * .vite/vitest, the transformed modules under .vitest-cache) at the top of a node_modules, and the file fallow's
+ * .vite/vitest, the transformed modules under .vitest-cache, the bundled vitest.config.ts under .vite-temp) at the top
+ * of a node_modules, and the file fallow's
  * launcher leaves in its platform package once it has checked the binary.
  */
-const TOOLS_OWN = { top: new Set([".vite", ".vitest-cache"]), anywhere: new Set([".fallow-verified"]) }
+const TOOLS_OWN = { top: new Set([".vite", ".vite-temp", ".vitest-cache"]), anywhere: new Set([".fallow-verified"]) }
 
 const isToolsOwn = (name: string, top: boolean): boolean => TOOLS_OWN.anywhere.has(name) || (top && TOOLS_OWN.top.has(name))
 
