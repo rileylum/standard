@@ -95,14 +95,14 @@ fallow says the run is partial.
 | --- | --- |
 | `base`, `head` | the merge-base of `HEAD` and `--base`, and `HEAD`, as full SHAs |
 | `engine` | `{ "name": "fallow", "version": "3.52.0" }`; `version` is `null` when fallow didn't run (with nothing to mutate, or when it couldn't start: then a warning says why, and the exit is 2) |
-| `sampled` | `mutants`: every mutant fallow made in source files (see [What it can't find](#what-it-cant-find)), pending ones included; `run`: those it ran (neither pending, `noCoverage` nor `pruned`); `notRun`: the pending ones fallow's time cap or time budget stopped; `leftOut`: the pending ones past `--max` or the committed per-line limit; `max`: `--max` (`0`: no limit). Each mutant is in one place: `mutants` is the length of `mutants[]`, plus `notRun`, plus `leftOut` |
+| `sampled` | `mutants`: every mutant fallow made but those in tests and the files that serve them (see [What it can't find](#what-it-cant-find)), pending ones included; `run`: those it ran (neither pending, `noCoverage` nor `pruned`); `notRun`: the pending ones fallow's time cap or time budget stopped; `leftOut`: the pending ones past `--max` or the committed per-line limit; `max`: `--max` (`0`: no limit). Each mutant is in one place: `mutants` is the length of `mutants[]`, plus `notRun`, plus `leftOut` |
 | `summary` | how many listed mutants have each status, under `killed`, `survived`, `timeout`, `error`, `noCoverage` and `pruned` |
 | `mutants[]` | one per mutant: `id` (fallow's `mutant_id`), `file` (relative to the git root), `line` and `column` (where it starts, from 1), `operator`, `edit`, `status`, `statusReason` (`null` for `killed`, `survived` and `timeout`), `killedBy` (fallow's id of the first test that failed with it, absent when none) and `durationMs` (how long its tests took, in fallow's words; `null` when no test ran it: `noCoverage` and `pruned` mutants) |
 | `newTests[]` | the tests the branch adds: `id`, `file`, `runs`, `failures`, `incomplete` and `namedAsKiller` (see [New tests](#new-tests)) |
 | `newTestsUnavailable` | present only when the new-test check couldn't run at all, with the reason: no lockfile at the merge-base, an install that failed there, or fallow didn't run (`"fallow didn't run"`; the exit is 2 then) |
 | `newTestsUnavailableFiles[]` | `{ file, at, reason }`: a test file whose tests couldn't be listed or trusted, at `"head"` or at the merge-base (`"base"`); its tests are left out. A file is left out when it doesn't load, a test of it fails, or it fails outside its tests (an `afterAll` that throws: `fails outside its tests: …`), there or in any of its 10 runs; and when, in any of its 10 runs, vitest fails with every test of the file passed (an unhandled error or rejection: `vitest failed with every test of the file passed in n of 10 runs: …`). A file that fails at the merge-base is left out entirely, since all its tests would otherwise look new |
 | `notRun` | `uncommitted`: changed files not mutated because the changes aren't committed; `skipped[]`: `{ file, reason }` for each file fallow didn't mutate, in fallow's words |
-| `warnings[]` | what makes the evidence less sure: git state the tests changed, files they changed, what they changed under `node_modules`, a test that fails without any mutant, the mutants dropped from files that aren't source, fallow's own errors (`fallow: <code>: <message>`), the time cap, a vitest run stopped at mutants' 10-minute cap, a related run that failed outside any test file, a scope that couldn't be killed |
+| `warnings[]` | what makes the evidence less sure: git state the tests changed, files they changed, what they changed under `node_modules`, a test that fails without any mutant, the mutants dropped from tests and the files that serve them, fallow's own errors (`fallow: <code>: <message>`), the time cap, a vitest run stopped at mutants' 10-minute cap, a related run that failed outside any test file, a scope that couldn't be killed |
 
 `edit` is fallow's description of the change, `from → to`, which may be a placeholder such as `<condition>`: it is
 fallow's text, not the source text. `killedBy` keeps fallow's form, `<file>::<titles joined by " > ">`, with
@@ -120,7 +120,8 @@ test 10 times, with retries off, and gives each new test:
 - `runs`: in how many of the 10 runs it ran (a run that skips it doesn't count), and `incomplete`: how many of the
   runs gave no result for its file;
 - `failures`: in how many it failed. A new test that fails in some runs and passes in others is flaky;
-- `namedAsKiller`: whether fallow named it as the test that killed some mutant.
+- `namedAsKiller`: whether fallow named it as the test that killed some mutant, a mutant the report drops (in a test
+  helper, say) included.
 
 fallow names only the first test that fails for each mutant, so `namedAsKiller: false` means fallow never named the test,
 not that the test can't fail; the human line says "never named as a killer". When some mutants didn't run (`--max`, or
@@ -133,9 +134,11 @@ test.
 - `0`: the report is printed, whatever it says. fallow's own score gate (a minimum score in the committed fallow config)
   can fail; the human report says so once, and the exit is still 0.
 - `2`: `mutants` couldn't make a report, or fallow couldn't run. Without a report, one line on stderr says why: `--base` isn't a ref, the scratch clone or its install
-  failed (an install that needs a newer lockfile, or one that changes tracked files, says `update and commit
-  pnpm-lock.yaml`; one that makes files git doesn't ignore says to add `node_modules` to `.gitignore` when they are
-  under it; the advice comes first, then up to five of the paths of each kind and how many more), the temporary folder is inside a workspace (`set TMPDIR to a folder outside
+  failed (an install that needs a newer lockfile, or one that changes `pnpm-lock.yaml`, says `update and commit
+  pnpm-lock.yaml`; one that changes other tracked files says to commit them as the install leaves them or stop its
+  scripts changing them; one that makes files under a `node_modules` that git doesn't ignore says to add `node_modules`
+  to `.gitignore`, and one that makes other such files says to make git ignore them; each kind's advice comes first,
+  then up to five of each kind's paths and how many more), the temporary folder is inside a workspace (`set TMPDIR to a folder outside
   it`), fallow exited 2 (an unknown `--vitest-project`, its setup watchdog, which with several vitest projects and none
   named says to pass `--vitest-project`) or printed something that isn't a report, or a systemd user scope couldn't be
   started. When fallow couldn't start at all (the clone has no
@@ -212,11 +215,14 @@ What it doesn't stop:
 
 ## What it can't find
 
-fallow doesn't mutate test files (`*.test.ts`), and `mutants` drops the mutants fallow makes in other files it
-doesn't count as source: declaration files (`*.d.ts`) and files under a `test/`, `tests/`, `testing/`, `fixtures/`,
-`dist/` or `node_modules/` folder, such as a module's test helpers in `testing/`. They are left out of `mutants[]` and
-every count, and one warning gives how many and names up to five of their files; they still take places in fallow's
-`--max`. So `mutants` finds gaps in the code a branch changes, not in a test harness. The template's `protocol/src/wire.test.ts` is such a harness. The three gaps found in it so far are caught by
+fallow doesn't mutate test files (`*.test.ts`), and `mutants` drops the mutants fallow makes in the other files
+that are tests or serve them, by path, whatever the extension: `*.test.*` and `*.spec.*` files, declaration files
+(`*.d.ts`) and files under a `test/`, `tests/`, `testing/`, `fixtures/`, `dist/` or `node_modules/` folder, such as a
+module's test helpers in `testing/`. They are left out of `mutants[]` and every count, and one warning gives how many
+and names up to five of their files; they still take places in fallow's `--max`, and a kill of one still names its
+test as a killer. Every other file fallow mutates stays, `.vue`, `.svelte` and `.astro` files included; but `mutants`
+starts fallow only when the branch changes a JavaScript or TypeScript file (or a test), so a branch that changes only
+such files says `no changed source lines to mutate`. So `mutants` finds gaps in the code a branch changes, not in a test harness. The template's `protocol/src/wire.test.ts` is such a harness. The three gaps found in it so far are caught by
 its own calibration rows and by the standard's tests that render and run the template; `mutants` reports none of them,
 in the standard's repository or in a project made from the template.
 
