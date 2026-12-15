@@ -25,6 +25,7 @@
       "mayUse": ["acl/effect-tsgo", "acl/fallow", "acl/oxlint", "acl/tsgo", "cli", "map", "platform"]
     },
     "map": { "path": "src/map", "mayUse": ["findings"] },
+    "mutants": { "path": "src/mutants", "mayUse": ["affected", "platform"], "entries": ["src/mutants/main.ts"] },
     "pins": { "path": "src/pins", "mayUse": ["findings", "platform", "spec"] },
     "platform": { "path": "src/platform", "mayUse": [] },
     "spec": { "path": "src/spec", "mayUse": [] },
@@ -55,6 +56,7 @@
     "skeleton-worktrees": { "path": "test/skeleton/worktrees.real.test.ts", "mayUse": ["platform", "test-support", "vitest"] },
     "skeleton-ui": { "path": "test/skeleton/ui.real.test.ts", "mayUse": ["test-support"] },
     "skeleton-protocol": { "path": "test/skeleton/protocol.real.test.ts", "mayUse": ["test-support"] },
+    "skeleton-mutants": { "path": "test/skeleton/mutants.real.test.ts", "mayUse": ["test-support"] },
     "skeleton-agents": { "path": "test/skeleton/agents.test.ts", "mayUse": ["test-support"] },
     "ci-tests": { "path": "test/ci", "mayUse": [] },
     "release": { "path": "scripts", "mayUse": ["platform"], "entries": ["scripts/release.ts"] },

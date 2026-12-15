@@ -1,9 +1,18 @@
-import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Option } from "effect"
+import { NodeServices } from "@effect/platform-node"
+import { afterEach, describe, expect, it } from "@effect/vitest"
+import { vi } from "vitest"
+import { Effect, FileSystem, Layer, Option, Schedule } from "effect"
 import { copyFixture, realLayer } from "../../test/support/index.ts"
 import { Files, Git, Process, seenFiles, worktreeFolders, worktreeLayout } from "./index.ts"
 
+/** A script that writes its pid to ./pids and then runs on, whatever SIGTERM says. */
+const STAYS = `require("fs").appendFileSync("pids", process.pid + " "); process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)`
+
 describe("Process", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
   it.effect("reports stdout, stderr and a non-zero exit code as a result", () =>
     Effect.gen(function*() {
       const process = yield* Process
@@ -23,6 +32,17 @@ describe("Process", () => {
       expect(result.stdout.trim()).toBe("Version 7.0.2")
     }).pipe(Effect.provide(realLayer)))
 
+  it.effect("with layerWith, each command gets this program's environment with the changes made; undefined leaves a name out", () =>
+    Effect.gen(function*() {
+      vi.stubEnv("STANDARD_PROBE_GONE", "inherited")
+      vi.stubEnv("STANDARD_PROBE_KEPT", "inherited")
+      const probe = ["-c", "echo \"${STANDARD_PROBE_GONE-unset} ${STANDARD_PROBE_KEPT-unset} ${STANDARD_PROBE_SET-unset}\""]
+      const changed = Process.layerWith({ STANDARD_PROBE_GONE: undefined, STANDARD_PROBE_SET: "set" }).pipe(Layer.provide(NodeServices.layer))
+      const seen = yield* Effect.flatMap(Process, (process) => process.run("sh", probe, "/")).pipe(Effect.provide(changed))
+      expect(seen.stdout).toBe("unset inherited set\n")
+      expect((yield* (yield* Process).run("sh", probe, "/")).stdout).toBe("inherited inherited unset\n")
+    }).pipe(Effect.provide(realLayer)))
+
   it.effect("fails with ProcessFailed for a command that can't start or a bin that doesn't exist", () =>
     Effect.gen(function*() {
       const process = yield* Process
@@ -31,6 +51,26 @@ describe("Process", () => {
         "ProcessFailed"
       )
     }).pipe(Effect.provide(realLayer)))
+})
+
+describe("Process: a run that is interrupted", () => {
+  it.live("ends a command that ignores SIGTERM, and what that command started", () =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const commands = yield* Process
+      const dir = yield* fs.makeTempDirectoryScoped()
+      const script = `${STAYS}; require("child_process").spawn(process.execPath, ["-e", ${JSON.stringify(STAYS)}])`
+      const bothRun = fs.readFileString(`${dir}/pids`).pipe(
+        Effect.map((text) => text.trim().split(" ")),
+        Effect.filterOrFail((pids) => pids.length === 2, () => "not yet"),
+        Effect.retry(Schedule.spaced("50 millis"))
+      )
+      const running = commands.run("node", ["-e", script], dir).pipe(Effect.andThen(Effect.die("it ended by itself")))
+      // The race interrupts the command once both pids are there, and waits for it to end.
+      const pids = yield* Effect.race(bothRun, running)
+      const left = yield* commands.run("ps", ["-o", "pid=", "-p", pids.join(",")], dir)
+      expect(left.stdout).toBe("")
+    }).pipe(Effect.scoped, Effect.provide(realLayer)))
 })
 
 describe("Files", () => {
