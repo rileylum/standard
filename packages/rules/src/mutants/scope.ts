@@ -1,16 +1,19 @@
 import { randomBytes } from "node:crypto"
+import { join } from "node:path"
 import { Effect, Ref } from "effect"
-import { Process } from "../platform/index.ts"
+import { Files, Process } from "../platform/index.ts"
 import type { ProcessFailed, ProcessResult } from "../platform/index.ts"
 import { MutantsFailed } from "./model.ts"
+import { folderForTests } from "./scratch.ts"
 import { oneLine } from "./text.ts"
 
 /**
  * The commands mutants starts that run the project's code: the install, the related run, fallow and each new-test
- * run. With a user systemd, each runs in a systemd user scope of its own, and the scope is killed as soon as the
- * command ends (Process.run returns at most a few seconds after the command exits, though a descendant still holds its
- * output open), and on a failure or an interrupt: nothing it started in the scope outlives the next step, not even a
- * child in a session of its own (setsid). What a test asks the user's service manager to start (systemd-run --user,
+ * run. Each writes its stdout and stderr to files, which are read once it has exited: a process it leaves running
+ * holds those files open, not a pipe of mutants', so mutants waits for the command and not for what it left. With a
+ * user systemd, each runs in a systemd user scope of its own, and the scope is killed as soon as the command exits,
+ * and on a failure or an interrupt: nothing it started in the scope outlives the next step, not even a child in a
+ * session of its own (setsid). What a test asks the user's service manager to start (systemd-run --user,
  * or anything else over D-Bus) runs outside the scope and isn't contained: the tests' environment leaves out the
  * session bus and the runtime folder, so the plain way fails, but a test that finds the bus by itself still can.
  * Without a user systemd (containers, macOS, some CI), only Process.run's kill of the command's process group on an
@@ -26,6 +29,13 @@ export interface Children {
   /** A line for each scope that couldn't be killed, naming it. */
   readonly warnings: Effect.Effect<ReadonlyArray<string>>
 }
+
+/**
+ * sh's line that runs a command with its stdout in the file $1 and its stderr in $2: "sh -c INTO_FILES sh <out> <err>
+ * <command> <arguments>". The command takes the shell's place (exec), so it is the process that Process.run waits for
+ * and a timeout stops.
+ */
+const INTO_FILES = 'out=$1 err=$2; shift 2; exec "$@" >"$out" 2>"$err"'
 
 /** What systemctl --user is-system-running answers when a user manager runs; degraded is one that runs. */
 const RUNNING = /^(?:initializing|starting|running|degraded|maintenance)$/u
@@ -47,6 +57,7 @@ const hasUserSystemd = Effect.gen(function*() {
 /** The commands of one run of mutants: their scopes are named standard-mutants-<this run>-<n>. */
 export const children = Effect.gen(function*() {
   const process = yield* Process
+  const files = yield* Files
   const scoped = yield* hasUserSystemd
   const run = randomBytes(4).toString("hex")
   const count = yield* Ref.make(0)
@@ -71,8 +82,23 @@ export const children = Effect.gen(function*() {
         ),
       (unit) => kill(unit)
     )
+  const start = scoped ? inScope : (cmd: string, args: ReadonlyArray<string>, cwd: string) => process.run(cmd, args, cwd)
+  // What the shell or systemd-run says itself (it can't make a file, a scope that won't start) stays on stderr's pipe.
+  const read = (path: string) => files.read(path).pipe(Effect.orElseSucceed(() => ""))
+  const intoFiles = (cmd: string, args: ReadonlyArray<string>, cwd: string) =>
+    Effect.gen(function*() {
+      const folder = yield* folderForTests
+      const [out, err] = [join(folder, "stdout"), join(folder, "stderr")]
+      const ended = yield* start("sh", ["-c", INTO_FILES, "sh", out, err, cmd, ...args], cwd)
+      const result: ProcessResult = { stdout: yield* read(out), stderr: `${ended.stderr}${yield* read(err)}`, code: ended.code }
+      return result
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(Files, files),
+      Effect.catchTag("FileError", ({ message }) => Effect.fail(new MutantsFailed({ message: `scratch folder failed: ${message}` })))
+    )
   const made: Children = {
-    run: scoped ? inScope : (cmd, args, cwd) => process.run(cmd, args, cwd),
+    run: intoFiles,
     scoped,
     warnings: Ref.get(warnings)
   }

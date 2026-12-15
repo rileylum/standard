@@ -284,6 +284,13 @@ interface Asked {
 }
 
 /**
+ * How long fallow mutation may run before it and what it started are stopped. fallow has no time budget of its own
+ * unless the project commits one, and a run of every mutant of a large branch can take an hour; one still running
+ * after this is stuck.
+ */
+const FALLOW_LIMIT = "4 hours"
+
+/**
  * fallow mutation in the clone, once, with the environment of the tests and a temporary folder of its own. The
  * project's committed fallow config stays in force: its scope, per-line limit and time cap.
  */
@@ -303,8 +310,12 @@ export const runFallow = Effect.fnUntraced(function*(vitest: Vitest, { max, merg
     "--quiet"
   ]
   const [cmd, command] = forTests(temporary, "node", args)
-  const result = yield* vitest.children.run(cmd, command, vitest.folder).pipe(
-    Effect.catchTag("ProcessFailed", ({ message }) => Effect.fail(new FallowNotStarted({ message: `fallow couldn't start: ${oneLine(message)}` })))
+  const ended = yield* vitest.children.run(cmd, command, vitest.folder).pipe(
+    Effect.catchTag("ProcessFailed", ({ message }) => Effect.fail(new FallowNotStarted({ message: `fallow couldn't start: ${oneLine(message)}` }))),
+    Effect.timeoutOption(FALLOW_LIMIT)
   )
-  return yield* decodeFallow(result, max)
+  if (Option.isNone(ended)) {
+    return yield* new MutantsFailed({ message: `fallow mutation was stopped after ${FALLOW_LIMIT}; a smaller --max, or a time budget in the committed fallow config, ends it sooner` })
+  }
+  return yield* decodeFallow(ended.value, max)
 }, Effect.scoped, Effect.catchTag("FileError", ({ message }) => Effect.fail(new MutantsFailed({ message: `scratch folder failed: ${message}` }))))

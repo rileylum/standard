@@ -181,7 +181,19 @@ const fakeProcess = Effect.fnUntraced(function*(project: Project) {
     const command = commandOf(args)
     return isFallow(command) ? Effect.succeed(project.fallow?.(command) ?? reported(ONE)) : Effect.orDie(vitest(command, cwd))
   }
+  /** Children's sh line (INTO_FILES): the command's output goes to the two files it names. */
+  const intoFiles = (args: ReadonlyArray<string>, cwd: string): Effect.Effect<ProcessResult, never> => {
+    const [out = "", err = "", inner = "", ...rest] = args.slice(3)
+    return answer(inner, rest, cwd).pipe(
+      Effect.tap(({ stderr, stdout }) => Effect.andThen(files.write(out, stdout), files.write(err, stderr))),
+      Effect.map(({ code }) => ({ stdout: "", stderr: "", code })),
+      Effect.orDie
+    )
+  }
   const answer = (cmd: string, args: ReadonlyArray<string>, cwd: string): Effect.Effect<ProcessResult, never> => {
+    if (cmd === "sh") {
+      return intoFiles(args, cwd)
+    }
     if (cmd === "systemd-run") {
       const inner = args.slice(args.indexOf("--") + 1)
       return answer(inner[0] ?? "", inner.slice(1), cwd)
@@ -216,8 +228,11 @@ export const platformOf = (project: Project): Layer.Layer<Process | ProcessCalls
     Layer.provideMerge(Layer.mergeAll(onDisk, fakeGit(project), NodeServices.layer))
   )
 
-/** A command as the tests see it: what systemd-run and env(1) run, without their own arguments. */
+/** A command as the tests see it: what sh (INTO_FILES), systemd-run and env(1) run, without their own arguments. */
 const unwrapped = (cmd: string, args: ReadonlyArray<string>): readonly [string, ReadonlyArray<string>] => {
+  if (cmd === "sh") {
+    return unwrapped(args[5] ?? "", args.slice(6))
+  }
   if (cmd === "systemd-run") {
     const inner = args.slice(args.indexOf("--") + 1)
     return unwrapped(inner[0] ?? "", inner.slice(1))

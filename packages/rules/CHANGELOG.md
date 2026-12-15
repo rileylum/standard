@@ -42,9 +42,7 @@ for a new command, `mutants`. It adds no dependency: it runs the fallow 3.52.0 t
   `pnpm test:speed`, which CI runs after `pnpm test`, and after the real tests in `pnpm test:real`. Beside the other unit
   tests, a thread's CPU time grew with the suite and with the machine's load.
 - A command that this package starts and then stops (a timeout, an interrupt) now gets SIGKILL 5 seconds after SIGTERM
-  if it is still there, with everything in its process group (`forceKillAfter`). And once a command has exited, its
-  output is read for at most 5 seconds more, so a process it left running with that output open (`sleep 60 &`) no
-  longer keeps `check` or `mutants` waiting.
+  if it is still there, with everything in its process group (`forceKillAfter`).
 
 ## 0.9.0 — 2026-12-15
 

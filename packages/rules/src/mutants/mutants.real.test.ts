@@ -2,12 +2,12 @@ import { existsSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, FileSystem, Schedule, Schema } from "effect"
+import { Duration, Effect, FileSystem, Schedule, Schema } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { parse, stringify } from "yaml"
 import { commitAll, git, packageDir, read, realLayer, write } from "../../test/support/index.ts"
 import { Files, Process } from "../platform/index.ts"
-import { changed } from "./index.ts"
+import { changed, children } from "./index.ts"
 
 /** mutants over real tools: the built command on a small project of its own, with git, pnpm, systemd, fallow and vitest. */
 
@@ -387,4 +387,17 @@ describe("changed on a real repository", () => {
       })
       expect(found.uncommitted).toEqual(["src/i.ts", "src/staged.ts", "src/untracked.ts"])
     }).pipe(Effect.scoped, Effect.provide(realLayer)))
+})
+
+describe("mutants' commands", () => {
+  it.live("Fix 6: one whose parent exits at once returns soon, though a process it left (sleep 8 &) holds its output open", () =>
+    Effect.gen(function*() {
+      const kids = yield* children
+      const [took, result] = yield* Effect.timed(kids.run("sh", ["-c", "sleep 8 & echo $!; echo parent-exits >&2"], "/"))
+      const [pid = ""] = result.stdout.split("\n")
+      // With a user systemd the scope's kill has ended it already; without one it is ended here.
+      yield* Effect.ignore(exec("kill", [pid], "/"))
+      expect([result.code, result.stderr]).toEqual([0, "parent-exits\n"])
+      expect(Duration.toMillis(took)).toBeLessThan(4000)
+    }).pipe(Effect.provide(realLayer)))
 })

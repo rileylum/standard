@@ -17,6 +17,12 @@ const LOCKFILE = "pnpm-lock.yaml"
 
 const LOCKFILE_ADVICE = `update and commit ${LOCKFILE}`
 
+/**
+ * How long the clone's install may take before it and what it started are stopped. An offline install from the store
+ * takes seconds; one that is still running after this is stuck, and the run can't go on without it.
+ */
+const INSTALL_LIMIT = "30 minutes"
+
 /** The clone couldn't be put back as HEAD has it, so a run in it now could be judged by what an earlier one left. */
 class NotPutBack extends Schema.TaggedError<NotPutBack>()("NotPutBack", { message: Schema.String }) {}
 
@@ -112,7 +118,11 @@ const install = Effect.fnUntraced(function*(children: Children, root: string, fo
     "--package-import-method=copy",
     `--store-dir=${store.stdout.trim()}`
   ]
-  const installed = yield* children.run("pnpm", args, folder)
+  const ended = yield* children.run("pnpm", args, folder).pipe(Effect.timeoutOption(INSTALL_LIMIT))
+  if (Option.isNone(ended)) {
+    return yield* new MutantsFailed({ message: `pnpm install in the scratch clone of ${commit} was stopped after ${INSTALL_LIMIT}` })
+  }
+  const installed = ended.value
   if (installed.code !== 0) {
     return yield* new MutantsFailed({ message: `pnpm install failed in the scratch clone of ${commit}: ${pnpmError(installed)}` })
   }

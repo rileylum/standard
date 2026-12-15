@@ -278,7 +278,8 @@ describe("mutants: systemd scopes (P3)", () => {
   const scopes = Effect.map(rawCalls, (calls) =>
     calls.flatMap(([cmd, ...args]) => {
       if (cmd === "systemd-run") {
-        return [`run ${args.find((arg) => arg.startsWith("--unit="))?.slice(7)} ${args[args.indexOf("--") + 1]}`]
+        // What runs in the scope, after the sh line that puts its output in files (INTO_FILES).
+        return [`run ${args.find((arg) => arg.startsWith("--unit="))?.slice(7)} ${args[args.indexOf("--") + 7]}`]
       }
       return cmd === "systemctl" && args.includes("kill") ? [`kill ${args.at(-1)}`] : []
     }))
