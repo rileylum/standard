@@ -22,6 +22,26 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.10.0 — 2026-12-15
+
+Since 0.9.0. No rule is new or stricter, no engine moved, and there is nothing to baseline. The version is a minor
+for a new command, `mutants`. It adds no dependency: it runs the fallow 3.52.0 this package already pins.
+
+**To upgrade**, run `copier update`, `pnpm install` (commit the updated `pnpm-lock.yaml`), `pnpm check` and
+`pnpm test`. Nothing runs `mutants` by itself.
+
+- **`mutants`**, a new bin: `pnpm exec mutants --base main [--vitest-project <name>] [--max 60] [--format human|json]`.
+  It runs `fallow mutation` on the lines the branch changed since its merge-base with `--base`, in a scratch clone of
+  HEAD with its own offline install, and reports which mutants the tests don't kill: killed, survived, timeout, error,
+  no coverage (no test runs the line) and pruned, each counted apart. It also finds the tests the branch adds, runs each
+  test file that holds one 10 times, and says whether fallow named each test as a killer. It is advice: it exits 0
+  whatever the report says, and 2 when there is no report or fallow couldn't run (the report is printed then, and says
+  why). It takes minutes, so neither the guard's check at Stop nor CI runs it. The tests run with your rights, your network and the tokens in your environment, in a scratch clone
+  with no remote; `--help` says what that allows.
+- The CPU budgets of `spec.workspace` (`workspace-speed.test.ts`) run by themselves now, as the vitest project `speed`:
+  `pnpm test:speed`, which CI runs after `pnpm test`, and after the real tests in `pnpm test:real`. Beside the other unit
+  tests, a thread's CPU time grew with the suite and with the machine's load.
+
 ## 0.9.0 — 2026-12-15
 
 Since 0.8.0. No rule is new or stricter, no engine moved, and there is nothing to baseline. The version is a minor
