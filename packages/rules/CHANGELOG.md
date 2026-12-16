@@ -22,14 +22,18 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
-## Unreleased (minor)
+## 0.11.0 — 2026-12-16
 
-No rule is new and no engine moved. `standard:unreadable-workspace` is stricter, so the version is a minor: it now
-warns on a `packages:` glob past either of two caps, which the previous release read and pnpm reads. That warning isn't
-baselinable (`standard:*` rules never are), so fix it before upgrading: write the glob with `*`, `?`, `**`, `{a,b}`
-and a leading `!` only, keep each glob to at most 1 024 characters and the file's expansions to at most 8 192, or
-leave the configs reported as unmapped. While the warning stands, no package root is exempt, so `standard:unmapped-file` errors follow
-for configs at a package's root.
+Since 0.10.0. No rule is new and no engine moved. `standard:unreadable-workspace` is stricter, so the version is a
+minor: it now warns on a `packages:` glob past either of two caps, which the previous release read and pnpm reads. That
+warning isn't baselinable (`standard:*` rules never are), so fix it before upgrading: write the glob with `*`, `?`,
+`**`, `{a,b}` and a leading `!` only, keep each glob to at most 1 024 characters and the file's expansions to at most
+8 192, or leave the configs reported as unmapped. While the warning stands, no package root is exempt, so
+`standard:unmapped-file` errors follow for configs at a package's root.
+
+**To upgrade**, run `copier update`, `pnpm install` (commit the updated `pnpm-lock.yaml`) and `pnpm check`. If it
+reports `standard:unreadable-workspace` at a `packages:` glob, fix that glob as above and run `pnpm check` again. Then
+run `pnpm test`. A workspace whose globs are within both caps sees no change.
 
 - Check: a `packages:` glob with many `{a,b}` groups no longer takes gigabytes of memory or aborts node. `check` built
   every expansion first (each group doubles them), and did it twice: 22 groups took 44 s and 1.9 GB, and node aborted

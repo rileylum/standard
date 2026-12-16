@@ -8,7 +8,8 @@ import { packageRootsOf } from "./index.ts"
 
 /**
  * packageRootsOf on its own: a pnpm-workspace.yaml read by pins' reader, and git's file list as package.json paths.
- * Expected messages are written out from the design (v3.2), not taken from the code.
+ * Expected messages are written out from the design (v3.2), not taken from the code. Its timed rows are in
+ * globs-speed.test.ts.
  */
 
 /** A pnpm-workspace.yaml whose packages: list holds these globs, one per line from line 2. */
@@ -46,25 +47,7 @@ const warning = (line: number, message: string, fix: string): Finding => ({
   fix
 })
 
-/** Runs f and gives its result with the milliseconds it took. */
-const timed = <A>(f: () => A): readonly [A, number] => {
-  const start = performance.now()
-  const result = f()
-  return [result, performance.now() - start]
-}
-
 describe("packageRootsOf: the expansion cap", () => {
-  // 40 groups make a 205-unit glob, echoed to its first 120: apps/ and 23 groups.
-  const echoes = [[22, grouped(22)], [40, `${grouped(23)}… (85 more UTF-16 code units)`]] as const
-  for (const [k, echo] of echoes) {
-    it(`${k} {a,b} groups → one "too many expansions" warning at the glob's line, no roots, without expanding them`, () => {
-      const [found, ms] = timed(() => rootsOf(["packages/*", grouped(k)], ["packages/x", "apps/a"]))
-      expect(found).toEqual({ roots: [], findings: [warning(3, TOO_MANY + echo, CAP_FIX)] })
-      // Generous: it finishes in milliseconds; 2^k work would take seconds, or abort node.
-      expect(ms).toBeLessThan(2000)
-    })
-  }
-
   it("13 groups (8 192 expansions) alone → accepted, the same roots as main's", () => {
     const folders = ["apps/aaaaaaaaaaaaa", "apps/abababababab", "apps/bbbbbbbbbbbbb", "apps/c"]
     const found = rootsOf([grouped(13)], folders)
@@ -120,19 +103,6 @@ describe("packageRootsOf: the length cap", () => {
       warning(3, TOO_MANY + grouped(13), CAP_FIX)
     ])
   })
-})
-
-describe("packageRootsOf: a glob named again through YAML aliases", () => {
-  it("one 200 000-unit anchored glob and 6 500 *g → a warning per occurrence, faster than main", () => {
-    const file = workspaceFile("pnpm-workspace.yaml", `packages:\n  - &g "${"a".repeat(200_000)}"\n${"  - *g\n".repeat(6500)}`)
-    const [found, ms] = timed(() => packageRootsOf(file, []))
-    const [expected, mainMs] = timed(() => mainPackageRootsOf(file, []))
-    // Each occurrence is charged to the expansion cap and named, at the anchor's line (the reader's line for an alias).
-    const tooLong = warning(2, `${TOO_LONG}${"a".repeat(120)}… (199880 more UTF-16 code units)`, CAP_FIX)
-    expect(found).toEqual({ roots: [], findings: Array.from({ length: 6501 }, () => tooLong) })
-    expect(found.roots).toEqual(expected.roots)
-    expect(ms).toBeLessThan(mainMs)
-  }, 60_000)
 })
 
 describe("packageRootsOf: unsupported globs, as on main", () => {
