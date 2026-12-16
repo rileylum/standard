@@ -257,6 +257,25 @@ and says so. Fix it in one of these ways:
 - check out with full history: `actions/checkout` with `fetch-depth: 0`, or `git fetch --unshallow origin main`;
 - turn the growth check off for that run: `--no-fail-on-baseline-growth` (only where another job runs it).
 
+## Run mutants
+
+```sh
+pnpm exec mutants --vitest-project unit                  # which changes to this branch's code the unit tests don't notice, since its merge-base with main
+pnpm exec mutants --vitest-project unit --format json    # every mutant, the tests the branch adds, and the warnings
+```
+
+`mutants` runs `fallow mutation` on the lines the branch changed, in a scratch clone of `HEAD`, and lists the mutants
+the tests don't kill, with those no test runs and those fallow pruned counted apart. It also runs each test the branch
+adds 10 times and says whether fallow named it as a killer. It takes minutes and it is advice: it exits 0 with the
+report whatever the report says (2 when it can't make one, or when fallow couldn't run), and neither the guard's check
+at Stop nor CI runs it. In this repo, `pnpm mutants` runs the first line. With several vitest projects, name one:
+fallow's setup of all of them at once can outlast its watchdog.
+
+The tests run with your rights, your network and the tokens in your environment: a mutant that turns off a check in
+the code they run can make that code publish, delete or send what it otherwise wouldn't. They run in a scratch clone
+with no remote, which keeps them away from your repository's git state, not from the rest of your machine.
+`docs/mutants.md` in the package has the report, its statuses and JSON, and what the isolation does and doesn't stop.
+
 ## Guards
 
 A project made from the template ships hooks for Claude Code (`.claude/settings.json`) and Codex
@@ -391,3 +410,5 @@ or add a line `no-stricter: <package>` to the entry (see the CHANGELOG's preambl
 The script refuses on a dirty tree, an existing tag, a version mismatch, an incomplete changelog entry, or an
 engine bump with neither a rule whose `since` moved nor a `no-stricter` line. Then it
 runs `pnpm test`, `pnpm test:real` and `pnpm check`, and prints the `git tag` command. It doesn't tag or push.
+Run it on a quiet machine: `pnpm test:real` includes the `speed` project, whose CPU budgets can fail when other work
+loads the machine.
