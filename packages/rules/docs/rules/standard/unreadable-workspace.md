@@ -32,8 +32,17 @@ read the file, it can tell neither, so it says so instead of passing the file un
   not at all, or a comment with no space before its `#`.
   When only `packages:` is wrong, the overrides are still read and checked.
 - **warning**: a `packages:` glob uses syntax `check` can't match (it reads `*`, `?`, `**`, `{a,b}` and a
-  leading `!`), such as `!apps/[w]eb`. pnpm reads the file, so `check` doesn't fail on it, but it exempts no package
-  root's `*.config.*` files, so they are reported as `standard:unmapped-file`.
+  leading `!`), such as `!apps/[w]eb`, or is past one of two caps:
+  - **too long**: the glob is longer than 1 024 UTF-16 code units, a leading `!` included. It isn't expanded. Its
+    syntax is checked first, so a long glob `check` can't match gets the warning above instead.
+  - **too many expansions**: the file's globs expand to more than 8 192 globs in all. Each `{a,b}` group multiplies
+    its glob's expansions by its options (`apps/{a,b}{c,d}` is 4), and every glob counts at least 1, a refused one
+    included. `check` counts them before it expands any, so the glob whose count takes the file past 8 192 is named,
+    and so is each glob after it; the globs before it are within the cap.
+
+  pnpm reads the file, so `check` doesn't fail on it, but no package root is exempt: a file with any of these warnings
+  exempts no package root's `*.config.*` files, so they are reported as `standard:unmapped-file`. A warning past a cap
+  echoes the glob's first 120 characters (119 if the 120th is an emoji's first half), then how many more it has.
 
 A `packages:` with no value, `null` or `""` is read as absent, as pnpm reads it, and so is an `overrides:` with one of
 those, `false`, `0` or `.nan`; pnpm refuses `packages: false` and `packages: 0`, and so does `check`. An override whose
@@ -48,8 +57,8 @@ the first. A plain mapping of that size takes about 1 s and 350 MB. `check` read
 `--fail-on-baseline-growth` can read the base ref's copy too. There is no limit on the number of keys, but there is one on
 the file's length, which bounds all of this, four on what would take more time or memory than that, and one on depth:
 
-- **1 000 000 characters** (UTF-16 code units, not bytes). A longer file isn't parsed at all: it is refused on line 1,
-  whatever it holds. pnpm has no such limit.
+- **1 000 000 characters**: UTF-16 code units, not bytes, as everywhere in this doc, so an emoji is two. A longer file
+  isn't parsed at all: it is refused on line 1, whatever it holds. pnpm has no such limit.
 - **10 000 alias resolutions**, counted as above.
 - **1 000 000 keys brought in by merge keys**, across the mappings `check` reads (the top level, `overrides:` and what
   they merge). A key counts each time a merge key brings it in, even if the mapping already holds it; a mapping merged
@@ -90,6 +99,11 @@ file overrides: Map keys must be unique`.
 | `packages: isn't a list of globs` | Write `packages:` as a list of glob strings, as `packages: [apps/*]` or one `- apps/*` per line. |
 | `this packages: entry isn't a glob string` | Write this entry as a glob string, such as `apps/*`, or remove it; pnpm refuses the file as it is too. |
 | the warning: a glob check can't match | Write the glob with `*`, `?`, `**`, `{a,b}` and a leading `!` only, or leave the configs reported as unmapped. |
+
+The warnings for a glob past a cap (`longer than check reads (1 024 UTF-16 code units)`, or `takes it past` 8 192
+expansions) carry their own fix: Write the glob with `*`, `?`, `**`, `{a,b}` and a leading `!` only, keep each glob
+to at most 1 024 characters and the file's expansions to at most 8 192, or leave the configs reported as unmapped.
+Until then, the `standard:unmapped-file` errors for configs at a package's root come from this warning.
 
 **Baselinable:** No: `standard:*` rules are never baselined.
 

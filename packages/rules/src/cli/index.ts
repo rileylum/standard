@@ -11,6 +11,7 @@ import type { Deps, Options, Outcome, PipelineFailure } from "./pipeline.ts"
 
 export type { Options } from "./pipeline.ts"
 export { AffectedBaseMissing, GrowthBaseMissing, pipeline } from "./pipeline.ts"
+export { packageRootsOf } from "./globs.ts"
 
 /** check's exit codes: 0 nothing left to fix, 1 at least one error finding, 2 check itself couldn't run. */
 type ExitCode = 0 | 1 | 2

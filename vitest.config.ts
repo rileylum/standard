@@ -8,7 +8,7 @@ const shared = ["**/node_modules/**", "**/dist/**", "fixtures/**"]
  * themselves, in pnpm test:speed, and after the real tests in pnpm test:real. pnpm test, which the guard runs at Stop,
  * leaves them out.
  */
-const budgets = ["packages/rules/src/spec/workspace-speed.test.ts"]
+const budgets = ["packages/rules/src/spec/workspace-speed.test.ts", "packages/rules/src/cli/globs-speed.test.ts"]
 
 export default defineConfig({
   test: {

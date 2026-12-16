@@ -22,6 +22,31 @@ bump makes stricter, and lists those rules here like new ones, so upgrading can 
 that makes no rule stricter says so in its entry with a line `no-stricter: <package>`, e.g. `no-stricter: oxlint`.
 The release script (`pnpm release`) refuses an engine bump with neither.
 
+## 0.11.0 — 2026-12-16
+
+Since 0.10.0. No rule is new and no engine moved. `standard:unreadable-workspace` is stricter, so the version is a
+minor: it now warns on a `packages:` glob past either of two caps, which the previous release read and pnpm reads. That
+warning isn't baselinable (`standard:*` rules never are), so fix it before upgrading: write the glob with `*`, `?`,
+`**`, `{a,b}` and a leading `!` only, keep each glob to at most 1 024 characters and the file's expansions to at most
+8 192, or leave the configs reported as unmapped. While the warning stands, no package root is exempt, so
+`standard:unmapped-file` errors follow for configs at a package's root.
+
+**To upgrade**, run `copier update`, `pnpm install` (commit the updated `pnpm-lock.yaml`) and `pnpm check`. If it
+reports `standard:unreadable-workspace` at a `packages:` glob, fix that glob as above and run `pnpm check` again. Then
+run `pnpm test`. A workspace whose globs are within both caps sees no change.
+
+- Check: a `packages:` glob with many `{a,b}` groups no longer takes gigabytes of memory or aborts node. `check` built
+  every expansion first (each group doubles them), and did it twice: 22 groups took 44 s and 1.9 GB, and node aborted
+  on a smaller heap. Now each glob's expansions are counted before any is built. A file whose globs expand to more
+  than 8 192 in all gets one warning for the glob that takes it past, and for each later one, at its line.
+- Check: a glob longer than 1 024 UTF-16 code units is refused the same way, as too long, without being expanded.
+- Check: each glob is read once, where it was read twice. Its syntax is checked before it is expanded; the globs
+  refused as unsupported are the same as before, with the same message and fix.
+- Check: a warning past a cap echoes the glob's first 120 UTF-16 code units, then how many more it holds.
+- Not changed: matching. A glob of many `**` segments can still take seconds against a deep tree; that is a separate
+  item.
+- Docs: the rule's doc gives both caps and the fix.
+
 ## 0.10.0 — 2026-12-15
 
 Since 0.9.0. No rule is new or stricter, no engine moved, and there is nothing to baseline. The version is a minor

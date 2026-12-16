@@ -52,6 +52,7 @@
     "e2e-stops": { "path": "test/e2e/stops.real.test.ts", "mayUse": ["test-support"] },
     "e2e-hiding": { "path": "test/e2e/hiding.real.test.ts", "mayUse": ["test-support"] },
     "e2e-workspace": { "path": "test/e2e/workspace.real.test.ts", "mayUse": ["test-support"] },
+    "e2e-glob-caps": { "path": "test/e2e/glob-caps.real.test.ts", "mayUse": ["test-support"] },
     "skeleton-server": { "path": "test/skeleton/server.real.test.ts", "mayUse": ["test-support"] },
     "skeleton-worktrees": { "path": "test/skeleton/worktrees.real.test.ts", "mayUse": ["platform", "test-support", "vitest"] },
     "skeleton-ui": { "path": "test/skeleton/ui.real.test.ts", "mayUse": ["test-support"] },
