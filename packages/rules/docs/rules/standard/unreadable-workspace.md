@@ -42,7 +42,7 @@ read the file, it can tell neither, so it says so instead of passing the file un
 
   pnpm reads the file, so `check` doesn't fail on it, but no package root is exempt: a file with any of these warnings
   exempts no package root's `*.config.*` files, so they are reported as `standard:unmapped-file`. A warning past a cap
-  echoes the glob's first 120 UTF-16 code units (119 if the 120th would split a character), then how many more it has.
+  echoes the glob's first 120 characters (119 if the 120th is an emoji's first half), then how many more it has.
 
 A `packages:` with no value, `null` or `""` is read as absent, as pnpm reads it, and so is an `overrides:` with one of
 those, `false`, `0` or `.nan`; pnpm refuses `packages: false` and `packages: 0`, and so does `check`. An override whose
@@ -57,8 +57,8 @@ the first. A plain mapping of that size takes about 1 s and 350 MB. `check` read
 `--fail-on-baseline-growth` can read the base ref's copy too. There is no limit on the number of keys, but there is one on
 the file's length, which bounds all of this, four on what would take more time or memory than that, and one on depth:
 
-- **1 000 000 characters** (UTF-16 code units, not bytes). A longer file isn't parsed at all: it is refused on line 1,
-  whatever it holds. pnpm has no such limit.
+- **1 000 000 characters**: UTF-16 code units, not bytes, as everywhere in this doc, so an emoji is two. A longer file
+  isn't parsed at all: it is refused on line 1, whatever it holds. pnpm has no such limit.
 - **10 000 alias resolutions**, counted as above.
 - **1 000 000 keys brought in by merge keys**, across the mappings `check` reads (the top level, `overrides:` and what
   they merge). A key counts each time a merge key brings it in, even if the mapping already holds it; a mapping merged

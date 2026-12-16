@@ -100,38 +100,52 @@ interface GlobRead {
   readonly uses: number
 }
 
+/** What a glob's text alone decides: a refusal for its syntax or its length, or else how many globs it expands to. */
+type Checked = { readonly refusal: Exclude<Refusal, "too many expansions"> } | { readonly count: number }
+
 /**
- * One glob: with syntax check can't read, or then past the length cap, it is refused and counts 1; otherwise it counts
- * its expansions, and is expanded (once) only if they fit in the room left. The syntax is checked first, in one pass
- * with no expansion, so a glob main refused gets main's warning whatever its length.
+ * The syntax is checked first, in one pass with no expansion, so a glob main refused gets main's warning whatever its
+ * length; then the length cap; then its expansions are counted.
  */
-const parseGlob = (from: Glob, room: number): GlobRead => {
-  const { glob } = from
-  const negated = glob.startsWith("!")
-  const body = negated ? glob.slice(1) : glob
+const checked = (glob: string): Checked => {
+  const body = glob.startsWith("!") ? glob.slice(1) : glob
   const count = expansionCount(body)
   if (count === -1 || !SUPPORTED_GLOB.test(body)) {
-    return { parsed: { from, refusal: "unsupported" }, uses: 1 }
+    return { refusal: "unsupported" }
   }
-  if (glob.length > MAX_GLOB_LENGTH) {
-    return { parsed: { from, refusal: "too long" }, uses: 1 }
+  return glob.length > MAX_GLOB_LENGTH ? { refusal: "too long" } : { count }
+}
+
+/**
+ * One glob, given what its text decides: refused for its syntax or length, it counts 1; otherwise it counts its
+ * expansions, and is expanded (once) only if they fit in the room left.
+ */
+const parseGlob = (from: Glob, check: Checked, room: number): GlobRead => {
+  if ("refusal" in check) {
+    return { parsed: { from, refusal: check.refusal }, uses: 1 }
   }
-  const expanded = count > room ? undefined : expandBraces(body)
+  const negated = from.glob.startsWith("!")
+  const expanded = check.count > room ? undefined : expandBraces(negated ? from.glob.slice(1) : from.glob)
   return {
     parsed: expanded === undefined ? { from, refusal: "too many expansions" } : { from, negated, expanded },
-    uses: count
+    uses: check.count
   }
 }
 
 /**
  * Every glob of the file, parsed once, in order. The glob whose count takes the file's running total past
  * MAX_EXPANSIONS is refused as too many expansions, and so is each later one (the total is past by then), unless it is
- * refused as unsupported or too long first; the globs before it keep their expansions.
+ * refused as unsupported or too long first; the globs before it keep their expansions. A glob's text is checked once
+ * per value, since YAML aliases can name one long glob thousands of times; each occurrence is still charged to the
+ * cap and gets its own warning.
  */
 const parseGlobs = (globs: ReadonlyArray<Glob>): ReadonlyArray<Parsed> => {
+  const checks = new Map<string, Checked>()
   let used = 0
   return globs.map((glob) => {
-    const { parsed, uses } = parseGlob(glob, MAX_EXPANSIONS - used)
+    const check = checks.get(glob.glob) ?? checked(glob.glob)
+    checks.set(glob.glob, check)
+    const { parsed, uses } = parseGlob(glob, check, MAX_EXPANSIONS - used)
     used += uses
     return parsed
   })

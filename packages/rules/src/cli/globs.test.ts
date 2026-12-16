@@ -122,6 +122,19 @@ describe("packageRootsOf: the length cap", () => {
   })
 })
 
+describe("packageRootsOf: a glob named again through YAML aliases", () => {
+  it("one 200 000-unit anchored glob and 6 500 *g → a warning per occurrence, faster than main", () => {
+    const file = workspaceFile("pnpm-workspace.yaml", `packages:\n  - &g "${"a".repeat(200_000)}"\n${"  - *g\n".repeat(6500)}`)
+    const [found, ms] = timed(() => packageRootsOf(file, []))
+    const [expected, mainMs] = timed(() => mainPackageRootsOf(file, []))
+    // Each occurrence is charged to the expansion cap and named, at the anchor's line (the reader's line for an alias).
+    const tooLong = warning(2, `${TOO_LONG}${"a".repeat(120)}… (199880 more UTF-16 code units)`, CAP_FIX)
+    expect(found).toEqual({ roots: [], findings: Array.from({ length: 6501 }, () => tooLong) })
+    expect(found.roots).toEqual(expected.roots)
+    expect(ms).toBeLessThan(mainMs)
+  }, 60_000)
+})
+
 describe("packageRootsOf: unsupported globs, as on main", () => {
   it("apps/[w]eb, apps/{web, apps/{web} and a!b → main's message and fix, one warning each", () => {
     const globs = ["apps/[w]eb", "apps/{web", "apps/{web}", "a!b"]
